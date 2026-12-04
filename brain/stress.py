@@ -276,7 +276,9 @@ def iter_stress_cases(
                     "reference_answer": item["reference_answer"],
                     "source": item["source"],
                     "license": item["license"],
-                    "approved": True,
+                    "approved": False,
+                    "source_benchmark_approved": True,
+                    "review_status": "needs_semantic_equivalence_review",
                 }
                 if isinstance(item.get("category"), str):
                     record["category"] = item["category"]
