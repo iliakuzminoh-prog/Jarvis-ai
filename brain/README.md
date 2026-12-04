@@ -295,6 +295,21 @@ The generator writes JSONL in bounded batches, fsyncs each committed batch and a
 
 Generating a large number of variants does not mean Jarvis has answered or passed them. The generator is one part of a larger evaluation pipeline. Actual model runs, answer grading, error classification, regression tracking and compute-budget planning are separate steps. A billion generated rows are not a meaningful result unless the target model was run on them and the outputs were evaluated.
 
+### Grade benchmark answers with a separate judge model
+
+After running brain.agent_benchmark, the saved JSONL answers can be evaluated by a separately configured model:
+
+    $env:JARVIS_JUDGE_MODEL_BASE_URL = "https://YOUR_JUDGE_PROVIDER/v1"
+    $env:JARVIS_JUDGE_MODEL_NAME = "A_DIFFERENT_JUDGE_MODEL"
+    $env:JARVIS_JUDGE_MODEL_API_KEY = "JUDGE_PROVIDER_KEY"
+    python -m brain.grade_benchmark --input runs/answers.jsonl --output runs/judgments.jsonl --limit 1000 --batch-size 20
+
+The judge model name must differ from every candidate model recorded in the input. The runner scans and validates the whole input before the first judge request, refuses unreviewed stress cases unless --include-unreviewed is explicitly supplied, and saves scores, issues, rationale, critical-error flags and provider/model provenance in a separate JSONL file. It supports checkpoint/resume; use the same source, judge model, limit and batch size when resuming.
+
+Scores are 0-5. A score of 3 or any critical-error flag requires human review. Malformed judge output is stored as invalid and requires human review; it is never promoted to a pass. The judge model may itself be wrong or biased, and a reference answer may be incomplete or mistaken. Automated scores are triage signals, not ground truth or a guarantee of truthfulness. For high-stakes or disputed results, use independent sources and human review.
+
+Each judgment is an additional model request and may incur provider charges. The batch checkpoint is committed after each batch; if the process crashes mid-batch, up to batch_size-1 already-issued judge requests may be repeated after resume. Start with a small limit.
+
 ## Quality gates
 
 Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
