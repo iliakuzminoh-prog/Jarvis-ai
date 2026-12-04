@@ -392,6 +392,16 @@ class ContainerBuildTools:
                         last_output_scan = time.monotonic()
                     time.sleep(0.2)
 
+                if not (timed_out or log_limit_hit or output_limit_hit):
+                    current_bytes, current_files = self._measure_build_tree(
+                        [staged_project, output]
+                    )
+                    if (
+                        current_bytes - baseline_bytes > self.max_output_bytes
+                        or current_files - baseline_files > self.max_output_files
+                    ):
+                        output_limit_hit = True
+
                 if timed_out or log_limit_hit or output_limit_hit:
                     process.terminate()
                     try:
