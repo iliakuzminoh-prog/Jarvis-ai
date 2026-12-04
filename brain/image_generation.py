@@ -158,7 +158,7 @@ class OpenAIImageGenerator:
         if not isinstance(size, str) or size not in {"1024x1024", "1536x1024", "1024x1536", "auto"}:
             raise ValueError("size must be 1024x1024, 1536x1024, 1024x1536 or auto")
         quality = arguments.get("quality", "high")
-        if not isinstance(quality, str) or quality not in {"low", "medium", "high", "xhigh", "max", "auto"}:
+        if not isinstance(quality, str) or quality not in {"low", "medium", "high", "auto"}:
             raise ValueError("quality is not supported")
         background = arguments.get("background", "auto")
         if not isinstance(background, str) or background not in {"auto", "opaque", "transparent"}:
@@ -306,7 +306,7 @@ class ImageGenerationTools:
                     },
                     "quality": {
                         "type": "string",
-                        "enum": ["low", "medium", "high", "xhigh", "max", "auto"],
+                        "enum": ["low", "medium", "high", "auto"],
                     },
                     "background": {
                         "type": "string",
