@@ -7,7 +7,7 @@ from io import BytesIO
 from typing import Any
 
 from .agent import ToolRegistry
-from .workspace import WorkspaceTools
+from .workspace import WorkspaceTools, WorkspaceViolation
 
 try:
     from openpyxl import Workbook
@@ -33,7 +33,7 @@ _ALLOWED_FORMULA_FUNCTIONS = {
 _FORMULA_CHARS = re.compile(r'^=[A-Z0-9_.$()+\-*/%,:<>;=" ]+$', re.IGNORECASE)
 _FORMULA_FUNCTION = re.compile(r"\b([A-Z_][A-Z0-9_]*)\s*\(", re.IGNORECASE)
 _SHEET_NAME_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
-_CELL_COORDINATE = re.compile(r"^[A-Z]{1,3}[1-9][0-9]{0,5}$", re.IGNORECASE)
+_CELL_COORDINATE = re.compile(r"^[A-Z]{1,3}[1-9][0-9]{0,4}$", re.IGNORECASE)
 _COLUMN_NAME = re.compile(r"^[A-Z]{1,3}$", re.IGNORECASE)
 _XML_FORBIDDEN = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F]")
 
@@ -146,9 +146,9 @@ def _validate_sheet(sheet: Any, index: int) -> dict[str, Any]:
         for character in match.group(1).upper():
             column_number = column_number * 26 + ord(character) - ord("A") + 1
         row_number = int(match.group(2))
-        if column_number > len(headers) or row_number > len(rows) + 1:
+        if column_number > len(headers) + 1 or row_number > len(rows) + 2:
             raise ArtifactValidationError(
-                "freeze_panes must point inside the populated sheet"
+                "freeze_panes coordinate is outside the worksheet data bounds"
             )
 
     auto_filter = sheet.get("auto_filter", True)
@@ -231,11 +231,11 @@ class SpreadsheetTools:
         # Reject path traversal and existing targets before spending time building the workbook.
         target = self.workspace._resolve(path)
         if target.exists() and not overwrite:
-            raise ArtifactValidationError(
+            raise WorkspaceViolation(
                 "Workbook already exists; set overwrite=true to replace it"
             )
         if target.exists() and (target.is_dir() or target.is_symlink()):
-            raise ArtifactValidationError("Only regular workbook files may be replaced")
+            raise WorkspaceViolation("Only regular workbook files may be replaced")
         sheets = arguments.get("sheets")
         if not isinstance(sheets, list) or not 1 <= len(sheets) <= self.max_sheets:
             raise ArtifactValidationError(
