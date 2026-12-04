@@ -150,7 +150,7 @@ def test_agent_benchmark_resumes_without_duplicate_model_calls(tmp_path):
         resume=True,
     )
     records = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
-    assert resumed["generated_this_run"] == 3
+    assert resumed["cases_executed_this_run"] == 3
     assert resumed["total_completed"] == 5
     assert resumed["complete"] is True
     assert resumed_provider.calls == ["Question 2?", "Question 3?", "Question 4?"]
