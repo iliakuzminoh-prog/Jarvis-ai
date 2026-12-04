@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+from brain.agent import Agent, AgentConfig, AgentResponse, ToolRegistry
+from brain.agent_server import JarvisAgentRequestHandler, build_agent
+from brain.providers import OpenAICompatibleProvider
+
+
+class StubProvider:
+    def complete(self, messages, tools):
+        return {"role": "assistant", "content": "Jarvis test response."}
+
+
+def make_server(api_key="server-test-key"):
+    registry = ToolRegistry()
+    registry.register(
+        name="test_echo",
+        description="Echo a string for an endpoint test.",
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": "string"}},
+            "required": ["value"],
+            "additionalProperties": False,
+        },
+        handler=lambda args: {"echo": args["value"]},
+    )
+    agent = Agent(StubProvider(), registry, AgentConfig())
+    handler = type(
+        "TestJarvisAgentHandler",
+        (JarvisAgentRequestHandler,),
+        {"agent": agent, "model_name": "test-model", "api_key": api_key},
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def test_health_endpoint_requires_auth_and_reports_registered_tools():
+    server, thread = make_server()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        try:
+            urllib.request.urlopen(base + "/health", timeout=2)
+            assert False, "Expected unauthorized response"
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+
+        request = urllib.request.Request(
+            base + "/health",
+            headers={"Authorization": "Bearer server-test-key"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload["status"] == "ok"
+        assert payload["model"] == "test-model"
+        assert "test_echo" in payload["agent_tools"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_chat_endpoint_returns_openai_compatible_response():
+    server, thread = make_server()
+    base = f"http://127.0.0.1:{server.server_port}"
+    body = json.dumps(
+        {"messages": [{"role": "user", "content": "Hello"}]}
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        base + "/v1/chat/completions",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer server-test-key",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        assert payload["choices"][0]["message"]["content"] == "Jarvis test response."
+        assert payload["jarvis_agent"]["stop_reason"] == "completed"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_build_agent_registers_only_workspace_tools(tmp_path):
+    agent = build_agent(
+        base_url="https://provider.example.test/v1",
+        model_name="test-model",
+        provider_api_key="not-used-until-request",
+        workspace=tmp_path / "workspace",
+    )
+    assert isinstance(agent.provider, OpenAICompatibleProvider)
+    assert set(agent.registry.names()) == {
+        "workspace_list_files",
+        "workspace_read_file",
+        "workspace_write_file",
+        "workspace_search_text",
+    }
