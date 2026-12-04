@@ -412,3 +412,85 @@ def test_dotnet_publish_enables_cross_targeting_for_windows_desktop(tmp_path, mo
     )
     assert result["success"] is True
     assert "-p:EnableWindowsTargeting=true" in seen[0]
+
+
+def test_invalid_dotnet_preflight_removes_empty_output_directory(tmp_path):
+    workspace = WorkspaceTools(tmp_path / "workspace")
+    project = workspace.root / "no-project"
+    project.mkdir(parents=True)
+    (project / "readme.txt").write_text("no csproj here", encoding="utf-8")
+    tools = make_tools(workspace)
+
+    with pytest.raises(BuildRunnerError, match="No .csproj"):
+        tools.build_dotnet_windows_exe(
+            {
+                "project_path": "no-project",
+                "output_path": "build-results/invalid-dotnet",
+            }
+        )
+    assert not (workspace.root / "build-results" / "invalid-dotnet").exists()
+    assert not any((workspace.root / ".jarvis-build-tmp").iterdir())
+
+
+def test_invalid_android_preflight_removes_empty_output_directory(tmp_path):
+    workspace = WorkspaceTools(tmp_path / "workspace")
+    project = workspace.root / "not-android"
+    project.mkdir(parents=True)
+    (project / "readme.txt").write_text("not an Android project", encoding="utf-8")
+    tools = make_tools(workspace)
+
+    with pytest.raises(BuildRunnerError, match="Android project must contain"):
+        tools.build_android_debug_apk(
+            {
+                "project_path": "not-android",
+                "output_path": "build-results/invalid-android",
+            }
+        )
+    assert not (workspace.root / "build-results" / "invalid-android").exists()
+    assert not any((workspace.root / ".jarvis-build-tmp").iterdir())
+
+
+def test_container_output_quota_stops_the_container_runtime(tmp_path, monkeypatch):
+    workspace = WorkspaceTools(tmp_path / "workspace")
+    tools = ContainerBuildTools(
+        workspace,
+        enabled=True,
+        dotnet_image="local/dotnet-sdk:8",
+        max_output_bytes=1_024,
+    )
+    staged = workspace.root / "stage"
+    output = workspace.root / "output"
+    staging_root = workspace.root / "temp"
+    staged.mkdir()
+    output.mkdir()
+    staging_root.mkdir()
+    stopped = []
+
+    class FastBuild:
+        def __init__(self, _command, **kwargs):
+            (output / "oversized.bin").write_bytes(b"x" * 2_000)
+            kwargs["stdout"].write(b"done\n")
+            kwargs["stdout"].flush()
+            self.returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr("subprocess.Popen", FastBuild)
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda command, **kwargs: (
+            stopped.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
+    )
+    result = tools._run_container(
+        image="local/dotnet-sdk:8",
+        staged_project=staged,
+        output=output,
+        staging_root=staging_root,
+        command=["dotnet", "publish"],
+        allow_network=False,
+        timeout_seconds=60,
+    )
+    assert result["output_limit_hit"] is True
+    assert stopped and stopped[0][1] == "stop"
