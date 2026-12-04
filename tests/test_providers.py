@@ -25,6 +25,19 @@ class FakeResponse:
         return self.content
 
 
+class FakeOpener:
+    def __init__(self, result, callback=None):
+        self.result = result
+        self.callback = callback
+
+    def open(self, request, timeout):
+        if self.callback:
+            self.callback(request, timeout)
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return self.result
+
+
 def response_with_tool_call():
     return {
         "choices": [
@@ -63,7 +76,13 @@ def test_provider_builds_chat_completions_url_and_sends_tools():
         captured["timeout"] = timeout
         return FakeResponse(json.dumps(response_with_tool_call()).encode("utf-8"))
 
-    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    with patch(
+        "urllib.request.build_opener",
+        return_value=FakeOpener(
+            FakeResponse(json.dumps(response_with_tool_call()).encode("utf-8")),
+            callback=fake_urlopen,
+        ),
+    ):
         message = provider.complete(
             [{"role": "user", "content": "Read the README"}],
             [
@@ -122,11 +141,17 @@ def test_provider_rejects_invalid_json_and_oversized_response():
         model="m",
         max_response_bytes=1_024,
     )
-    with patch("urllib.request.urlopen", return_value=FakeResponse(b"not-json")):
+    with patch(
+        "urllib.request.build_opener",
+        return_value=FakeOpener(FakeResponse(b"not-json")),
+    ):
         with pytest.raises(ProviderError, match="invalid JSON"):
             provider.complete([], [])
 
-    with patch("urllib.request.urlopen", return_value=FakeResponse(b"x" * 1_025)):
+    with patch(
+        "urllib.request.build_opener",
+        return_value=FakeOpener(FakeResponse(b"x" * 1_025)),
+    ):
         with pytest.raises(ProviderError, match="size limit"):
             provider.complete([], [])
 
@@ -144,7 +169,10 @@ def test_provider_converts_http_errors_without_exposing_provider_body_or_key():
         {},
         None,
     )
-    with patch("urllib.request.urlopen", side_effect=error):
+    with patch(
+        "urllib.request.build_opener",
+        return_value=FakeOpener(error),
+    ):
         with pytest.raises(ProviderError, match="HTTP 401") as captured:
             provider.complete([], [])
     assert "secret-key-value" not in str(captured.value)
@@ -157,9 +185,35 @@ def test_provider_reports_unreachable_endpoint_without_leaking_url():
         model="m",
     )
     with patch(
-        "urllib.request.urlopen",
-        side_effect=urllib.error.URLError("private resolver details"),
+        "urllib.request.build_opener",
+        return_value=FakeOpener(
+            urllib.error.URLError("private resolver details")
+        ),
     ):
         with pytest.raises(ProviderError, match="Could not reach") as captured:
             provider.complete([], [])
     assert "private-host" not in str(captured.value)
+
+
+
+def test_provider_treats_redirects_as_provider_errors_without_following_them():
+    provider = OpenAICompatibleProvider(
+        base_url="https://trusted.example.test/v1",
+        model="m",
+        api_key="private-key",
+    )
+    redirect = urllib.error.HTTPError(
+        "https://trusted.example.test/v1/chat/completions",
+        307,
+        "Temporary Redirect",
+        {"Location": "https://other.example.test/steal"},
+        None,
+    )
+    with patch(
+        "urllib.request.build_opener",
+        return_value=FakeOpener(redirect),
+    ):
+        with pytest.raises(ProviderError, match="HTTP 307") as captured:
+            provider.complete([], [])
+    assert "private-key" not in str(captured.value)
+    assert "other.example.test" not in str(captured.value)
