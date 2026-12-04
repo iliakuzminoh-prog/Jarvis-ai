@@ -169,8 +169,14 @@ def import_oasst1(
     languages: set[str] | None = None,
     max_pairs: int | None = None,
     revision: str = DATASET_REVISION,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Download the pinned HF train split and atomically export clean pairs."""
+    output = Path(output_path)
+    if output.exists() and not overwrite:
+        raise FileExistsError(
+            f"Output already exists: {output}. Pass overwrite=True to replace it."
+        )
     if revision != DATASET_REVISION:
         raise ValueError(
             "Only the reviewed, pinned OASST1 revision is accepted by this importer"
@@ -184,7 +190,6 @@ def import_oasst1(
         ) from error
 
     dataset = load_dataset(DATASET_ID, split="train", revision=revision)
-    output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary_name = tempfile.mkstemp(
         prefix=f".{output.name}.",
@@ -233,12 +238,14 @@ def main() -> None:
     parser.add_argument("--languages", nargs="+", default=["en", "ru"])
     parser.add_argument("--max-pairs", type=int, default=None)
     parser.add_argument("--revision", default=DATASET_REVISION)
+    parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
     summary = import_oasst1(
         args.output,
         languages=set(args.languages),
         max_pairs=args.max_pairs,
         revision=args.revision,
+        overwrite=args.overwrite,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
