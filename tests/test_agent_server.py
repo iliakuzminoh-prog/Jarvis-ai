@@ -109,6 +109,8 @@ def test_build_agent_registers_only_workspace_tools(tmp_path, monkeypatch):
         "workspace_write_file",
         "workspace_search_text",
         "create_xlsx_workbook",
+        "create_docx_document",
+        "create_pdf_document",
     }
 
 
