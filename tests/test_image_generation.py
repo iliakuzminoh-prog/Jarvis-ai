@@ -191,28 +191,30 @@ def test_image_tool_refuses_overwrite_without_explicit_permission(tmp_path):
     "arguments",
     [
         {},
-        {"prompt": "", "path": "x.png"},
-        {"prompt": "A valid prompt", "path": "x.jpg"},
-        {"prompt": "A valid prompt", "path": "x.png", "size": ["1024x1024"]},
-        {"prompt": "A valid prompt", "path": "x.png", "quality": {}},
-        {"prompt": "A valid prompt", "path": "x.png", "background": ["transparent"]},
+        {"prompt": ""},
+        {"prompt": "A valid prompt", "size": ["1024x1024"]},
+        {"prompt": "A valid prompt", "quality": {}},
+        {"prompt": "A valid prompt", "background": ["transparent"]},
     ],
 )
-def test_image_tool_rejects_invalid_arguments_before_provider_call(arguments):
+def test_image_generator_rejects_invalid_prompt_and_options(arguments):
     generator = make_generator()
+    with pytest.raises(ValueError):
+        generator._validate_arguments(arguments, generator.max_prompt_chars)
+
+
+def test_image_tool_rejects_non_png_output_path_before_provider_call(tmp_path):
+    workspace = WorkspaceTools(tmp_path / "workspace")
 
     class NeverCallGenerator:
         def generate(self, _arguments):
-            raise AssertionError("Invalid request reached the provider")
+            raise AssertionError("Invalid output path reached the provider")
 
-    tools = ImageGenerationTools(WorkspaceTools(__import__("pathlib").Path(".")), NeverCallGenerator())
-    # The path is never resolved for invalid output extensions or arguments. Use
-    # a temporary workspace for valid-looking paths in a separate parameter case.
-    with pytest.raises((ValueError, WorkspaceViolation)):
-        if arguments.get("path") == "x.png" and arguments.get("prompt"):
-            generator._validate_arguments(arguments, generator.max_prompt_chars)
-        else:
-            tools.create_image(arguments)
+    tools = ImageGenerationTools(workspace, NeverCallGenerator())
+    with pytest.raises(ValueError, match="end with .png"):
+        tools.create_image(
+            {"prompt": "A detailed original illustration.", "path": "image.jpg"}
+        )
 
 
 def test_image_generation_refuses_provider_url_without_base64():
