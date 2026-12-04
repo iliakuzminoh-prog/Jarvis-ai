@@ -152,6 +152,24 @@ Current prototype limits: this server has no browser-search tool, image-generati
 
     python -m pytest -q tests/test_agent.py tests/test_workspace.py tests/test_providers.py tests/test_agent_server.py
 
+## 7. Streaming stress-test case generation
+
+The stress generator creates deterministic variants of approved benchmark prompts without loading the complete dataset into memory. It currently covers character deletion/insertion/duplication, adjacent transposition, neighboring-key errors, Russian/English keyboard-layout mistakes, visually similar Cyrillic/Latin characters, case changes, whitespace and punctuation.
+
+Example:
+
+    python -m brain.stress --input datasets/benchmark.jsonl --output runs/stress-candidates.jsonl --variants-per-prompt 16 --seed 20261204 --batch-size 500 --limit 100000
+
+Resume after interruption with the same input file, seed, variant count and limit:
+
+    python -m brain.stress --input datasets/benchmark.jsonl --output runs/stress-candidates.jsonl --variants-per-prompt 16 --seed 20261204 --batch-size 500 --limit 100000 --resume
+
+The generator writes JSONL in bounded batches, fsyncs each committed batch and atomically updates a sidecar state file. Resume validates the original input SHA-256 and generation configuration, truncates any uncommitted tail, and regenerates deterministically from the saved case count. It refuses to overwrite an existing output unless --resume is passed.
+
+**Important evaluation rule:** a typo can change meaning (for example, deleting a negation, digit or unit). Therefore generated prompts are marked approved=false and review_status=needs_semantic_equivalence_review. The original source approval and reference answer are preserved, but the mutation itself is only a candidate until a human or independent semantic reviewer confirms that the intended task and reference answer are still valid. Do not silently promote generated variants into the trusted benchmark.
+
+Generating a large number of variants does not mean Jarvis has answered or passed them. The generator is one part of a larger evaluation pipeline. Actual model runs, answer grading, error classification, regression tracking and compute-budget planning are separate steps. A billion generated rows are not a meaningful result unless the target model was run on them and the outputs were evaluated.
+
 ## Quality gates
 
 Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
