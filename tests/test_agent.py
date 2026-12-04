@@ -277,3 +277,38 @@ def test_agent_rejects_duplicate_tool_call_ids():
         Agent(provider, make_registry()).run(
             [{"role": "user", "content": "Save something"}]
         )
+
+
+def test_agent_stops_when_a_tool_result_exceeds_remaining_output_budget():
+    registry = ToolRegistry()
+    registry.register(
+        name="large_result",
+        description="Return a deliberately large result for budget testing.",
+        parameters={"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        handler=lambda _args: {"text": "x" * 2_000},
+    )
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "large",
+                        "type": "function",
+                        "function": {"name": "large_result", "arguments": "{}"},
+                    }
+                ],
+            }
+        ]
+    )
+    result = Agent(
+        provider,
+        registry,
+        AgentConfig(max_total_tool_output_chars=1_000),
+    ).run([{"role": "user", "content": "Return a large result"}])
+
+    assert result.stop_reason == "tool_output_budget"
+    assert result.tool_calls == 1
+    assert result.tool_events[0]["ok"] is True
+    assert len(provider.calls) == 1
