@@ -94,8 +94,11 @@ def test_chat_endpoint_returns_openai_compatible_response():
         thread.join(timeout=2)
 
 
-def test_build_agent_registers_only_workspace_tools(tmp_path, monkeypatch):
+def test_build_agent_registers_default_tools_without_optional_connectors(tmp_path, monkeypatch):
     monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
+    monkeypatch.delenv("JARVIS_ENABLE_CONTAINER_BUILDS", raising=False)
+    monkeypatch.delenv("JARVIS_DOTNET_BUILD_IMAGE", raising=False)
+    monkeypatch.delenv("JARVIS_ANDROID_BUILD_IMAGE", raising=False)
     agent = build_agent(
         base_url="https://provider.example.test/v1",
         model_name="test-model",
@@ -131,3 +134,25 @@ def test_build_agent_registers_brave_search_only_when_server_key_is_configured(
     assert "web_search" in agent.registry.names()
     assert "workspace_read_file" in agent.registry.names()
     assert getattr(agent.provider, "api_key") == "model-provider-key"
+
+
+
+def test_build_agent_exposes_container_builds_only_when_server_is_configured(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
+    monkeypatch.setenv("JARVIS_ENABLE_CONTAINER_BUILDS", "1")
+    monkeypatch.setenv("JARVIS_DOTNET_BUILD_IMAGE", "local/dotnet-sdk:8")
+    monkeypatch.setenv("JARVIS_ANDROID_BUILD_IMAGE", "local/android-sdk:latest")
+    with __import__("unittest.mock", fromlist=["patch"]).patch(
+        "shutil.which", return_value="/usr/bin/docker"
+    ):
+        agent = build_agent(
+            base_url="https://provider.example.test/v1",
+            model_name="test-model",
+            provider_api_key="not-used-until-request",
+            workspace=tmp_path / "workspace",
+        )
+    assert "build_dotnet_windows_exe" in agent.registry.names()
+    assert "build_android_debug_apk" in agent.registry.names()
