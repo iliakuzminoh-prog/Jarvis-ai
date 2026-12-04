@@ -326,6 +326,10 @@ def generate_stress_corpus(
     max_batches is intended for controlled tests/interruption simulations. It is
     not exposed by the CLI.
     """
+    if variants_per_prompt < 1:
+        raise ValueError("variants_per_prompt must be positive")
+    if not 0 <= seed <= 2**63 - 1:
+        raise ValueError("seed must be between 0 and 2^63-1")
     source = Path(input_path).resolve()
     output = Path(output_path).resolve()
     state_path = output.with_suffix(output.suffix + ".state.json")
@@ -351,9 +355,20 @@ def generate_stress_corpus(
 
     output.parent.mkdir(parents=True, exist_ok=True)
     if resume:
-        if not output.is_file() or not state_path.is_file():
-            raise FileNotFoundError("Resume requires both output JSONL and its state file")
-        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if not output.is_file():
+            raise FileNotFoundError("Resume requires the output JSONL file")
+        if not state_path.is_file():
+            if output.stat().st_size != 0:
+                raise FileNotFoundError("Resume requires the output JSONL state file")
+            state = {
+                **expected_config,
+                "completed_cases": 0,
+                "output_offset": 0,
+                "complete": False,
+            }
+            _save_state(state_path, state)
+        else:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
         for key, expected in expected_config.items():
             if state.get(key) != expected:
                 raise ValueError(f"Cannot resume: stress configuration differs for {key}")
@@ -398,8 +413,8 @@ def generate_stress_corpus(
         "output_offset": 0,
         "complete": False,
     }
-    _save_state(state_path, initial_state)
     with output.open("w+b") as destination:
+        _save_state(state_path, initial_state)
         return _continue_generation(
             source=source,
             output=output,
