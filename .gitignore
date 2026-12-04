@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Datasets and training outputs (never commit large raw corpora or weights)
+datasets/raw/
+datasets/generated/
+datasets/processed/
+runs/
+*.bin
+*.pt
+*.model
+*.vocab
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
