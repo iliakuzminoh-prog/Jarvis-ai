@@ -118,6 +118,40 @@ GET /health reports runtime status; POST /v1/chat/completions generates from the
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
+
+
+## 6. Bounded agent runtime (prototype)
+
+The brain.agent module adds a tool-calling loop with strict limits on model steps, tool calls and combined tool output. Tools must be explicitly registered by the host; model text is never evaluated as shell, Python or JavaScript. Tool arguments are checked against the registered JSON Schema before a handler runs.
+
+The first built-in tools are limited to one configured workspace:
+- list regular files;
+- read UTF-8 text files;
+- create or explicitly overwrite UTF-8 text files;
+- search text and report matching paths/line numbers.
+
+Absolute paths, parent traversal, escaping symlinks, binary reads and oversized files are rejected. The workspace tools do not execute code. A real build/debug feature requires a separate isolated runner with resource limits and a controlled build image; do not replace that boundary with unrestricted subprocess execution.
+
+### Run the agent API
+
+The agent server requires an OpenAI-compatible model endpoint that supports function/tool calling. For now, this endpoint is the reasoning model; it is not the small randomly initialized Jarvis checkpoint.
+
+PowerShell example:
+
+    $env:JARVIS_MODEL_BASE_URL = "https://YOUR_MODEL_PROVIDER/v1"
+    $env:JARVIS_MODEL_NAME = "YOUR_TOOL_CAPABLE_MODEL"
+    $env:JARVIS_MODEL_API_KEY = "PROVIDER_KEY"
+    $env:JARVIS_API_KEY = "A_LONG_RANDOM_CLIENT_SECRET"
+    python -m brain.agent_server --host 127.0.0.1 --port 8766 --workspace .\\jarvis-workspace
+
+The provider key stays on the server. JARVIS_API_KEY is a separate client-to-Jarvis key. The Android app can point to the agent endpoint using its normal model endpoint setting; network access from a phone requires a trusted HTTPS reverse proxy and a valid certificate. Never expose the development HTTP listener directly to the internet.
+
+Current prototype limits: this server has no browser-search tool, image-generation tool, EXE/APK build tool, spreadsheet/document artifact generator, smart-home connector or autonomous code execution. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
+
+### Agent regression tests
+
+    python -m pytest -q tests/test_agent.py tests/test_workspace.py tests/test_providers.py tests/test_agent_server.py
+
 ## Quality gates
 
 Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
