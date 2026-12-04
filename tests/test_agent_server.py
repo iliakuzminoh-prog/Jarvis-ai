@@ -167,6 +167,8 @@ def test_build_agent_exposes_container_builds_only_when_server_is_configured(
 def test_build_agent_registers_image_generation_only_when_configured(tmp_path, monkeypatch):
     monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
     monkeypatch.delenv("JARVIS_ENABLE_CONTAINER_BUILDS", raising=False)
+    monkeypatch.delenv("JARVIS_DOTNET_BUILD_IMAGE", raising=False)
+    monkeypatch.delenv("JARVIS_ANDROID_BUILD_IMAGE", raising=False)
     monkeypatch.setenv("JARVIS_IMAGE_API_KEY", "server-image-secret")
     monkeypatch.setenv("JARVIS_IMAGE_MODEL", "image-test-model")
     monkeypatch.setenv("JARVIS_IMAGE_BASE_URL", "https://images.example.test/v1")
