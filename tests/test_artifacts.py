@@ -196,3 +196,45 @@ def test_workspace_atomic_binary_write_enforces_workspace_boundary(tmp_path):
         workspace.atomic_write_bytes(str(tmp_path / "outside.bin"), b"no")
     with pytest.raises(WorkspaceViolation, match="parent-directory traversal"):
         workspace.atomic_write_bytes("../outside.bin", b"no")
+
+
+def test_cell_budget_counts_padded_empty_cells(tmp_path):
+    _workspace, tools = make_tool(tmp_path, max_total_cells=4)
+    request = {
+        "path": "empty-rows.xlsx",
+        "sheets": [
+            {
+                "name": "Data",
+                "headers": ["A", "B"],
+                "rows": [[], [], []],
+            }
+        ],
+    }
+    with pytest.raises(ArtifactValidationError, match="cell limit"):
+        tools.create_xlsx(request)
+
+
+@pytest.mark.parametrize(
+    "sheet_overrides",
+    [
+        {"freeze_panes": "Z2"},
+        {"freeze_panes": "A999"},
+        {"column_widths": {"C": 20}},
+        {"number_formats": {"C": "0.00"}},
+    ],
+)
+def test_rejects_sheet_coordinates_outside_declared_columns_and_rows(tmp_path, sheet_overrides):
+    _workspace, tools = make_tool(tmp_path)
+    request = {
+        "path": "bad-coordinates.xlsx",
+        "sheets": [
+            {
+                "name": "Data",
+                "headers": ["A", "B"],
+                "rows": [[1, 2]],
+                **sheet_overrides,
+            }
+        ],
+    }
+    with pytest.raises(ArtifactValidationError):
+        tools.create_xlsx(request)
