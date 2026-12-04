@@ -38,7 +38,7 @@ def inspect_png(payload: bytes) -> dict[str, int]:
     """Validate PNG chunk structure/CRC and return dimensions."""
     if not isinstance(payload, bytes) or len(payload) < 57:
         raise ImageGenerationError("Image provider returned an invalid or truncated PNG")
-    if len(payload) > 25_000_000 or not payload.startswith(_PNG_SIGNATURE):
+    if len(payload) > 20_000_000 or not payload.startswith(_PNG_SIGNATURE):
         raise ImageGenerationError("Image provider did not return a bounded PNG file")
 
     offset = len(_PNG_SIGNATURE)
@@ -155,13 +155,13 @@ class OpenAIImageGenerator:
             raise ValueError(f"prompt cannot exceed {max_prompt_chars} characters")
 
         size = arguments.get("size", "1024x1024")
-        if size not in {"1024x1024", "1536x1024", "1024x1536", "auto"}:
+        if not isinstance(size, str) or size not in {"1024x1024", "1536x1024", "1024x1536", "auto"}:
             raise ValueError("size must be 1024x1024, 1536x1024, 1024x1536 or auto")
         quality = arguments.get("quality", "high")
-        if quality not in {"low", "medium", "high", "xhigh", "max", "auto"}:
+        if not isinstance(quality, str) or quality not in {"low", "medium", "high", "xhigh", "max", "auto"}:
             raise ValueError("quality is not supported")
         background = arguments.get("background", "auto")
-        if background not in {"auto", "opaque", "transparent"}:
+        if not isinstance(background, str) or background not in {"auto", "opaque", "transparent"}:
             raise ValueError("background must be auto, opaque or transparent")
         return {
             "prompt": prompt,
