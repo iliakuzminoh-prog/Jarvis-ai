@@ -112,6 +112,8 @@ def test_build_agent_registers_only_workspace_tools(tmp_path, monkeypatch):
         "create_docx_document",
         "create_pdf_document",
     }
+    assert "build_dotnet_windows_exe" not in agent.registry.names()
+    assert "build_android_debug_apk" not in agent.registry.names()
 
 
 
