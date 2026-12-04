@@ -243,8 +243,6 @@ class ContainerBuildTools:
         except ValueError:
             pass
 
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.mkdir()
         staging_parent = self.workspace.root / ".jarvis-build-tmp"
         staging_parent.mkdir(exist_ok=True)
         if staging_parent.is_symlink():
@@ -254,6 +252,8 @@ class ContainerBuildTools:
         ignored = shutil.ignore_patterns(*_PROJECT_IGNORES)
         try:
             shutil.copytree(source, staged_project, ignore=ignored, symlinks=False)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.mkdir()
         except Exception:
             shutil.rmtree(staging_root, ignore_errors=True)
             raise
@@ -424,7 +424,7 @@ class ContainerBuildTools:
                 f"Could not start the isolated build container: {error.__class__.__name__}"
             ) from None
 
-        if timed_out or log_limit_hit:
+        if timed_out or log_limit_hit or output_limit_hit:
             try:
                 subprocess.run(
                     [self.runtime, "stop", "--time", "2", container_name],
@@ -502,6 +502,14 @@ class ContainerBuildTools:
                     candidate.unlink(missing_ok=True)
                     removed += 1
         return removed
+
+    @staticmethod
+    def _remove_empty_output(output: Path) -> None:
+        try:
+            if output.is_dir() and not output.is_symlink() and not any(output.iterdir()):
+                output.rmdir()
+        except OSError:
+            pass
 
     def _save_build_report(
         self,
@@ -618,6 +626,7 @@ class ContainerBuildTools:
             return report
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
+            self._remove_empty_output(output)
 
     def build_android_debug_apk(self, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.enabled:
@@ -696,6 +705,7 @@ class ContainerBuildTools:
                 run["exit_code"] == 0
                 and not run["timed_out"]
                 and not run["log_limit_hit"]
+                and not run.get("output_limit_hit", False)
                 and bool(artifacts)
             )
             report = self._save_build_report(
@@ -711,6 +721,7 @@ class ContainerBuildTools:
             return report
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
+            self._remove_empty_output(output)
 
     def register_tools(self, registry: ToolRegistry) -> dict[str, Any]:
         registered = self.register(registry)
