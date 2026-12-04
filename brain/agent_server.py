@@ -22,6 +22,7 @@ from .web_search import BraveContextSearch
 from .artifacts import SpreadsheetTools
 from .document_artifacts import DocumentTools
 from .build_runner import ContainerBuildTools
+from .image_generation import build_image_tool
 
 
 class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
@@ -152,6 +153,9 @@ def build_agent(
     SpreadsheetTools(workspace_tools).register(registry)
     DocumentTools(workspace_tools).register(registry)
     ContainerBuildTools(workspace_tools).register(registry)
+    image_tools = build_image_tool(workspace_tools)
+    if image_tools is not None:
+        image_tools.register(registry)
     search_key = brave_api_key or os.environ.get("BRAVE_SEARCH_API_KEY", "")
     if search_key.strip():
         BraveContextSearch(search_key).register(registry)
