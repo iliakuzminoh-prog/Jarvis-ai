@@ -127,6 +127,8 @@ def test_build_agent_registers_brave_search_only_when_server_key_is_configured(
     tmp_path,
     monkeypatch,
 ):
+    monkeypatch.delenv("JARVIS_IMAGE_API_KEY", raising=False)
+    monkeypatch.delenv("JARVIS_IMAGE_MODEL", raising=False)
     monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "server-side-test-key")
     agent = build_agent(
         base_url="https://provider.example.test/v1",
@@ -178,5 +180,7 @@ def test_build_agent_registers_image_generation_only_when_configured(tmp_path, m
     assert "generate_image" in agent.registry.names()
     assert getattr(agent.provider, "api_key") == "reasoning-secret"
     image_tool = agent.registry._tools["generate_image"]
-    assert "server-image-secret" not in repr(image_tool)
-    assert "image-test-model" in image_tool.description
+    assert "server-image-secret" not in repr(agent.registry.schemas())
+    adapter = image_tool.handler.__self__
+    assert adapter.generator.model == "image-test-model"
+    assert adapter.generator._api_key == "server-image-secret"
