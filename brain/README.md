@@ -152,6 +152,19 @@ Current prototype limits: this server has no browser-search tool, image-generati
 
     python -m pytest -q tests/test_agent.py tests/test_workspace.py tests/test_providers.py tests/test_agent_server.py
 
+### Execute test cases against the connected model
+
+After preparing a reviewed benchmark, or an exploratory stress-candidate file, run the agent on each case and preserve the actual answers/tool events:
+
+    $env:JARVIS_MODEL_BASE_URL = "https://YOUR_MODEL_PROVIDER/v1"
+    $env:JARVIS_MODEL_NAME = "YOUR_TOOL_CAPABLE_MODEL"
+    $env:JARVIS_MODEL_API_KEY = "PROVIDER_KEY"
+    python -m brain.agent_benchmark --input runs/stress-candidates.jsonl --output runs/stress-answers.jsonl --limit 1000 --include-unreviewed --workspace .\\jarvis-workspace
+
+The case limit is mandatory. A single case can trigger multiple model requests when the agent calls tools, so provider billing may exceed the number of cases. Results are written in bounded batches to JSONL and a sidecar checkpoint; use the same input, model, limit and batch size with --resume after interruption. The runner records the original reference answer and whether the prompt was approved, but it does not grade the response or promote unreviewed cases. The benchmark file and result file are separate.
+
+A test run is evidence only for the exact provider/model, tool registry, prompt set, settings and code revision recorded for that run. It is not proof of universal language understanding or a zero-hallucination guarantee.
+
 ## 7. Streaming stress-test case generation
 
 The stress generator creates deterministic variants of approved benchmark prompts without loading the complete dataset into memory. It currently covers character deletion/insertion/duplication, adjacent transposition, neighboring-key errors, Russian/English keyboard-layout mistakes, visually similar Cyrillic/Latin characters, case changes, whitespace and punctuation.
