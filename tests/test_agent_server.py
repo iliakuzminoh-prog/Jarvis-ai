@@ -161,6 +161,8 @@ def test_build_agent_exposes_container_builds_only_when_server_is_configured(
         )
     assert "build_dotnet_windows_exe" in agent.registry.names()
     assert "build_android_debug_apk" in agent.registry.names()
+    assert "run_dotnet_tests" in agent.registry.names()
+    assert "run_android_unit_tests" in agent.registry.names()
 
 
 
