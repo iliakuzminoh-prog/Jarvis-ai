@@ -146,6 +146,19 @@ PowerShell example:
 
 The provider key stays on the server. JARVIS_API_KEY is a separate client-to-Jarvis key. The Android app can point to the agent endpoint using its normal model endpoint setting; network access from a phone requires a trusted HTTPS reverse proxy and a valid certificate. Never expose the development HTTP listener directly to the internet.
 
+### Optional web research tool
+
+Set BRAVE_SEARCH_API_KEY in the server process environment to register the web_search tool:
+
+    $env:BRAVE_SEARCH_API_KEY = "SERVER_SIDE_SEARCH_KEY"
+
+When the variable is absent, the tool is not registered and Jarvis must not claim it searched the web. The integration uses Brave's LLM Context endpoint, which returns extracted source passages and URL/date metadata for an agent rather than arbitrary-page scraping. SafeSearch is fixed to strict, relevance filtering defaults to strict, context is capped at 8192 tokens, and web_search is limited to three calls per task. The model is instructed to cite only returned URLs, prefer primary sources and compare independent sources for important claims.
+
+Official API documentation: https://api.search.brave.com/documentation/services/llm-context
+
+Keep the search key on the server and never commit it or put it in the Android app. API usage may consume paid credits; configure an explicit provider budget before large-scale searches or benchmark runs. Search results are not automatically true: a source can be wrong, stale, incomplete or biased.
+
+
 Current prototype limits: this server has no browser-search tool, image-generation tool, EXE/APK build tool, spreadsheet/document artifact generator, smart-home connector or autonomous code execution. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
 
 ### Agent regression tests
@@ -164,6 +177,9 @@ After preparing a reviewed benchmark, or an exploratory stress-candidate file, r
 The case limit is mandatory. A single case can trigger multiple model requests when the agent calls tools, so provider billing may exceed the number of cases. Results are written in bounded batches to JSONL and a sidecar checkpoint; use the same input, model, limit and batch size with --resume after interruption. The runner records the original reference answer and whether the prompt was approved, but it does not grade the response or promote unreviewed cases. The benchmark file and result file are separate.
 
 A test run is evidence only for the exact provider/model, tool registry, prompt set, settings and code revision recorded for that run. It is not proof of universal language understanding or a zero-hallucination guarantee.
+
+The runner requires an explicit case limit. Each case can trigger several model requests and up to the configured tool-call limits, so the limit is not a guarantee of total provider request count or price. Use small samples first and inspect outputs before increasing the budget.
+
 
 ## 7. Streaming stress-test case generation
 
