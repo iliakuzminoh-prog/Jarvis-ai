@@ -320,6 +320,11 @@ class ContainerBuildTools:
         container_name = "jarvis-build-" + container_id
         log_path = staging_root / "container.log"
         network = "bridge" if allow_network else "none"
+        if any("," in str(path) or "\n" in str(path) or "\r" in str(path)
+               for path in (staged_project, output)):
+            raise BuildRunnerError(
+                "Build paths cannot contain commas or line breaks because they are container mount arguments"
+            )
         baseline_bytes, baseline_files = self._measure_build_tree(
             [staged_project, output]
         )
@@ -403,12 +408,13 @@ class ContainerBuildTools:
                         output_limit_hit = True
 
                 if timed_out or log_limit_hit or output_limit_hit:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=5)
+                    if process.poll() is None:
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait(timeout=5)
         except FileNotFoundError:
             raise BuildRunnerError(
                 f"Container runtime {self.runtime!r} is not available"
