@@ -345,10 +345,21 @@ class Agent:
                 output = outcome.as_json()
                 remaining = self.config.max_total_tool_output_chars - total_tool_output
                 if len(output) > remaining:
-                    output = json.dumps(
-                        {"ok": False, "error": "Tool output truncated by task budget"},
-                        ensure_ascii=False,
+                    tool_events.append(
+                        {"tool": name, "ok": outcome.ok, "output_chars": 0}
                     )
+                    return AgentResponse(
+                        content=(
+                            "Я остановил задачу: результат инструмента превышает оставшийся "
+                            "лимит данных. Инструмент мог завершить действие, но я не буду "
+                            "передавать неполный результат модели как полный."
+                        ),
+                        steps=step,
+                        tool_calls=total_calls,
+                        stop_reason="tool_output_budget",
+                        tool_events=tuple(tool_events),
+                    )
+
                 total_tool_output += len(output)
                 tool_events.append(
                     {
