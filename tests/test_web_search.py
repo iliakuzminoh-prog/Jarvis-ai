@@ -121,8 +121,15 @@ def test_brave_search_registers_a_bounded_tool_schema():
     BraveContextSearch("test-key", retries=0).register(registry)
     assert registry.names() == ("web_search",)
 
-    outcome = registry.execute("web_search", {"query": "official documentation"})
-    assert not outcome.ok or outcome.data["source_count"] == 0
+    with patch(
+        "urllib.request.build_opener",
+        return_value=FakeOpener(
+            FakeResponse({"grounding": {"generic": []}, "sources": {}})
+        ),
+    ):
+        outcome = registry.execute("web_search", {"query": "official documentation"})
+    assert outcome.ok is True
+    assert outcome.data["source_count"] == 0
 
 
 @pytest.mark.parametrize(
@@ -211,7 +218,7 @@ def test_brave_search_handles_empty_grounding_without_fabricating_sources():
     assert result["sources"] == []
 
 
-def test_brave_search_rejects_non_https_redirect_target_urls_in_response():
+def test_brave_search_discards_unsafe_urls_in_source_results():
     payload = {
         "grounding": {
             "generic": [
