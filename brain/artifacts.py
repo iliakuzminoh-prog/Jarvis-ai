@@ -253,7 +253,7 @@ class SpreadsheetTools:
         )
         if total_cells > self.max_total_cells:
             raise ArtifactValidationError(
-                f"Workbook contains {total_cells} cells; limit is {self.max_total_cells}"
+                f"Workbook exceeds the cell limit: {total_cells} cells; maximum is {self.max_total_cells}"
             )
 
         workbook = Workbook()
