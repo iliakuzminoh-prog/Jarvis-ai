@@ -356,7 +356,54 @@ class SpreadsheetTools:
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 1_000},
                     "title": {"type": "string", "maxLength": 255},
-                    "sheets": {"type": "array"},
+                    "sheets": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "minLength": 1, "maxLength": 31},
+                                "headers": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "maxItems": 100,
+                                    "items": {"type": "string", "minLength": 1, "maxLength": 255},
+                                },
+                                "rows": {
+                                    "type": "array",
+                                    "maxItems": 10000,
+                                    "items": {
+                                        "type": "array",
+                                        "maxItems": 100,
+                                        "items": {
+                                            "anyOf": [
+                                                {"type": "string", "maxLength": 10000},
+                                                {"type": "number"},
+                                                {"type": "integer"},
+                                                {"type": "boolean"},
+                                                {"type": "null"},
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "formula": {"type": "string", "maxLength": 512}
+                                                    },
+                                                    "required": ["formula"],
+                                                    "additionalProperties": False,
+                                                },
+                                            ]
+                                        },
+                                    },
+                                },
+                                "freeze_panes": {"type": ["string", "null"]},
+                                "auto_filter": {"type": "boolean"},
+                                "column_widths": {"type": "object"},
+                                "number_formats": {"type": "object"},
+                            },
+                            "required": ["name", "headers"],
+                            "additionalProperties": False,
+                        },
+                    },
                     "overwrite": {"type": "boolean"},
                 },
                 "required": ["path", "sheets"],
