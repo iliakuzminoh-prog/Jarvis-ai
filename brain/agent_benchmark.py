@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 import time
+from itertools import chain
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -204,6 +205,17 @@ def run_agent_benchmark(
             "Output or state already exists. Choose another path or pass resume=True."
         )
 
+    # Validate the first record before creating output/state files. A bad first
+    # row must not leave an empty, unusable run that then blocks a corrected retry.
+    source_items = iter_benchmark_items(
+        source,
+        include_unreviewed=include_unreviewed,
+    )
+    first_item = next(source_items, None)
+    if first_item is None:
+        raise ValueError("Benchmark input contains no usable records")
+    initial_items = chain((first_item,), source_items)
+
     initial_state = {
         **config,
         "completed_cases": 0,
@@ -222,6 +234,7 @@ def run_agent_benchmark(
             completed=0,
             batch_size=batch_size,
             max_batches=max_batches,
+            items=initial_items,
         )
 
 
@@ -236,6 +249,7 @@ def _continue_run(
     completed: int,
     batch_size: int,
     max_batches: int | None,
+    items: Iterator[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     started = time.monotonic()
     generated_this_run = 0
@@ -244,10 +258,11 @@ def _continue_run(
     source_position = 0
     stopped_by_batch_limit = False
 
-    items = iter_benchmark_items(
-        source,
-        include_unreviewed=config["include_unreviewed"],
-    )
+    if items is None:
+        items = iter_benchmark_items(
+            source,
+            include_unreviewed=config["include_unreviewed"],
+        )
     for item in items:
         if source_position < completed:
             source_position += 1
