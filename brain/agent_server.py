@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -90,7 +91,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
             self.send_json(
                 200,
                 {
-                    "id": f"jarvis-agent-{int(time.time() * 1000)}",
+                    "id": f"jarvis-agent-{uuid.uuid4().hex}",
                     "object": "chat.completion",
                     "created": int(time.time()),
                     "model": self.model_name,
@@ -101,12 +102,8 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                             "finish_reason": "stop",
                         }
                     ],
-                    "usage": {
-                        "prompt_tokens": 0,
-                        "completion_tokens": 0,
-                        "total_tokens": 0,
-                    },
                     "jarvis_agent": {
+                        "usage_available": False,
                         "steps": result.steps,
                         "tool_calls": result.tool_calls,
                         "stop_reason": result.stop_reason,
