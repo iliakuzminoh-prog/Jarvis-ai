@@ -10,6 +10,13 @@ from typing import Any
 from .agent import AgentError
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so Authorization credentials stay on the configured host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, new_url):
+        return None
+
+
 class ProviderError(RuntimeError):
     """A safe, user-presentable provider failure."""
 
@@ -88,7 +95,8 @@ class OpenAICompatibleProvider:
         )
 
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            with opener.open(request, timeout=self.timeout_seconds) as response:
                 response_body = response.read(self.max_response_bytes + 1)
         except urllib.error.HTTPError as error:
             # Do not echo request headers or credentials. Provider error bodies can contain
