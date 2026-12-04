@@ -17,6 +17,7 @@ from typing import Any
 from .agent import Agent, AgentConfig, AgentError, ToolRegistry
 from .providers import OpenAICompatibleProvider, ProviderError
 from .workspace import WorkspaceTools
+from .web_search import BraveContextSearch
 
 
 class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
@@ -137,6 +138,7 @@ def build_agent(
     workspace: str | Path,
     max_steps: int = 8,
     max_tool_calls: int = 12,
+    brave_api_key: str | None = None,
 ) -> Agent:
     provider = OpenAICompatibleProvider(
         base_url=base_url,
@@ -145,6 +147,9 @@ def build_agent(
     )
     registry = ToolRegistry()
     WorkspaceTools(workspace).register(registry)
+    search_key = brave_api_key or os.environ.get("BRAVE_SEARCH_API_KEY", "")
+    if search_key.strip():
+        BraveContextSearch(search_key).register(registry)
     return Agent(
         provider,
         registry,
