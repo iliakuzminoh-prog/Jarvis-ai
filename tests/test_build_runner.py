@@ -85,6 +85,8 @@ def test_build_tools_register_only_when_runtime_and_images_are_configured(tmp_pa
     assert set(registry.names()) == {
         "build_dotnet_windows_exe",
         "build_android_debug_apk",
+        "run_dotnet_tests",
+        "run_android_unit_tests",
     }
 
 
@@ -494,3 +496,119 @@ def test_container_output_quota_stops_the_container_runtime(tmp_path, monkeypatc
     )
     assert result["output_limit_hit"] is True
     assert stopped and stopped[0][1] == "stop"
+
+
+
+def test_run_dotnet_tests_executes_only_fixed_test_command(tmp_path, monkeypatch):
+    workspace, _project = make_project(tmp_path)
+    tools = make_tools(workspace)
+    seen = []
+
+    def fake_run(**kwargs):
+        seen.append(kwargs["command"])
+        return {
+            "exit_code": 0,
+            "timed_out": False,
+            "log_limit_hit": False,
+            "output_limit_hit": False,
+            "duration_seconds": 2.5,
+            "log_bytes": 64,
+            "log_text": "Passed: 12, Failed: 0\n",
+        }
+
+    monkeypatch.setattr(tools, "_run_container", fake_run)
+    result = tools.run_dotnet_tests(
+        {
+            "project_path": "demo",
+            "output_path": "test-results/dotnet",
+        }
+    )
+    assert result["success"] is True
+    assert result["target"] == "dotnet-release-tests"
+    assert seen[0][0:2] == ["dotnet", "test"]
+    assert "--configuration" in seen[0]
+    assert "-p:EnableWindowsTargeting=true" in seen[0]
+    assert "--no-restore" not in seen[0]
+    assert "shell" not in seen[0]
+    assert (workspace.root / result["build_log"]).read_text(encoding="utf-8").startswith("Passed")
+
+
+def test_run_android_unit_tests_executes_fixed_gradle_test_task_offline(tmp_path, monkeypatch):
+    workspace = WorkspaceTools(tmp_path / "workspace")
+    project = workspace.root / "android-app"
+    (project / "app" / "src" / "main").mkdir(parents=True)
+    (project / "settings.gradle").write_text("rootProject.name='Demo'", encoding="utf-8")
+    (project / "app" / "build.gradle").write_text("plugins {}", encoding="utf-8")
+    (project / "app" / "src" / "main" / "AndroidManifest.xml").write_text(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application /></manifest>',
+        encoding="utf-8",
+    )
+    tools = make_tools(workspace)
+    seen = []
+
+    def fake_run(**kwargs):
+        seen.append(kwargs["command"])
+        return {
+            "exit_code": 0,
+            "timed_out": False,
+            "log_limit_hit": False,
+            "output_limit_hit": False,
+            "duration_seconds": 2.0,
+            "log_bytes": 32,
+            "log_text": "BUILD SUCCESSFUL\n",
+        }
+
+    monkeypatch.setattr(tools, "_run_container", fake_run)
+    result = tools.run_android_unit_tests(
+        {
+            "project_path": "android-app",
+            "output_path": "test-results/android",
+        }
+    )
+    assert result["success"] is True
+    assert result["target"] == "android-debug-unit-tests"
+    assert seen[0] == ["gradle", "--no-daemon", "--offline", "testDebugUnitTest"]
+
+
+def test_test_runner_failure_returns_failed_report_and_log(tmp_path, monkeypatch):
+    workspace, _project = make_project(tmp_path)
+    tools = make_tools(workspace)
+    monkeypatch.setattr(
+        tools,
+        "_run_container",
+        lambda **_kwargs: {
+            "exit_code": 1,
+            "timed_out": False,
+            "log_limit_hit": False,
+            "output_limit_hit": False,
+            "duration_seconds": 1.0,
+            "log_bytes": 30,
+            "log_text": "Tests failed: assertion mismatch\n",
+        },
+    )
+    result = tools.run_dotnet_tests(
+        {
+            "project_path": "demo",
+            "output_path": "test-results/failed",
+        }
+    )
+    assert result["success"] is False
+    assert result["exit_code"] == 1
+    assert "assertion mismatch" in (
+        workspace.root / result["build_log"]
+    ).read_text(encoding="utf-8")
+
+
+def test_test_runner_requires_server_network_permission(tmp_path, monkeypatch):
+    workspace, _project = make_project(tmp_path)
+    tools = make_tools(workspace)
+    monkeypatch.delenv("JARVIS_ALLOW_BUILD_NETWORK", raising=False)
+    with pytest.raises(BuildRunnerError, match="JARVIS_ALLOW_BUILD_NETWORK"):
+        tools.run_dotnet_tests(
+            {
+                "project_path": "demo",
+                "output_path": "test-results/network",
+                "allow_network": True,
+            }
+        )
+    assert not (workspace.root / "test-results" / "network").exists()
