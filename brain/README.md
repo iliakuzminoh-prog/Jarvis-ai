@@ -124,11 +124,12 @@ For phone access over a network, do not expose the plain HTTP server directly to
 
 The brain.agent module adds a tool-calling loop with strict limits on model steps, tool calls and combined tool output. Tools must be explicitly registered by the host; model text is never evaluated as shell, Python or JavaScript. Tool arguments are checked against the registered JSON Schema before a handler runs.
 
-The first built-in tools are limited to one configured workspace:
+The built-in tools operate inside one configured workspace:
 - list regular files;
 - read UTF-8 text files;
 - create or explicitly overwrite UTF-8 text files;
-- search text and report matching paths/line numbers.
+- search text and report matching paths/line numbers;
+- create real multi-sheet Excel .xlsx workbooks.
 
 Absolute paths, parent traversal, escaping symlinks, binary reads and oversized files are rejected. The workspace tools do not execute code. A real build/debug feature requires a separate isolated runner with resource limits and a controlled build image; do not replace that boundary with unrestricted subprocess execution.
 
@@ -159,11 +160,41 @@ Official API documentation: https://api.search.brave.com/documentation/services/
 Keep the search key on the server and never commit it or put it in the Android app. API usage may consume paid credits; configure an explicit provider budget before large-scale searches or benchmark runs. Search results are not automatically true: a source can be wrong, stale, incomplete or biased.
 
 
-Current prototype limits: this server has no browser-search tool, image-generation tool, EXE/APK build tool, spreadsheet/document artifact generator, smart-home connector or autonomous code execution. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
+Current prototype limits: the optional Brave web-search tool exists, but there is no general interactive browser automation; there is no image-generation provider, isolated EXE/APK build runner, DOCX/PDF generator or smart-home connector. The server does not execute arbitrary code. Spreadsheet generation is implemented as a bounded XLSX tool, described below. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
+
+### Create native Excel workbooks
+
+The server registers create_xlsx_workbook automatically. It writes an actual OOXML .xlsx file with openpyxl inside the configured workspace, not a CSV renamed to .xlsx. It supports multiple sheets, header styling, column widths, frozen panes, filters, number formats, text/numeric/boolean cells and explicitly requested formulas.
+
+Example tool arguments:
+
+    {
+      "path": "reports/quarterly-sales.xlsx",
+      "title": "Quarterly sales",
+      "sheets": [
+        {
+          "name": "Summary",
+          "headers": ["Month", "Revenue", "Margin"],
+          "rows": [
+            ["January", 1250.5, 0.25],
+            ["February", 1875, 0.3],
+            ["Total", {"formula": "=SUM(B2:B3)"}, null]
+          ],
+          "freeze_panes": "A2",
+          "auto_filter": true,
+          "column_widths": {"A": 18, "B": 16},
+          "number_formats": {"B": "#,##0.00", "C": "0.0%"}
+        }
+      ]
+    }
+
+A formula must use an explicit object with the only property formula. The formula allow-list is deliberately limited to common spreadsheet functions; external links, DDE and unsafe formula functions are rejected. A string such as =HYPERLINK(...) stays text. Jarvis does not calculate formula results itself: Excel or LibreOffice recalculates them when the workbook is opened.
+
+Current caps: 20 sheets, 100 columns per sheet, 10000 data rows per sheet, 50000 worksheet cells total and 20 MB generated workbook. It refuses to overwrite an existing workbook unless overwrite=true. The path must stay inside the Jarvis workspace. The file write is atomic, so a failed generation does not leave a half-written workbook.
 
 ### Agent regression tests
 
-    python -m pytest -q tests/test_agent.py tests/test_workspace.py tests/test_providers.py tests/test_agent_server.py
+    python -m pytest -q
 
 ### Execute test cases against the connected model
 
