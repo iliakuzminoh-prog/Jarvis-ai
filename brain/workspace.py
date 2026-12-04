@@ -176,6 +176,67 @@ class WorkspaceTools:
                     return {"matches": matches, "files_examined": examined, "truncated": True}
         return {"matches": matches, "files_examined": examined, "truncated": False}
 
+
+
+    def atomic_write_bytes(
+        self,
+        relative_path: str,
+        data: bytes,
+        *,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Atomically write a bounded binary artifact inside the workspace."""
+        if not isinstance(data, bytes):
+            raise TypeError("Binary artifact data must be bytes")
+        if len(data) > self.max_file_bytes * 20:
+            raise WorkspaceViolation(
+                f"Artifact exceeds the {self.max_file_bytes * 20} byte binary write limit"
+            )
+
+        target = self._resolve(relative_path)
+        if target.exists() and not overwrite:
+            raise WorkspaceViolation(
+                "File already exists; set overwrite=true to replace it"
+            )
+        if target.exists() and (target.is_dir() or target.is_symlink()):
+            raise WorkspaceViolation("Only regular files may be replaced")
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target = self._resolve(relative_path)
+        if target.exists() and not overwrite:
+            raise WorkspaceViolation(
+                "File appeared during write; refusing to overwrite it"
+            )
+        if target.exists() and (target.is_dir() or target.is_symlink()):
+            raise WorkspaceViolation("Only regular files may be replaced")
+
+        import tempfile
+
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{target.name}.",
+            suffix=".jarvis-tmp",
+            dir=target.parent,
+        )
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if target.exists() and not overwrite:
+                raise WorkspaceViolation(
+                    "File appeared during write; refusing to overwrite it"
+                )
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+        return {
+            "path": target.relative_to(self.root).as_posix(),
+            "bytes_written": len(data),
+            "overwritten": bool(overwrite),
+        }
+
     def register(self, registry: ToolRegistry) -> None:
         registry.register(
             name="workspace_list_files",
