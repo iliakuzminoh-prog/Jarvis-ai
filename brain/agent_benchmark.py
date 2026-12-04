@@ -144,6 +144,7 @@ def run_agent_benchmark(
         "agent_max_steps": agent.config.max_steps,
         "agent_max_tool_calls": agent.config.max_tool_calls,
         "agent_max_tool_output_chars": agent.config.max_total_tool_output_chars,
+        "agent_max_calls_per_tool": dict(agent.config.max_calls_per_tool),
         "tool_names": list(agent.registry.names()),
     }
     output.parent.mkdir(parents=True, exist_ok=True)
