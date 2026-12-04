@@ -499,7 +499,7 @@ class ContainerBuildTools:
         try:
             project = self._find_csproj(staged_project, arguments.get("project_file"))
             project_arg = self._container_project_path(project, staged_project)
-            restore = self._run_container(
+            run = self._run_container(
                 image=image,
                 staged_project=staged_project,
                 output=output,
@@ -517,8 +517,6 @@ class ContainerBuildTools:
                 allow_network=allow_network,
                 timeout_seconds=timeout_seconds,
             )
-            run = run
-
             self._remove_output_symlinks(output)
             exe_files = sorted(
                 path for path in output.rglob("*.exe")
