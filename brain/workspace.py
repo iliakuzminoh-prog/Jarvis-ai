@@ -34,6 +34,8 @@ class WorkspaceTools:
             raise ValueError("max_list_items must be between 1 and 2000")
         self.max_file_bytes = max_file_bytes
         self.max_list_items = max_list_items
+        self.max_directories = 2_000
+        self.max_search_files = 2_000
 
     def _resolve(self, relative_path: str) -> Path:
         if not isinstance(relative_path, str) or not relative_path.strip():
@@ -53,11 +55,15 @@ class WorkspaceTools:
         if not directory.is_dir():
             raise WorkspaceViolation("The requested directory does not exist")
         items: list[dict[str, Any]] = []
+        directories_seen = 0
         for current, dirs, files in os.walk(directory, followlinks=False):
+            directories_seen += 1
             dirs[:] = [
                 name for name in dirs
                 if not (Path(current) / name).is_symlink()
             ]
+            if directories_seen > self.max_directories:
+                return {"files": items, "truncated": True}
             for name in sorted(files):
                 path = Path(current) / name
                 if path.is_symlink():
@@ -136,16 +142,22 @@ class WorkspaceTools:
         needle = query if case_sensitive else query.casefold()
         matches: list[dict[str, Any]] = []
         examined = 0
+        directories_seen = 0
         for current, dirs, files in os.walk(directory, followlinks=False):
+            directories_seen += 1
             dirs[:] = [
                 name for name in dirs
                 if not (Path(current) / name).is_symlink()
             ]
+            if directories_seen > self.max_directories:
+                return {"matches": matches, "files_examined": examined, "truncated": True}
             for name in sorted(files):
                 path = Path(current) / name
                 if path.is_symlink() or path.stat().st_size > self.max_file_bytes:
                     continue
                 examined += 1
+                if examined > self.max_search_files:
+                    return {"matches": matches, "files_examined": examined - 1, "truncated": True}
                 try:
                     text = path.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
