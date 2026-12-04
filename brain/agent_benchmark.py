@@ -182,7 +182,7 @@ def run_agent_benchmark(
                     "model": model_name,
                     "input": str(source),
                     "output": str(output),
-                    "generated_this_run": 0,
+                    "cases_executed_this_run": 0,
                     "total_completed": completed,
                     "complete": True,
                     "resumed": True,
