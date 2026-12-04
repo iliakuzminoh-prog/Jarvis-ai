@@ -192,6 +192,33 @@ A formula must use an explicit object with the only property formula. The formul
 
 Current caps: 20 sheets, 100 columns per sheet, 10000 data rows per sheet, 50000 worksheet cells total and 20 MB generated workbook. It refuses to overwrite an existing workbook unless overwrite=true. The path must stay inside the Jarvis workspace. The file write is atomic, so a failed generation does not leave a half-written workbook.
 
+### Create Word documents and PDFs
+
+The server also registers create_docx_document and create_pdf_document. Both tools create native binary files in the same restricted workspace. Supported blocks are headings (levels 1-3), paragraphs, bullets, numbered items, page breaks and tables. DOCX output is built with python-docx; PDF output is built with ReportLab.
+
+Example blocks:
+
+    {
+      "path": "reports/project-summary.docx",
+      "title": "Project summary",
+      "author": "Jarvis",
+      "blocks": [
+        {"type": "heading", "level": 1, "text": "Overview"},
+        {"type": "paragraph", "text": "This is the project summary."},
+        {"type": "bullet", "text": "First requirement"},
+        {"type": "numbered", "text": "First implementation step"},
+        {
+          "type": "table",
+          "headers": ["Feature", "Status"],
+          "rows": [["Workspace", "Implemented"], ["Build runner", "Not implemented"]]
+        }
+      ]
+    }
+
+For a PDF containing Russian/Cyrillic text, configure font_path to a licensed TrueType font file that is already inside the Jarvis workspace. font_bold_path may point to a matching bold face. Without a Unicode font, the PDF tool intentionally accepts ASCII-only content rather than silently producing missing-glyph boxes. DOCX stores Unicode text directly; final glyph appearance depends on fonts available in Word/LibreOffice.
+
+Limits: 500 document blocks, 20000 table cells, 500000 text characters and 20 MB per output. Tables are limited to 20 columns and 2000 rows per table. Existing files are protected unless overwrite=true. Both formats are written atomically inside the workspace. The PDF generator does not fetch remote images or render arbitrary HTML; it accepts structured text and tables only.
+
 ### Agent regression tests
 
     python -m pytest -q
