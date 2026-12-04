@@ -205,7 +205,7 @@ class AgentConfig:
     max_steps: int = 8
     max_tool_calls: int = 12
     max_total_tool_output_chars: int = 60_000
-    max_calls_per_tool: dict[str, int] = field(default_factory=lambda: {"web_search": 3})
+    max_calls_per_tool: dict[str, int] = field(default_factory=lambda: {"web_search": 3, "generate_image": 1})
 
     def validate(self) -> None:
         if not 1 <= self.max_steps <= 32:
