@@ -7,7 +7,7 @@ from io import BytesIO
 from typing import Any
 
 from .agent import ToolRegistry
-from .workspace import WorkspaceTools, WorkspaceViolation
+from .workspace import WorkspaceTools
 
 try:
     from openpyxl import Workbook
@@ -141,8 +141,15 @@ def _validate_sheet(sheet: Any, index: int) -> dict[str, Any]:
             raise ArtifactValidationError(
                 f"Sheet {name!r} freeze_panes must be a cell coordinate such as A2 or C3"
             )
-        if len(freeze_panes) > 4:
-            raise ArtifactValidationError("freeze_panes coordinate is outside workbook limits")
+        match = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,4})", freeze_panes, re.IGNORECASE)
+        column_number = 0
+        for character in match.group(1).upper():
+            column_number = column_number * 26 + ord(character) - ord("A") + 1
+        row_number = int(match.group(2))
+        if column_number > len(headers) or row_number > len(rows) + 1:
+            raise ArtifactValidationError(
+                "freeze_panes must point inside the populated sheet"
+            )
 
     auto_filter = sheet.get("auto_filter", True)
     if not isinstance(auto_filter, bool):
@@ -157,6 +164,11 @@ def _validate_sheet(sheet: Any, index: int) -> dict[str, Any]:
             raise ArtifactValidationError("Column widths must use Excel column letters")
         if not isinstance(width, (int, float)) or isinstance(width, bool) or not 8 <= width <= 60:
             raise ArtifactValidationError("Column widths must be numbers between 8 and 60")
+        column_number = 0
+        for character in column.upper():
+            column_number = column_number * 26 + ord(character) - ord("A") + 1
+        if column_number > len(headers):
+            raise ArtifactValidationError("column_widths references a column outside the sheet")
         normalized_widths[column.upper()] = float(width)
 
     formats = sheet.get("number_formats", {})
@@ -170,6 +182,11 @@ def _validate_sheet(sheet: Any, index: int) -> dict[str, Any]:
             raise ArtifactValidationError("Number formats must be non-empty strings up to 100 characters")
         if _XML_FORBIDDEN.search(number_format):
             raise ArtifactValidationError("Number format contains invalid control characters")
+        column_number = 0
+        for character in column.upper():
+            column_number = column_number * 26 + ord(character) - ord("A") + 1
+        if column_number > len(headers):
+            raise ArtifactValidationError("number_formats references a column outside the sheet")
         normalized_formats[column.upper()] = number_format
 
     return {
@@ -211,6 +228,14 @@ class SpreadsheetTools:
         overwrite = arguments.get("overwrite", False)
         if not isinstance(overwrite, bool):
             raise ArtifactValidationError("overwrite must be a boolean")
+        # Reject path traversal and existing targets before spending time building the workbook.
+        target = self.workspace._resolve(path)
+        if target.exists() and not overwrite:
+            raise ArtifactValidationError(
+                "Workbook already exists; set overwrite=true to replace it"
+            )
+        if target.exists() and (target.is_dir() or target.is_symlink()):
+            raise ArtifactValidationError("Only regular workbook files may be replaced")
         sheets = arguments.get("sheets")
         if not isinstance(sheets, list) or not 1 <= len(sheets) <= self.max_sheets:
             raise ArtifactValidationError(
@@ -223,7 +248,7 @@ class SpreadsheetTools:
             raise ArtifactValidationError("Worksheet names must be unique")
 
         total_cells = sum(
-            len(sheet["headers"]) + sum(len(row) for row in sheet["rows"])
+            len(sheet["headers"]) * (1 + len(sheet["rows"]))
             for sheet in normalized
         )
         if total_cells > self.max_total_cells:
