@@ -398,7 +398,45 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         buildUi()
+        val migrationStatus = migrateLegacyApiKey()
         restoreConversation()
+        migrationStatus?.let { status.text = it }
+    }
+
+    /**
+     * The previous app version stored "api_key" in ordinary preferences.
+     * Migrate it only after the encrypted write has been committed; if that
+     * fails, leave the original value untouched so the user does not lose it.
+     */
+    private fun migrateLegacyApiKey(): String? {
+        val legacyKey = preferences.getString("api_key", null) ?: return null
+
+        if (legacyKey.isBlank()) {
+            val removed = preferences.edit().remove("api_key").commit()
+            return if (removed) {
+                "Старая пустая запись ключа удалена"
+            } else {
+                "Не удалось очистить старую запись ключа"
+            }
+        }
+
+        return try {
+            val alreadyEncrypted = secureStore.get(API_KEY_NAME)
+            if (alreadyEncrypted.isNullOrBlank()) {
+                secureStore.put(API_KEY_NAME, legacyKey)
+            }
+
+            val removed = preferences.edit().remove("api_key").commit()
+            if (removed) {
+                "Старый API-ключ перенесён в защищённое хранилище"
+            } else {
+                "Ключ зашифрован, но старая незашифрованная запись пока осталась"
+            }
+        } catch (error: Exception) {
+            "Не удалось перенести старый API-ключ: " +
+                (error.message ?: "неизвестная ошибка") +
+                ". Исходная запись не удалялась."
+        }
     }
 
     private fun buildUi() {
