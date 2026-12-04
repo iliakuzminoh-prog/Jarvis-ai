@@ -162,6 +162,20 @@ Keep the search key on the server and never commit it or put it in the Android a
 
 Current prototype limits: the optional Brave web-search tool exists, but there is no general interactive browser automation, image-generation provider or smart-home connector. Fixed EXE/APK build recipes and DOCX/PDF/XLSX artifact generators are implemented, but build tools are disabled unless an administrator explicitly provisions and enables an isolated container runtime. The server does not execute arbitrary model-provided commands. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
 
+### Generate original images through an Image API provider
+
+Set these variables in the Jarvis server process to register generate_image:
+
+    JARVIS_IMAGE_API_KEY=SERVER_SIDE_IMAGE_API_KEY
+    JARVIS_IMAGE_MODEL=YOUR_IMAGE_MODEL
+    JARVIS_IMAGE_BASE_URL=https://api.openai.com/v1
+
+The base URL defaults to the OpenAI API. The configured model must support the OpenAI Images API request format and return base64 image data. The tool asks for one PNG per task and supports square, landscape, portrait or automatic size, quality and background options. It saves the actual PNG bytes under the workspace and returns the file path and dimensions.
+
+The image key never goes to the reasoning model or Android app. The provider endpoint must use HTTPS unless it is loopback. Redirects are rejected; provider-returned image URLs are not fetched. PNG dimensions, chunk boundaries and CRC checks are validated before an atomic workspace write. Each agent task permits at most one image-generation call, and failed POST requests are not automatically retried because a retry could create a second billable image.
+
+This is a configurable API integration, not the ChatGPT app's built-in image tool. A provider API key and a model that supports image generation are required; API usage may be billed separately. CI tests use a mocked API response, not a live paid image request. The generated-image feature is not verified against a real provider until an authorized key/model is configured and an actual image file is produced.
+
 ### Create native Excel workbooks
 
 The server registers create_xlsx_workbook automatically. It writes an actual OOXML .xlsx file with openpyxl inside the configured workspace, not a CSV renamed to .xlsx. It supports multiple sheets, header styling, column widths, frozen panes, filters, number formats, text/numeric/boolean cells and explicitly requested formulas.
