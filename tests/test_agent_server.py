@@ -92,7 +92,8 @@ def test_chat_endpoint_returns_openai_compatible_response():
         thread.join(timeout=2)
 
 
-def test_build_agent_registers_only_workspace_tools(tmp_path):
+def test_build_agent_registers_only_workspace_tools(tmp_path, monkeypatch):
+    monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
     agent = build_agent(
         base_url="https://provider.example.test/v1",
         model_name="test-model",
@@ -106,3 +107,20 @@ def test_build_agent_registers_only_workspace_tools(tmp_path):
         "workspace_write_file",
         "workspace_search_text",
     }
+
+
+
+def test_build_agent_registers_brave_search_only_when_server_key_is_configured(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "server-side-test-key")
+    agent = build_agent(
+        base_url="https://provider.example.test/v1",
+        model_name="test-model",
+        provider_api_key="model-provider-key",
+        workspace=tmp_path / "workspace",
+    )
+    assert "web_search" in agent.registry.names()
+    assert "workspace_read_file" in agent.registry.names()
+    assert getattr(agent.provider, "api_key") == "model-provider-key"
