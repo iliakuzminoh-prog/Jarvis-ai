@@ -223,3 +223,70 @@ def test_iter_benchmark_items_streams_and_validates_references(tmp_path):
     assert items[0]["question"] == "Question 0?"
     assert items[0]["reference_answer"] == "Reference 0."
     assert items[0]["_line_number"] == 1
+
+
+
+def test_agent_benchmark_completed_resume_reports_zero_new_cases(tmp_path):
+    source = tmp_path / "benchmark.jsonl"
+    output = tmp_path / "answers.jsonl"
+    make_benchmark(source)
+    first_provider = RecordingProvider()
+
+    first = run_agent_benchmark(
+        agent=make_agent(first_provider),
+        model_name="test-model",
+        input_path=source,
+        output_path=output,
+        limit=2,
+        batch_size=2,
+    )
+    resumed_provider = RecordingProvider()
+    second = run_agent_benchmark(
+        agent=make_agent(resumed_provider),
+        model_name="test-model",
+        input_path=source,
+        output_path=output,
+        limit=2,
+        batch_size=2,
+        resume=True,
+    )
+
+    assert first["complete"] is True
+    assert second["complete"] is True
+    assert second["cases_executed_this_run"] == 0
+    assert second["total_completed"] == 2
+    assert resumed_provider.calls == []
+
+
+def test_agent_benchmark_rejects_empty_input_before_creating_output(tmp_path):
+    source = tmp_path / "empty.jsonl"
+    output = tmp_path / "answers.jsonl"
+    source.write_text("\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="no usable records"):
+        run_agent_benchmark(
+            agent=make_agent(RecordingProvider()),
+            model_name="test-model",
+            input_path=source,
+            output_path=output,
+            limit=1,
+        )
+    assert not output.exists()
+    assert not output.with_suffix(output.suffix + ".state.json").exists()
+
+
+def test_agent_benchmark_does_not_leave_files_when_first_case_is_unapproved(tmp_path):
+    source = tmp_path / "unreviewed.jsonl"
+    output = tmp_path / "answers.jsonl"
+    make_benchmark(source, approved=False)
+
+    with pytest.raises(ValueError, match="not approved"):
+        run_agent_benchmark(
+            agent=make_agent(RecordingProvider()),
+            model_name="test-model",
+            input_path=source,
+            output_path=output,
+            limit=2,
+        )
+    assert not output.exists()
+    assert not output.with_suffix(output.suffix + ".state.json").exists()
