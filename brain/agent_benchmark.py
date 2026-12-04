@@ -119,7 +119,7 @@ def run_agent_benchmark(
     if not model_name.strip():
         raise ValueError("model_name cannot be empty")
     if limit < 1:
-        raise ValueError("limit must be explicitly set to a positive number")
+        raise ValueError("limit must be explicitly set to a positive number of benchmark cases")
     if not 1 <= batch_size <= 1_000:
         raise ValueError("batch_size must be between 1 and 1000")
     if max_batches is not None and max_batches < 1:
@@ -323,7 +323,7 @@ def _continue_run(
         "model": config["model_name"],
         "input": str(source),
         "output": str(output),
-        "generated_this_run": generated_this_run,
+        "cases_executed_this_run": generated_this_run,
         "total_completed": completed,
         "complete": complete,
         "resumed": completed > generated_this_run,
@@ -339,7 +339,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input", required=True, help="Approved benchmark or stress JSONL")
     parser.add_argument("--output", required=True, help="Prediction JSONL output")
     parser.add_argument("--workspace", default="./jarvis-workspace")
-    parser.add_argument("--limit", type=int, required=True, help="Maximum number of model calls")
+    parser.add_argument("--limit", type=int, required=True, help="Maximum number of benchmark cases (each may require multiple model calls)")
     parser.add_argument("--batch-size", type=int, default=25)
     parser.add_argument("--include-unreviewed", action="store_true")
     parser.add_argument("--resume", action="store_true")
