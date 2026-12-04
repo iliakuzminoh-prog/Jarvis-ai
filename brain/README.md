@@ -62,6 +62,22 @@ PowerShell:
 
 The teacher creates candidate question/answer pairs and a short exact evidence quote. A separate judge reviews support. Records that fail are written with approved=false, so the corpus preparation gate rejects them. The judge is not infallible; human review is still required. Gemini is used only in this offline data-preparation tool, never in the Jarvis inference server. The REST adapter uses Google's generateContent API and reads the key from the process environment: https://ai.google.dev/api/generate-content.
 
+## 2. Import a reviewed assistant-dialogue dataset (optional)
+
+OASST1 is a public Apache-2.0 dataset with 161,443 messages in 35 languages, including Russian and English. Its dataset card lists 9,089 Russian messages. It is useful for a small supervised-dialogue fine-tuning stage, not as the broad next-token pretraining corpus for a general language model. The Hugging Face card documents the schema, splits, languages and license: https://huggingface.co/datasets/OpenAssistant/oasst1.
+
+Install the optional importer dependency:
+
+    python -m pip install "datasets>=3.0,<5.0"
+
+Import only reviewed human-authored direct prompter-to-assistant pairs from the pinned OASST1 train split:
+
+    python -m brain.import_oasst1 --output datasets/generated/oasst1-ru-en.jsonl --languages ru en
+
+The importer excludes deleted, unreviewed, synthetic, language-mismatched and safety/quality-flagged messages. It retains source IDs, language, review metadata and Apache-2.0 provenance. It refuses to overwrite an existing export unless --overwrite is explicitly supplied. The OASST1 validation split is not imported; Jarvis creates its own held-out validation partition from the selected training sources.
+
+This dataset is small and dates from 2023. It cannot provide billions of tokens or current encyclopedic knowledge. It should be mixed with a much larger, separately rights-reviewed pretraining corpus and evaluated independently.
+
 ## 2. Curate, tokenize and split
 
     python -m brain.prepare --data datasets/generated/teacher-examples.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
