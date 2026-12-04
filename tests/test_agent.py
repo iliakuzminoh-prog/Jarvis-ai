@@ -312,3 +312,80 @@ def test_agent_stops_when_a_tool_result_exceeds_remaining_output_budget():
     assert result.tool_calls == 1
     assert result.tool_events[0]["ok"] is True
     assert len(provider.calls) == 1
+
+
+def test_agent_enforces_per_tool_call_budget_without_blocking_other_tools():
+    registry = ToolRegistry()
+    calls = {"search": 0, "other": 0}
+
+    def search_handler(_args):
+        calls["search"] += 1
+        return {"search": calls["search"]}
+
+    def other_handler(_args):
+        calls["other"] += 1
+        return {"other": calls["other"]}
+
+    empty_schema = {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": False,
+    }
+    registry.register(
+        name="web_search",
+        description="A bounded search test tool.",
+        parameters=empty_schema,
+        handler=search_handler,
+    )
+    registry.register(
+        name="other_tool",
+        description="An unrelated test tool.",
+        parameters=empty_schema,
+        handler=other_handler,
+    )
+
+    calls_list = []
+    for index in range(4):
+        calls_list.append(
+            {
+                "id": f"search-{index}",
+                "type": "function",
+                "function": {"name": "web_search", "arguments": "{}"},
+            }
+        )
+    calls_list.append(
+        {
+            "id": "other",
+            "type": "function",
+            "function": {"name": "other_tool", "arguments": "{}"},
+        }
+    )
+    provider = StubProvider(
+        [
+            {"role": "assistant", "content": None, "tool_calls": calls_list},
+            {"role": "assistant", "content": "Finished with limited searching."},
+        ]
+    )
+    result = Agent(
+        provider,
+        registry,
+        AgentConfig(max_tool_calls=10, max_calls_per_tool={"web_search": 3}),
+    ).run([{"role": "user", "content": "Search and then use the other tool"}])
+
+    tool_messages = [
+        item for item in provider.calls[1][0] if item.get("role") == "tool"
+    ]
+    outputs = [json.loads(item["content"]) for item in tool_messages]
+    assert result.content == "Finished with limited searching."
+    assert calls["search"] == 3
+    assert calls["other"] == 1
+    assert "per-task limit" in outputs[3]["error"]
+    assert outputs[4]["data"] == {"other": 1}
+
+
+def test_agent_config_rejects_invalid_per_tool_call_limits():
+    with pytest.raises(ValueError, match="between 1 and 64"):
+        AgentConfig(max_calls_per_tool={"web_search": 0}).validate()
+    with pytest.raises(ValueError, match="invalid tool name"):
+        AgentConfig(max_calls_per_tool={"Shell.exec": 2}).validate()
