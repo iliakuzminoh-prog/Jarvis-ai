@@ -86,6 +86,8 @@ def test_chat_endpoint_returns_openai_compatible_response():
             payload = json.loads(response.read().decode("utf-8"))
         assert payload["choices"][0]["message"]["content"] == "Jarvis test response."
         assert payload["jarvis_agent"]["stop_reason"] == "completed"
+        assert payload["jarvis_agent"]["usage_available"] is False
+        assert "usage" not in payload
     finally:
         server.shutdown()
         server.server_close()
