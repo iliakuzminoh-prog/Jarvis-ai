@@ -170,7 +170,7 @@ def test_saves_png_as_real_workspace_file_and_registers_tool(tmp_path):
 def test_image_tool_refuses_overwrite_without_explicit_permission(tmp_path):
     workspace = WorkspaceTools(tmp_path / "workspace")
     existing = workspace.root / "already.png"
-    existing.parent.mkdir(parents=True)
+    existing.parent.mkdir(parents=True, exist_ok=True)
     existing.write_bytes(valid_png())
 
     class NeverCallGenerator:
@@ -194,6 +194,7 @@ def test_image_tool_refuses_overwrite_without_explicit_permission(tmp_path):
         {"prompt": ""},
         {"prompt": "A valid prompt", "size": ["1024x1024"]},
         {"prompt": "A valid prompt", "quality": {}},
+        {"prompt": "A valid prompt", "quality": "xhigh"},
         {"prompt": "A valid prompt", "background": ["transparent"]},
     ],
 )
