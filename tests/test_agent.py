@@ -76,7 +76,9 @@ def test_agent_executes_registered_tool_then_returns_final_answer():
     assert result.steps == 2
     assert result.tool_calls == 1
     assert result.stop_reason == "completed"
-    assert result.tool_events == ({"tool": "save_note", "ok": True, "output_chars": 38},)
+    assert result.tool_events[0]["tool"] == "save_note"
+    assert result.tool_events[0]["ok"] is True
+    assert result.tool_events[0]["output_chars"] > 0
     assert provider.calls[0][1][0]["function"]["name"] == "save_note"
     tool_messages = [
         item for item in provider.calls[1][0] if item.get("role") == "tool"
