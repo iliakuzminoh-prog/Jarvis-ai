@@ -26,7 +26,7 @@ _IMAGE_PATTERN = re.compile(
 )
 _PROJECT_IGNORES = {
     ".git", ".gradle", ".idea", ".venv", "venv", "node_modules",
-    "__pycache__", "bin", "obj", "build", "dist", ".next", ".cache",
+    "__pycache__", "bin", "obj", "build", "dist", ".next", ".cache", ".jarvis-build-tmp",
 }
 _BUILD_ID = re.compile(r"^[0-9a-f]{32}$")
 
@@ -215,6 +215,8 @@ class ContainerBuildTools:
         source = self._resolve_without_symlinks(project_path)
         if not source.is_dir():
             raise BuildRunnerError("project_path must point to a project directory")
+        if source == self.workspace.root:
+            raise BuildRunnerError("The workspace root cannot be used as a build project")
         stats = self._scan_project(source)
 
         output = self._resolve_without_symlinks(output_path)
@@ -332,6 +334,9 @@ class ContainerBuildTools:
             "--mount", f"type=bind,source={staged_project},target=/workspace/project",
             "--mount", f"type=bind,source={output},target=/workspace/output",
             "--env", "HOME=/tmp/jarvis-home",
+            "--env", "DOTNET_CLI_HOME=/tmp/dotnet-home",
+            "--env", "NUGET_PACKAGES=/tmp/nuget",
+            "--env", "GRADLE_USER_HOME=/tmp/gradle",
             image,
             *command,
         ]
@@ -415,6 +420,23 @@ class ContainerBuildTools:
                 digest.update(chunk)
         return digest.hexdigest()
 
+    def _remove_output_symlinks(self, output: Path) -> int:
+        """Remove links created by untrusted build scripts before host file access."""
+        removed = 0
+        for current, dirs, files in os.walk(output, followlinks=False):
+            for name in list(dirs):
+                candidate = Path(current) / name
+                if candidate.is_symlink():
+                    candidate.unlink(missing_ok=True)
+                    dirs.remove(name)
+                    removed += 1
+            for name in files:
+                candidate = Path(current) / name
+                if candidate.is_symlink():
+                    candidate.unlink(missing_ok=True)
+                    removed += 1
+        return removed
+
     def _save_build_report(
         self,
         output: Path,
@@ -426,8 +448,14 @@ class ContainerBuildTools:
         project_stats: dict[str, int],
         allow_network: bool,
     ) -> dict[str, Any]:
+        self._remove_output_symlinks(output)
         log_text = run.pop("log_text", "")
         log_path = output / "build.log"
+        report_path = output / "build-report.json"
+        if log_path.exists() and log_path.is_dir():
+            raise BuildRunnerError("Build script created a directory named build.log")
+        if report_path.exists() and report_path.is_dir():
+            raise BuildRunnerError("Build script created a directory named build-report.json")
         log_path.write_text(log_text, encoding="utf-8", errors="replace")
         report = {
             "target": target,
@@ -442,7 +470,6 @@ class ContainerBuildTools:
             "artifacts": artifacts,
             "build_log": log_path.relative_to(self.workspace.root).as_posix(),
         }
-        report_path = output / "build-report.json"
         report_path.write_text(
             json.dumps(report, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -478,41 +505,21 @@ class ContainerBuildTools:
                 output=output,
                 staging_root=staging_root,
                 command=[
-                    "dotnet", "restore", project_arg,
-                    "--ignore-failed-sources", "--disable-parallel",
+                    "dotnet", "publish", project_arg,
+                    "--configuration", "Release",
+                    "--runtime", "win-x64",
+                    "--self-contained", "true",
+                    "-p:PublishSingleFile=true",
+                    "-p:IncludeNativeLibrariesForSelfExtract=true",
+                    "-p:RestoreIgnoreFailedSources=true",
+                    "--output", "/workspace/output",
                 ],
                 allow_network=allow_network,
                 timeout_seconds=timeout_seconds,
             )
-            if restore["exit_code"] == 0 and not restore["timed_out"] and not restore["log_limit_hit"]:
-                publish = self._run_container(
-                    image=image,
-                    staged_project=staged_project,
-                    output=output,
-                    staging_root=staging_root,
-                    command=[
-                        "dotnet", "publish", project_arg,
-                        "--configuration", "Release",
-                        "--runtime", "win-x64",
-                        "--self-contained", "true",
-                        "-p:PublishSingleFile=true",
-                        "-p:IncludeNativeLibrariesForSelfExtract=true",
-                        "--no-restore",
-                        "--output", "/workspace/output",
-                    ],
-                    allow_network=allow_network,
-                    timeout_seconds=timeout_seconds,
-                )
-                # Preserve restore log and then append the publish output.
-                log_text = restore["log_text"] + "\n\n=== DOTNET PUBLISH ===\n\n" + publish["log_text"]
-                run = dict(publish)
-                run["log_text"] = log_text[-self.max_log_bytes:]
-                run["duration_seconds"] = round(
-                    restore["duration_seconds"] + publish["duration_seconds"], 3
-                )
-            else:
-                run = restore
+            run = run
 
+            self._remove_output_symlinks(output)
             exe_files = sorted(
                 path for path in output.rglob("*.exe")
                 if path.is_file() and not path.is_symlink()
@@ -594,6 +601,7 @@ class ContainerBuildTools:
                 timeout_seconds=timeout_seconds,
             )
 
+            self._remove_output_symlinks(output)
             apk_files = sorted(
                 path for path in staged_project.rglob("*.apk")
                 if path.is_file()
@@ -605,8 +613,10 @@ class ContainerBuildTools:
             artifacts: list[dict[str, Any]] = []
             for source_apk in apk_files[:20]:
                 destination = output / source_apk.name
-                if destination.exists():
+                if destination.exists() or destination.is_symlink():
                     destination = output / (source_apk.parent.parent.parent.name + "-" + source_apk.name)
+                if destination.exists() or destination.is_symlink():
+                    raise BuildRunnerError("APK artifact destination already exists")
                 shutil.copyfile(source_apk, destination)
                 artifacts.append(
                     {
