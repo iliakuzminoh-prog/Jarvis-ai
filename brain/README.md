@@ -160,7 +160,7 @@ Official API documentation: https://api.search.brave.com/documentation/services/
 Keep the search key on the server and never commit it or put it in the Android app. API usage may consume paid credits; configure an explicit provider budget before large-scale searches or benchmark runs. Search results are not automatically true: a source can be wrong, stale, incomplete or biased.
 
 
-Current prototype limits: the optional Brave web-search tool exists, but there is no general interactive browser automation; there is no image-generation provider, isolated EXE/APK build runner, DOCX/PDF generator or smart-home connector. The server does not execute arbitrary code. Spreadsheet generation is implemented as a bounded XLSX tool, described below. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
+Current prototype limits: the optional Brave web-search tool exists, but there is no general interactive browser automation, image-generation provider or smart-home connector. Fixed EXE/APK build recipes and DOCX/PDF/XLSX artifact generators are implemented, but build tools are disabled unless an administrator explicitly provisions and enables an isolated container runtime. The server does not execute arbitrary model-provided commands. The runtime is designed so separately reviewed tools can be added, but an interface is not the same thing as an implemented capability.
 
 ### Create native Excel workbooks
 
@@ -191,6 +191,30 @@ Example tool arguments:
 A formula must use an explicit object with the only property formula. The formula allow-list is deliberately limited to common spreadsheet functions; external links, DDE and unsafe formula functions are rejected. A string such as =HYPERLINK(...) stays text. Jarvis does not calculate formula results itself: Excel or LibreOffice recalculates them when the workbook is opened.
 
 Current caps: 20 sheets, 100 columns per sheet, 10000 data rows per sheet, 50000 worksheet cells total and 20 MB generated workbook. It refuses to overwrite an existing workbook unless overwrite=true. The path must stay inside the Jarvis workspace. The file write is atomic, so a failed generation does not leave a half-written workbook.
+
+### Build Windows EXE and Android APK files in isolated containers
+
+The build tools are intentionally disabled by default. To expose them to the agent, an administrator must:
+1. Install and configure Docker or Podman on the Jarvis host.
+2. Preload a .NET 8 SDK container image and/or an Android build image containing a compatible JDK, Gradle and Android SDK.
+3. Set the server environment:
+
+    JARVIS_ENABLE_CONTAINER_BUILDS=1
+    JARVIS_CONTAINER_RUNTIME=docker
+    JARVIS_DOTNET_BUILD_IMAGE=local/jarvis-dotnet-sdk:8
+    JARVIS_ANDROID_BUILD_IMAGE=local/jarvis-android-sdk:latest
+
+The image names above are examples; images must already exist locally because builds use --pull=never. The Android image must be prepared by the operator. If one image is not configured, its associated build tool is not registered.
+
+Build tool names are build_dotnet_windows_exe and build_android_debug_apk. Both receive a project_path and a new output_path, relative to the workspace. The .NET tool auto-detects one .csproj file or accepts a project_file when a project has multiple projects. It produces a self-contained Windows x64 single-file executable when the project supports .NET 8. The Android tool uses the installed Gradle executable to run assembleDebug and returns a debug APK; it does not sign a Play Store release.
+
+The source project is copied to a temporary staging directory first. The original source tree is not mounted into the container. The container runs with no network by default, read-only root filesystem, dropped Linux capabilities, no-new-privileges, a non-root UID, 3 GB memory, 2 CPU cores, 256 process limit and a bounded temporary filesystem. Project size is capped at 500 MB/20000 files; build output logs at 5 MB; timeouts are configurable between 60 and 3600 seconds. No Jarvis model-provider or search API keys are passed into the container.
+
+The model cannot select arbitrary shell commands or change the build recipe. Only the two fixed build tasks are exposed. A project may still contain build scripts that execute inside the container, so an administrator should treat untrusted projects as untrusted code and keep the container runtime patched.
+
+Network access is disabled unless the task sets allow_network=true and the server administrator separately sets JARVIS_ALLOW_BUILD_NETWORK=1. Offline builds may fail when required NuGet/Gradle dependencies are not already cached in the image/project. Start with offline builds and only enable network for a project that genuinely needs dependency restore. Build outputs are kept under the requested output directory with build.log and build-report.json; actual artifacts include their SHA-256 digest and byte size.
+
+This feature has been unit-tested with a mocked container process. It has not been run against a real Docker/Podman daemon or a real Android/.NET build image in this repository yet. Do not treat the tool being registered as proof that an APK or EXE has successfully built; the build report must contain success=true and the actual artifact file.
 
 ### Create Word documents and PDFs
 
