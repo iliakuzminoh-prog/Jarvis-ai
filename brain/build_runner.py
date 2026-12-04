@@ -49,6 +49,8 @@ class ContainerBuildTools:
         max_project_bytes: int = 500_000_000,
         max_project_files: int = 20_000,
         max_log_bytes: int = 5_000_000,
+        max_output_bytes: int = 500_000_000,
+        max_output_files: int = 20_000,
         default_timeout_seconds: int = 1_200,
     ) -> None:
         self.workspace = workspace
@@ -67,11 +69,17 @@ class ContainerBuildTools:
             raise ValueError("max_project_files is outside the supported range")
         if not 64_000 <= max_log_bytes <= 50_000_000:
             raise ValueError("max_log_bytes is outside the supported range")
+        if not 1_024 <= max_output_bytes <= 2_000_000_000:
+            raise ValueError("max_output_bytes is outside the supported range")
+        if not 100 <= max_output_files <= 100_000:
+            raise ValueError("max_output_files is outside the supported range")
         if not 60 <= default_timeout_seconds <= 3_600:
             raise ValueError("default_timeout_seconds must be between 60 and 3600")
         self.max_project_bytes = max_project_bytes
         self.max_project_files = max_project_files
         self.max_log_bytes = max_log_bytes
+        self.max_output_bytes = max_output_bytes
+        self.max_output_files = max_output_files
         self.default_timeout_seconds = default_timeout_seconds
 
     @staticmethod
@@ -312,6 +320,9 @@ class ContainerBuildTools:
         container_name = "jarvis-build-" + container_id
         log_path = staging_root / "container.log"
         network = "bridge" if allow_network else "none"
+        baseline_bytes, baseline_files = self._measure_build_tree(
+            [staged_project, output]
+        )
         uid = 1000
         gid = 1000
         if hasattr(os, "getuid") and hasattr(os, "getgid"):
@@ -344,6 +355,8 @@ class ContainerBuildTools:
         started = time.monotonic()
         timed_out = False
         log_limit_hit = False
+        output_limit_hit = False
+        last_output_scan = started
         process: subprocess.Popen | None = None
         try:
             with log_path.open("wb") as log_stream:
@@ -366,9 +379,20 @@ class ContainerBuildTools:
                             break
                     except OSError:
                         pass
+                    if time.monotonic() - last_output_scan >= 1.0:
+                        current_bytes, current_files = self._measure_build_tree(
+                            [staged_project, output]
+                        )
+                        if (
+                            current_bytes - baseline_bytes > self.max_output_bytes
+                            or current_files - baseline_files > self.max_output_files
+                        ):
+                            output_limit_hit = True
+                            break
+                        last_output_scan = time.monotonic()
                     time.sleep(0.2)
 
-                if timed_out or log_limit_hit:
+                if timed_out or log_limit_hit or output_limit_hit:
                     process.terminate()
                     try:
                         process.wait(timeout=5)
@@ -407,6 +431,7 @@ class ContainerBuildTools:
             "exit_code": exit_code,
             "timed_out": timed_out,
             "log_limit_hit": log_limit_hit,
+            "output_limit_hit": output_limit_hit,
             "duration_seconds": round(time.monotonic() - started, 3),
             "log_bytes": min(len(log_bytes), self.max_log_bytes),
             "log_text": log_bytes[: self.max_log_bytes].decode("utf-8", errors="replace"),
@@ -419,6 +444,31 @@ class ContainerBuildTools:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         return digest.hexdigest()
+
+    @staticmethod
+    def _measure_build_tree(roots: list[Path]) -> tuple[int, int]:
+        total_bytes = 0
+        total_files = 0
+        for root in roots:
+            if not root.exists():
+                continue
+            for current, dirs, files in os.walk(root, followlinks=False):
+                dirs[:] = [
+                    name for name in dirs
+                    if not (Path(current) / name).is_symlink()
+                ]
+                for name in files:
+                    candidate = Path(current) / name
+                    if candidate.is_symlink():
+                        continue
+                    try:
+                        stat = candidate.stat()
+                    except OSError:
+                        continue
+                    if candidate.is_file():
+                        total_files += 1
+                        total_bytes += stat.st_size
+        return total_bytes, total_files
 
     def _remove_output_symlinks(self, output: Path) -> int:
         """Remove links created by untrusted build scripts before host file access."""
@@ -463,6 +513,7 @@ class ContainerBuildTools:
             "exit_code": run["exit_code"],
             "timed_out": run["timed_out"],
             "log_limit_hit": run["log_limit_hit"],
+            "output_limit_hit": run.get("output_limit_hit", False),
             "duration_seconds": run["duration_seconds"],
             "network_enabled": allow_network,
             "project_file_count": project_stats["files"],
@@ -511,6 +562,7 @@ class ContainerBuildTools:
                     "--self-contained", "true",
                     "-p:PublishSingleFile=true",
                     "-p:IncludeNativeLibrariesForSelfExtract=true",
+                    "-p:EnableWindowsTargeting=true",
                     "-p:RestoreIgnoreFailedSources=true",
                     "--output", "/workspace/output",
                 ],
@@ -534,6 +586,7 @@ class ContainerBuildTools:
                 run["exit_code"] == 0
                 and not run["timed_out"]
                 and not run["log_limit_hit"]
+                and not run.get("output_limit_hit", False)
                 and bool(artifacts)
             )
             report = self._save_build_report(
