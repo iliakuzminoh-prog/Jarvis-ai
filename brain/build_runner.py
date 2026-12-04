@@ -156,6 +156,48 @@ class ContainerBuildTools:
                 handler=self.build_android_debug_apk,
                 max_output_chars=8_000,
             )
+            registry.register(
+                name="run_android_unit_tests",
+                description=(
+                    "Run the fixed Gradle testDebugUnitTest task in the isolated Android "
+                    "container. Returns the test log and build report; never accepts a shell command."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "project_path": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                        "output_path": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                        "allow_network": {"type": "boolean"},
+                        "timeout_seconds": {"type": "integer", "minimum": 60, "maximum": 3_600},
+                    },
+                    "required": ["project_path", "output_path"],
+                    "additionalProperties": False,
+                },
+                handler=self.run_android_unit_tests,
+                max_output_chars=8_000,
+            )
+        if self.dotnet_image:
+            registry.register(
+                name="run_dotnet_tests",
+                description=(
+                    "Run the fixed dotnet test task for a .NET project in the isolated "
+                    "container. Returns test output and a build report; never accepts a shell command."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "project_path": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                        "output_path": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                        "project_file": {"type": "string", "maxLength": 500},
+                        "allow_network": {"type": "boolean"},
+                        "timeout_seconds": {"type": "integer", "minimum": 60, "maximum": 3_600},
+                    },
+                    "required": ["project_path", "output_path"],
+                    "additionalProperties": False,
+                },
+                handler=self.run_dotnet_tests,
+                max_output_chars=8_000,
+            )
         return True
 
     def _resolve_without_symlinks(self, relative_path: str) -> Path:
@@ -719,6 +761,144 @@ class ContainerBuildTools:
             )
             report["source_project"] = source.relative_to(self.workspace.root).as_posix()
             return report
+        finally:
+            shutil.rmtree(staging_root, ignore_errors=True)
+            self._remove_empty_output(output)
+
+
+    def _test_run_options(self, arguments: dict[str, Any]) -> tuple[bool, int]:
+        allow_network = arguments.get("allow_network", False)
+        if not isinstance(allow_network, bool):
+            raise BuildRunnerError("allow_network must be a boolean")
+        if allow_network and os.environ.get("JARVIS_ALLOW_BUILD_NETWORK") != "1":
+            raise BuildRunnerError(
+                "Network-enabled tests require server setting JARVIS_ALLOW_BUILD_NETWORK=1"
+            )
+        timeout_seconds = arguments.get("timeout_seconds", self.default_timeout_seconds)
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, int)
+            or not 60 <= timeout_seconds <= 3_600
+        ):
+            raise BuildRunnerError("timeout_seconds must be an integer between 60 and 3600")
+        return allow_network, timeout_seconds
+
+    def _execute_test_container(
+        self,
+        *,
+        source: Path,
+        output: Path,
+        staging_root: Path,
+        project_stats: dict[str, int],
+        image: str,
+        command: list[str],
+        target: str,
+        allow_network: bool,
+        timeout_seconds: int,
+    ) -> dict[str, Any]:
+        run = self._run_container(
+            image=image,
+            staged_project=staging_root / "project",
+            output=output,
+            staging_root=staging_root,
+            command=command,
+            allow_network=allow_network,
+            timeout_seconds=timeout_seconds,
+        )
+        success = (
+            run["exit_code"] == 0
+            and not run["timed_out"]
+            and not run["log_limit_hit"]
+            and not run.get("output_limit_hit", False)
+        )
+        report = self._save_build_report(
+            output,
+            target=target,
+            success=success,
+            run=run,
+            artifacts=[],
+            project_stats=project_stats,
+            allow_network=allow_network,
+        )
+        report["source_project"] = source.relative_to(self.workspace.root).as_posix()
+        return report
+
+    def run_dotnet_tests(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if not self.enabled:
+            raise BuildRunnerError("Container test tools are disabled by server configuration")
+        image = self._validate_image(self.dotnet_image, "JARVIS_DOTNET_BUILD_IMAGE")
+        allow_network, timeout_seconds = self._test_run_options(arguments)
+        source, output, staging_root, stats = self._prepare(
+            arguments["project_path"], arguments["output_path"]
+        )
+        try:
+            staged_project = staging_root / "project"
+            project = self._find_csproj(staged_project, arguments.get("project_file"))
+            project_arg = self._container_project_path(project, staged_project)
+            command = [
+                "dotnet", "test", project_arg,
+                "--configuration", "Release",
+                "--verbosity", "minimal",
+                "-p:EnableWindowsTargeting=true",
+                "-p:RestoreIgnoreFailedSources=true",
+            ]
+            return self._execute_test_container(
+                source=source,
+                output=output,
+                staging_root=staging_root,
+                project_stats=stats,
+                image=image,
+                command=command,
+                target="dotnet-release-tests",
+                allow_network=allow_network,
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            shutil.rmtree(staging_root, ignore_errors=True)
+            self._remove_empty_output(output)
+
+    def run_android_unit_tests(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if not self.enabled:
+            raise BuildRunnerError("Container test tools are disabled by server configuration")
+        image = self._validate_image(self.android_image, "JARVIS_ANDROID_BUILD_IMAGE")
+        allow_network, timeout_seconds = self._test_run_options(arguments)
+        source, output, staging_root, stats = self._prepare(
+            arguments["project_path"], arguments["output_path"]
+        )
+        try:
+            staged_project = staging_root / "project"
+            has_settings = any(
+                (staged_project / name).is_file()
+                for name in ("settings.gradle", "settings.gradle.kts")
+            )
+            has_build = any(
+                (staged_project / name).is_file()
+                for name in ("build.gradle", "build.gradle.kts")
+            ) or any(staged_project.rglob("build.gradle")) or any(
+                staged_project.rglob("build.gradle.kts")
+            )
+            manifests = list(staged_project.rglob("AndroidManifest.xml"))
+            if not has_settings or not has_build or not manifests:
+                raise BuildRunnerError(
+                    "Android project must contain settings.gradle(.kts), a Gradle build file "
+                    "and an AndroidManifest.xml"
+                )
+
+            command = ["gradle", "--no-daemon"]
+            if not allow_network:
+                command.append("--offline")
+            command.append("testDebugUnitTest")
+            return self._execute_test_container(
+                source=source,
+                output=output,
+                staging_root=staging_root,
+                project_stats=stats,
+                image=image,
+                command=command,
+                target="android-debug-unit-tests",
+                allow_network=allow_network,
+                timeout_seconds=timeout_seconds,
+            )
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
             self._remove_empty_output(output)
