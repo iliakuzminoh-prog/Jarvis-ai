@@ -349,3 +349,66 @@ def test_build_rejects_output_directory_inside_project(tmp_path):
         tools.build_dotnet_windows_exe(
             {"project_path": "demo", "output_path": "demo/build-results"}
         )
+
+
+def test_container_output_quota_detects_fast_completed_build(tmp_path, monkeypatch):
+    workspace = WorkspaceTools(tmp_path / "workspace")
+    tools = ContainerBuildTools(
+        workspace,
+        enabled=True,
+        dotnet_image="local/dotnet-sdk:8",
+        max_output_bytes=1_024,
+    )
+    staged = workspace.root / "stage"
+    output = workspace.root / "output"
+    staging_root = workspace.root / "temp"
+    staged.mkdir()
+    output.mkdir()
+    staging_root.mkdir()
+
+    class FastBuild:
+        def __init__(self, _command, **kwargs):
+            (output / "oversized-output.bin").write_bytes(b"x" * 1_500)
+            kwargs["stdout"].write(b"Build ended quickly\n")
+            kwargs["stdout"].flush()
+            self.returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr("subprocess.Popen", FastBuild)
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0),
+    )
+    result = tools._run_container(
+        image="local/dotnet-sdk:8",
+        staged_project=staged,
+        output=output,
+        staging_root=staging_root,
+        command=["dotnet", "publish"],
+        allow_network=False,
+        timeout_seconds=60,
+    )
+    assert result["exit_code"] == 0
+    assert result["output_limit_hit"] is True
+
+
+def test_dotnet_publish_enables_cross_targeting_for_windows_desktop(tmp_path, monkeypatch):
+    workspace, _project = make_project(tmp_path)
+    tools = make_tools(workspace)
+    seen = []
+
+    def fake_run(**kwargs):
+        seen.append(kwargs["command"])
+        return success_run(**kwargs)
+
+    monkeypatch.setattr(tools, "_run_container", fake_run)
+    result = tools.build_dotnet_windows_exe(
+        {
+            "project_path": "demo",
+            "output_path": "build-results/cross-target",
+        }
+    )
+    assert result["success"] is True
+    assert "-p:EnableWindowsTargeting=true" in seen[0]
