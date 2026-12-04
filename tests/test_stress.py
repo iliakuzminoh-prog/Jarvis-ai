@@ -52,7 +52,12 @@ def test_stress_cases_preserve_reference_and_source_provenance(tmp_path):
     assert len(cases) == 6
     assert len({case["id"] for case in cases}) == 6
     assert {case["base_id"] for case in cases} == {"ru-001", "en-002"}
-    assert all(case["approved"] is True for case in cases)
+    assert all(case["approved"] is False for case in cases)
+    assert all(case["source_benchmark_approved"] is True for case in cases)
+    assert all(
+        case["review_status"] == "needs_semantic_equivalence_review"
+        for case in cases
+    )
     assert all(case["source"] == "project-owned-benchmark" for case in cases)
     assert all(case["license"] == "CC0-1.0" for case in cases)
     assert all(case["reference_answer"] for case in cases)
