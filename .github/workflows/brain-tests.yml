@@ -37,4 +37,6 @@ jobs:
       - name: Compile Python package
         run: python -m compileall -q brain
       - name: Run test suite
+        env:
+          PYTHONPATH: .
         run: pytest -q
