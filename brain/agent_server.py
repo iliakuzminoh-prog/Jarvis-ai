@@ -59,6 +59,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                 "agent_tools": list(self.agent.registry.names()),
                 "max_steps": self.agent.config.max_steps,
                 "max_tool_calls": self.agent.config.max_tool_calls,
+                "max_calls_per_tool": self.agent.config.max_calls_per_tool,
             },
         )
 
