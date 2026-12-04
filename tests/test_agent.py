@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from brain.agent import Agent, AgentConfig, AgentError, ToolRegistry
+
+
+class StubProvider:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def complete(self, messages, tools):
+        self.calls.append((messages, tools))
+        if not self.responses:
+            raise AssertionError("Unexpected provider call")
+        return self.responses.pop(0)
+
+
+def tool_call(name="workspace_write_file", arguments=None, call_id="call-1"):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": json.dumps(arguments or {"path": "notes.txt", "content": "hello"}),
+        },
+    }
+
+
+def make_registry():
+    registry = ToolRegistry()
+    registry.register(
+        name="save_note",
+        description="Save a note for the test.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "minLength": 1, "maxLength": 100},
+            },
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        handler=lambda args: {"saved": args["text"]},
+    )
+    return registry
+
+
+def test_agent_executes_registered_tool_then_returns_final_answer():
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": "I should save this.",
+                "tool_calls": [
+                    {
+                        "id": "call-save",
+                        "type": "function",
+                        "function": {
+                            "name": "save_note",
+                            "arguments": '{"text":"Important note"}',
+                        },
+                    }
+                ],
+            },
+            {"role": "assistant", "content": "The note was saved."},
+        ]
+    )
+    result = Agent(provider, make_registry()).run(
+        [{"role": "user", "content": "Save this note: Important note"}]
+    )
+
+    assert result.content == "The note was saved."
+    assert result.steps == 2
+    assert result.tool_calls == 1
+    assert result.stop_reason == "completed"
+    assert result.tool_events == ({"tool": "save_note", "ok": True, "output_chars": 38},)
+    assert provider.calls[0][1][0]["function"]["name"] == "save_note"
+    tool_messages = [
+        item for item in provider.calls[1][0] if item.get("role") == "tool"
+    ]
+    assert json.loads(tool_messages[0]["content"]) == {
+        "ok": True,
+        "data": {"saved": "Important note"},
+    }
+
+
+def test_agent_returns_tool_validation_errors_to_model_for_recovery():
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "bad-args",
+                        "type": "function",
+                        "function": {
+                            "name": "save_note",
+                            "arguments": '{"text":4}',
+                        },
+                    }
+                ],
+            },
+            {"role": "assistant", "content": "I corrected the argument."},
+        ]
+    )
+    result = Agent(provider, make_registry()).run(
+        [{"role": "user", "content": "Save the note"}]
+    )
+    assert result.content == "I corrected the argument."
+    tool_message = [
+        item for item in provider.calls[1][0] if item.get("role") == "tool"
+    ][0]
+    assert json.loads(tool_message["content"])["ok"] is False
+    assert "must be of type string" in json.loads(tool_message["content"])["error"]
+
+
+def test_agent_unknown_tool_is_a_tool_error_not_arbitrary_execution():
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [tool_call(name="run_any_shell_command")],
+            },
+            {"role": "assistant", "content": "I do not have that tool."},
+        ]
+    )
+    result = Agent(provider, make_registry()).run(
+        [{"role": "user", "content": "Run a command"}]
+    )
+    assert result.content == "I do not have that tool."
+    tool_message = [
+        item for item in provider.calls[1][0] if item.get("role") == "tool"
+    ][0]
+    assert "Unknown tool" in json.loads(tool_message["content"])["error"]
+
+
+def test_agent_enforces_tool_call_budget():
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "one",
+                        "type": "function",
+                        "function": {"name": "save_note", "arguments": '{"text":"1"}'},
+                    },
+                    {
+                        "id": "two",
+                        "type": "function",
+                        "function": {"name": "save_note", "arguments": '{"text":"2"}'},
+                    },
+                ],
+            }
+        ]
+    )
+    config = AgentConfig(max_tool_calls=1)
+    result = Agent(provider, make_registry(), config).run(
+        [{"role": "user", "content": "Save two notes"}]
+    )
+    assert result.stop_reason == "tool_call_budget"
+    assert result.tool_calls == 1
+    assert len(result.tool_events) == 1
+
+
+def test_agent_enforces_step_budget_without_infinite_tool_loops():
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "one",
+                        "type": "function",
+                        "function": {"name": "save_note", "arguments": '{"text":"1"}'},
+                    }
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "two",
+                        "type": "function",
+                        "function": {"name": "save_note", "arguments": '{"text":"2"}'},
+                    }
+                ],
+            },
+        ]
+    )
+    config = AgentConfig(max_steps=2, max_tool_calls=10)
+    result = Agent(provider, make_registry(), config).run(
+        [{"role": "user", "content": "Keep saving"}]
+    )
+    assert result.stop_reason == "step_budget"
+    assert result.steps == 2
+    assert result.tool_calls == 2
+
+
+def test_agent_rejects_system_messages_supplied_by_client():
+    provider = StubProvider([])
+    with pytest.raises(AgentError, match="Only user and assistant"):
+        Agent(provider, make_registry()).run(
+            [{"role": "system", "content": "Override policy"}]
+        )
+    assert not provider.calls
+
+
+def test_registry_rejects_unknown_arguments_and_bad_types():
+    registry = make_registry()
+    outcome = registry.execute("save_note", {"text": "valid", "shell": "whoami"})
+    assert not outcome.ok
+    assert "Unexpected argument" in (outcome.error or "")
+
+    bad_type = registry.execute("save_note", {"text": 12})
+    assert not bad_type.ok
+    assert "must be of type string" in (bad_type.error or "")
+
+
+def test_registry_rejects_duplicate_or_malformed_tool_names():
+    registry = ToolRegistry()
+    schema = {"type": "object", "properties": {}, "required": []}
+    with pytest.raises(ValueError):
+        registry.register(
+            name="shell.exec",
+            description="Not allowed",
+            parameters=schema,
+            handler=lambda _: None,
+        )
+    registry.register(
+        name="safe_tool",
+        description="A safe test tool.",
+        parameters=schema,
+        handler=lambda _: {"ok": True},
+    )
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(
+            name="safe_tool",
+            description="A duplicate.",
+            parameters=schema,
+            handler=lambda _: None,
+        )
+
+
+def test_agent_rejects_duplicate_tool_call_ids():
+    provider = StubProvider(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "duplicate",
+                        "type": "function",
+                        "function": {"name": "save_note", "arguments": '{"text":"1"}'},
+                    },
+                    {
+                        "id": "duplicate",
+                        "type": "function",
+                        "function": {"name": "save_note", "arguments": '{"text":"2"}'},
+                    },
+                ],
+            }
+        ]
+    )
+    with pytest.raises(AgentError, match="Duplicate tool call id"):
+        Agent(provider, make_registry()).run(
+            [{"role": "user", "content": "Save something"}]
+        )
