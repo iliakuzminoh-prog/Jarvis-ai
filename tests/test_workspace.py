@@ -105,3 +105,15 @@ def test_workspace_registered_schemas_reject_unknown_fields(tmp_path):
     )
     assert not result.ok
     assert "Unexpected argument" in (result.error or "")
+
+
+def test_workspace_search_has_a_hard_file_scan_limit(tmp_path):
+    workspace = WorkspaceTools(tmp_path / "workspace")
+    workspace.max_search_files = 1
+    (workspace.root / "a.txt").write_text("nothing here", encoding="utf-8")
+    (workspace.root / "b.txt").write_text("nothing here either", encoding="utf-8")
+
+    result = workspace.search_text({"query": "not-present"})
+    assert result["truncated"] is True
+    assert result["files_examined"] == 1
+    assert result["matches"] == []
