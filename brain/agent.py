@@ -205,6 +205,7 @@ class AgentConfig:
     max_steps: int = 8
     max_tool_calls: int = 12
     max_total_tool_output_chars: int = 60_000
+    max_calls_per_tool: dict[str, int] = field(default_factory=lambda: {"web_search": 3})
 
     def validate(self) -> None:
         if not 1 <= self.max_steps <= 32:
@@ -213,6 +214,13 @@ class AgentConfig:
             raise ValueError("max_tool_calls must be between 1 and 64")
         if not 1_000 <= self.max_total_tool_output_chars <= 1_000_000:
             raise ValueError("Tool output budget must be between 1000 and 1000000 characters")
+        if not isinstance(self.max_calls_per_tool, dict):
+            raise ValueError("max_calls_per_tool must be a mapping of tool names to limits")
+        for tool_name, limit in self.max_calls_per_tool.items():
+            if not isinstance(tool_name, str) or not _TOOL_NAME.fullmatch(tool_name):
+                raise ValueError("max_calls_per_tool contains an invalid tool name")
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 64:
+                raise ValueError("Per-tool call limits must be integers between 1 and 64")
         if not self.system_prompt.strip():
             raise ValueError("system_prompt cannot be empty")
 
@@ -268,6 +276,7 @@ class Agent:
         tool_events: list[dict[str, Any]] = []
         total_tool_output = 0
         total_calls = 0
+        per_tool_calls: dict[str, int] = {}
 
         for step in range(1, self.config.max_steps + 1):
             assistant = self.provider.complete(messages, schemas)
@@ -329,10 +338,20 @@ class Agent:
                 arguments = call["function"]["arguments"]
                 total_calls += 1
 
+                per_tool_calls[name] = per_tool_calls.get(name, 0) + 1
+                per_tool_limit = self.config.max_calls_per_tool.get(name)
                 if total_calls > self.config.max_tool_calls:
                     outcome = ToolOutcome(
                         False,
                         error="The task reached Jarvis's maximum tool-call budget.",
+                    )
+                elif per_tool_limit is not None and per_tool_calls[name] > per_tool_limit:
+                    outcome = ToolOutcome(
+                        False,
+                        error=(
+                            f"Tool {name!r} reached its per-task limit "
+                            f"of {per_tool_limit} calls."
+                        ),
                     )
                 elif total_tool_output >= self.config.max_total_tool_output_chars:
                     outcome = ToolOutcome(
