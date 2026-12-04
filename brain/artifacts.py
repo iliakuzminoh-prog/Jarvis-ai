@@ -247,13 +247,15 @@ class SpreadsheetTools:
             worksheet.append(headers)
             worksheet.row_dimensions[1].height = 24
             for cell in worksheet[1]:
+                cell.data_type = "s"
                 cell.font = header_font
                 cell.fill = header_fill
                 cell.alignment = header_alignment
 
             for row in sheet_data["rows"]:
+                excel_row = worksheet.max_row + 1
                 for column_index, value in enumerate(row, start=1):
-                    cell = worksheet.cell(row=worksheet.max_row + 1, column=column_index)
+                    cell = worksheet.cell(row=excel_row, column=column_index)
                     if isinstance(value, dict):
                         cell.value = value["formula"]
                     else:
@@ -265,7 +267,7 @@ class SpreadsheetTools:
                 # Pad missing trailing cells without shifting column meaning.
                 if len(row) < len(headers):
                     for column_index in range(len(row) + 1, len(headers) + 1):
-                        worksheet.cell(row=worksheet.max_row, column=column_index, value=None)
+                        worksheet.cell(row=excel_row, column=column_index, value=None)
                 row_count += 1
 
             if sheet_data["freeze_panes"] is not None:
