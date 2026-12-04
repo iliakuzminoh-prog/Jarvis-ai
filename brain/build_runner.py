@@ -910,6 +910,11 @@ class ContainerBuildTools:
             "registered": registered,
             "tools": [
                 name for name in registry.names()
-                if name in {"build_dotnet_windows_exe", "build_android_debug_apk"}
+                if name in {
+                    "build_dotnet_windows_exe",
+                    "build_android_debug_apk",
+                    "run_dotnet_tests",
+                    "run_android_unit_tests",
+                }
             ],
         }
