@@ -89,7 +89,7 @@ def _validate_blocks(
         if not isinstance(block, dict):
             raise DocumentArtifactError(f"Block {index} must be an object")
         block_type = block.get("type")
-        if block_type not in _ALLOWED_BLOCK_TYPES:
+        if not isinstance(block_type, str) or block_type not in _ALLOWED_BLOCK_TYPES:
             raise DocumentArtifactError(
                 f"Block {index} type must be one of: {', '.join(sorted(_ALLOWED_BLOCK_TYPES))}"
             )
@@ -134,8 +134,12 @@ def _validate_blocks(
                     _validate_text(cell, f"Table {index} cell", maximum=10_000)
                     if isinstance(cell, str)
                     else str(cell)
-                    if cell is not None and isinstance(cell, (int, float, bool))
+                    if isinstance(cell, (int, bool))
+                    else str(cell)
+                    if isinstance(cell, float) and math.isfinite(cell)
                     else ""
+                    if cell is None
+                    else (_raise_invalid_table_cell())
                     for cell in row
                 ]
                 if any(_XML_FORBIDDEN.search(cell) for cell in clean_row):
@@ -180,7 +184,17 @@ def _validate_blocks(
     return normalized, total_cells
 
 
-def _validate_common(arguments: dict[str, Any], extension: str) -> tuple[str, str, str, list[dict[str, Any]], bool, int]:
+def _raise_invalid_table_cell() -> str:
+    raise DocumentArtifactError("Table cells must be text, finite numbers, booleans or null")
+
+
+def _validate_common(
+    arguments: dict[str, Any],
+    extension: str,
+    *,
+    max_total_cells: int,
+    max_total_chars: int,
+) -> tuple[str, str, str, list[dict[str, Any]], bool, int]:
     path = arguments.get("path")
     if not isinstance(path, str) or not path.lower().endswith(extension):
         raise DocumentArtifactError(f"Document path must end with {extension}")
@@ -189,7 +203,11 @@ def _validate_common(arguments: dict[str, Any], extension: str) -> tuple[str, st
     overwrite = arguments.get("overwrite", False)
     if not isinstance(overwrite, bool):
         raise DocumentArtifactError("overwrite must be a boolean")
-    blocks, total_cells = _validate_blocks(arguments.get("blocks"))
+    blocks, total_cells = _validate_blocks(
+        arguments.get("blocks"),
+        max_total_cells=max_total_cells,
+        max_total_chars=max_total_chars,
+    )
     return path, title, author, blocks, overwrite, total_cells
 
 
@@ -205,6 +223,12 @@ class DocumentTools:
         max_total_chars: int = 500_000,
     ) -> None:
         self.workspace = workspace
+        if not 1_024 <= max_file_bytes <= 100_000_000:
+            raise ValueError("max_file_bytes must be between 1024 and 100000000")
+        if not 1 <= max_total_cells <= 100_000:
+            raise ValueError("max_total_cells must be between 1 and 100000")
+        if not 1_000 <= max_total_chars <= 2_000_000:
+            raise ValueError("max_total_chars must be between 1000 and 2000000")
         self.max_file_bytes = max_file_bytes
         self.max_total_cells = max_total_cells
         self.max_total_chars = max_total_chars
@@ -225,7 +249,10 @@ class DocumentTools:
             ) from _DOCX_IMPORT_ERROR
 
         path, title, author, blocks, overwrite, total_cells = _validate_common(
-            arguments, ".docx"
+            arguments,
+            ".docx",
+            max_total_cells=self.max_total_cells,
+            max_total_chars=self.max_total_chars,
         )
         self._validate_path(path, overwrite)
 
@@ -284,11 +311,16 @@ class DocumentTools:
             ) from _PDF_IMPORT_ERROR
 
         path, title, author, blocks, overwrite, total_cells = _validate_common(
-            arguments, ".pdf"
+            arguments,
+            ".pdf",
+            max_total_cells=self.max_total_cells,
+            max_total_chars=self.max_total_chars,
         )
         self._validate_path(path, overwrite)
 
         page_size_name = arguments.get("page_size", "A4")
+        if not isinstance(page_size_name, str):
+            raise DocumentArtifactError("page_size must be A4 or LETTER")
         page_size = {"A4": A4, "LETTER": letter}.get(page_size_name)
         if page_size is None:
             raise DocumentArtifactError("page_size must be A4 or LETTER")
@@ -297,6 +329,10 @@ class DocumentTools:
         bold_font_name = "Helvetica-Bold"
         regular_font_path = arguments.get("font_path")
         bold_font_path = arguments.get("font_bold_path")
+        if regular_font_path is not None and not isinstance(regular_font_path, str):
+            raise DocumentArtifactError("font_path must be a relative workspace path")
+        if bold_font_path is not None and not isinstance(bold_font_path, str):
+            raise DocumentArtifactError("font_bold_path must be a relative workspace path")
         if bold_font_path and not regular_font_path:
             raise DocumentArtifactError("font_bold_path requires font_path")
 
