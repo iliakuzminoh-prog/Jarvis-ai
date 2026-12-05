@@ -1,0 +1,6 @@
+{"id":"project-1","query":"проверь проект и найди ошибки сборки","expected_command":"Проверка проекта"}
+{"id":"project-2","query":"почему приложение не компилируется","expected_command":"Проверка проекта"}
+{"id":"project-3","query":"разберись со сбоем после запуска тестов","expected_command":"Проверка проекта"}
+{"id":"no-match-1","query":"объясни устройство атома простыми словами","expected_command":null}
+{"id":"no-match-2","query":"какая погода обычно бывает в июле","expected_command":null}
+{"id":"no-match-3","query":"составь короткое поздравление с днём рождения","expected_command":null}

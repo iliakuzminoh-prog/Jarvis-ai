@@ -23,6 +23,11 @@ _MAX_DESCRIPTION_CHARS = 500
 _MAX_INSTRUCTION_CHARS = 2_500
 _MAX_EXAMPLES = 8
 _MAX_EXAMPLE_CHARS = 180
+_MAX_SEMANTIC_CANDIDATES = 3
+_MAX_SELECTION_QUERY_CHARS = 400
+_MAX_SELECTION_DESCRIPTION_CHARS = 160
+_MAX_SELECTION_EXAMPLES = 2
+_MAX_SELECTION_EXAMPLE_CHARS = 120
 _TOKEN_RE = re.compile(r"(?u)\b[\w]{2,}\b")
 
 _RU_SUFFIXES = tuple(sorted({
@@ -416,13 +421,21 @@ class CustomCommandResolver:
         return command_id.strip()
 
     def resolve(self, query: str, *, limit: int = 5) -> dict[str, Any]:
-        candidates = self.store.suggest(query, limit=limit)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 8:
+            raise ValueError("limit must be between 1 and 8")
+
+        # Keep semantic review small enough for modest local context windows.
+        candidate_limit = min(limit, _MAX_SEMANTIC_CANDIDATES)
+        candidates = self.store.suggest(query, limit=candidate_limit)
         compact = [
             {
                 "id": item["id"],
                 "name": item["name"],
-                "description": item["description"][:220],
-                "examples": item["examples"][:4],
+                "description": item["description"][:_MAX_SELECTION_DESCRIPTION_CHARS],
+                "examples": [
+                    str(example)[:_MAX_SELECTION_EXAMPLE_CHARS]
+                    for example in item["examples"][:_MAX_SELECTION_EXAMPLES]
+                ],
                 "match_score": item.get("match_score", 0.0),
             }
             for item in candidates
@@ -453,7 +466,7 @@ class CustomCommandResolver:
                 }
 
         payload = {
-            "query": query,
+            "query": query[:_MAX_SELECTION_QUERY_CHARS],
             "candidates": compact,
         }
         prompt = (

@@ -96,9 +96,15 @@ def local_api_with_capabilities(tmp_path: Path):
 
     class ApiFakeCommandSelector:
         def __call__(self, prompt: str, max_tokens: int) -> str:
-            payload_text = prompt.splitlines()[-1]
-            candidates = json.loads(payload_text)["candidates"]
-            return json.dumps({"command_id": candidates[0]["id"]})
+            payload = json.loads(prompt.splitlines()[-1])
+            query = payload["query"].casefold()
+            candidates = payload["candidates"]
+            relevant = any(
+                marker in query
+                for marker in ("компил", "сборк", "ошиб", "проект", "код")
+            )
+            selected_id = candidates[0]["id"] if relevant and candidates else None
+            return json.dumps({"command_id": selected_id})
 
     runtime.command_resolver = CustomCommandResolver(
         runtime.command_store,
@@ -266,11 +272,19 @@ def test_custom_command_api_save_update_match_and_delete_requires_confirmation(
     _, semantic = _request(
         base + "/api/v1/commands/match",
         method="POST",
-        payload={"query": "пожалуйста, расскажи кратко о возможностях", "limit": 5},
+        payload={"query": "помоги выяснить почему компилятор ломается при сборке", "limit": 5},
     )
     assert semantic["count"] == 1
     assert semantic["selection_mode"] == "local_model_semantic_review"
     assert semantic["selected_command"]["id"] == command_id
+
+    _, unrelated = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "объясни устройство атома простыми словами", "limit": 5},
+    )
+    assert unrelated["selected_command"] is None
+    assert unrelated["selection_mode"] == "model_no_match"
 
     _, disabled = _request(
         base + "/api/v1/commands/save",
