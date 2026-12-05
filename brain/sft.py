@@ -212,6 +212,7 @@ def build_sft_index(
     )
 
 
+    return SFTIndex(path, tuple(entries), dict(counts))
 
 def encode_sft_record(
     record: dict[str, Any],
