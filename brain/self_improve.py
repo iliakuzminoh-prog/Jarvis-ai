@@ -142,6 +142,7 @@ def run_self_improve(
     vocab_size: int = 8_000,
     validation_percent: int = 5,
     max_output_gb: float = 10.0,
+    evaluation_output_gb: float = 5.0,
     resume: bool = False,
     preflight_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -160,6 +161,8 @@ def run_self_improve(
         raise ValueError("validation_percent must be between 1 and 20")
     if not 0.001 <= max_output_gb <= 500:
         raise ValueError("max_output_gb must be between 0.001 and 500")
+    if not 0.001 <= evaluation_output_gb <= 500:
+        raise ValueError("evaluation_output_gb must be between 0.001 and 500")
     if not families or any(family not in _FAMILIES for family in families):
         raise ValueError("families contains an unsupported curriculum task")
 
@@ -193,6 +196,7 @@ def run_self_improve(
         "vocab_size": vocab_size,
         "validation_percent": validation_percent,
         "max_output_gb": max_output_gb,
+        "evaluation_output_gb": evaluation_output_gb,
         "hardware_profile": recommendation.get("profile"),
         "training_settings": settings,
     }
@@ -203,15 +207,16 @@ def run_self_improve(
         state = json.loads(state_path.read_text(encoding="utf-8"))
         stored_config = state.get("config", {})
         for key, expected in config.items():
-            if key == "max_output_gb":
+            if key in {"max_output_gb", "evaluation_output_gb"}:
                 previous_limit = stored_config.get(key)
                 if (
                     not isinstance(previous_limit, (int, float))
                     or isinstance(previous_limit, bool)
                     or expected < previous_limit
                 ):
+                    option = "--max-output-gb" if key == "max_output_gb" else "--evaluation-output-gb"
                     raise ValueError(
-                        "Cannot resume: --max-output-gb may only be increased"
+                        f"Cannot resume: {option} may only be increased"
                     )
                 continue
             if stored_config.get(key) != expected:
@@ -379,6 +384,7 @@ def run_self_improve(
                 seed=eval_seed,
                 families=families,
                 batch_size=100,
+                max_output_bytes=int(evaluation_output_gb * 1_000_000_000),
                 resume=prediction_path.exists(),
             )
             if not evaluation.get("complete"):
@@ -440,6 +446,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vocab-size", type=int, default=8_000)
     parser.add_argument("--validation-percent", type=int, default=5)
     parser.add_argument("--max-output-gb", type=float, default=10.0)
+    parser.add_argument("--evaluation-output-gb", type=float, default=5.0)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -459,6 +466,7 @@ def build_parser() -> argparse.ArgumentParser:
         vocab_size=args.vocab_size,
         validation_percent=args.validation_percent,
         max_output_gb=args.max_output_gb,
+        evaluation_output_gb=args.evaluation_output_gb,
         resume=args.resume,
         preflight_result=hardware,
     )
