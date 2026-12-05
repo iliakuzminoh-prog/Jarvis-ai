@@ -129,6 +129,8 @@ def test_evaluate_checkpoint_writes_atomic_predictions_and_category_metrics(
     }
 
     class FakeRuntime:
+        completion_engine = "fixture-transformer"
+
         def __init__(self, checkpoint_path: Path, tokenizer_path: Path) -> None:
             assert checkpoint_path == checkpoint.resolve()
             assert tokenizer_path == tokenizer.resolve()
@@ -155,8 +157,11 @@ def test_evaluate_checkpoint_writes_atomic_predictions_and_category_metrics(
     assert summary["accuracy"] == 1.0
     assert summary["by_category"]["math"]["accuracy"] == 1.0
     assert summary["by_category"]["language"]["passed"] == 1
+    assert summary["by_engine"]["fixture-transformer"]["passed"] == 2
+    assert summary["by_engine"]["fixture-transformer"]["total"] == 2
     assert len(predictions) == 2
     assert all(row["passed"] is True for row in predictions)
+    assert all(row["engine"] == "fixture-transformer" for row in predictions)
     assert all(len(row["checkpoint_sha256"]) == 64 for row in predictions)
     assert not list(output.parent.glob(".*.tmp"))
 
