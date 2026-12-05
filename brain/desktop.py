@@ -282,6 +282,7 @@ class JarvisDesktop:
         self.overview_history_var = tk.StringVar(master=self.root, value="Проверяется…")
         self.overview_memory_var = tk.StringVar(master=self.root, value="Проверяется…")
         self.overview_library_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_commands_var = tk.StringVar(master=self.root, value="Проверяется…")
         self.overview_workspace_var = tk.StringVar(master=self.root, value="Проверяется…")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -705,6 +706,7 @@ class JarvisDesktop:
         self._readiness_line(readiness, "Проверенная база знаний", self.overview_knowledge_var, COLORS["amber"])
         self._readiness_line(readiness, "Постоянная память", self.overview_memory_var, COLORS["amber"])
         self._readiness_line(readiness, "Библиотека документов", self.overview_library_var, COLORS["amber"])
+        self._readiness_line(readiness, "Мои команды", self.overview_commands_var, COLORS["amber"])
         self._readiness_line(readiness, "Кодовая рабочая папка", self.overview_workspace_var, COLORS["amber"])
 
     def _draw_orb(self, canvas: Any) -> None:
@@ -2349,6 +2351,10 @@ class JarvisDesktop:
                         "Подключена · документов: " + str(health_data.get("library_documents", 0))
                         if self.library_available else "Не подключена"
                     )
+                    self.overview_commands_var.set(
+                        "Подключены · команд: " + str(health_data.get("custom_command_count", 0))
+                        if self.custom_commands_available else "Не подключены"
+                    )
                     self.overview_workspace_var.set(
                         "Подключена · подтверждение обязательно"
                         if self.workspace_available else "Не подключена"
@@ -2372,6 +2378,7 @@ class JarvisDesktop:
                     self.overview_knowledge_var.set("Нет данных API")
                     self.overview_memory_var.set("Нет данных API")
                     self.overview_library_var.set("Нет данных API")
+                    self.overview_commands_var.set("Нет данных API")
                     self.overview_workspace_var.set("Нет данных API")
                 self.global_status_var.set(status)
                 self.status_dot.delete("all")
