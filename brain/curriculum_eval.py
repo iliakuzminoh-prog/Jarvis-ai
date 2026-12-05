@@ -401,6 +401,8 @@ def _continue(
         "correct": metrics["correct"],
         "incorrect": metrics["incorrect"],
         "accuracy": report["accuracy"],
+        "prompt_tokens": metrics["prompt_tokens"],
+        "completion_tokens": metrics["completion_tokens"],
         "complete": complete,
         "stop_reason": "completed" if complete else stop_reason,
         "elapsed_seconds_this_run": round(time.monotonic() - started, 3),
