@@ -55,11 +55,11 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
 
         private fun DeviceNavigationAction.toAndroidAction(): Int = when (this) {
-            DeviceNavigationAction.HOME -> GLOBAL_ACTION_HOME
-            DeviceNavigationAction.BACK -> GLOBAL_ACTION_BACK
-            DeviceNavigationAction.RECENTS -> GLOBAL_ACTION_RECENTS
-            DeviceNavigationAction.NOTIFICATIONS -> GLOBAL_ACTION_NOTIFICATIONS
-            DeviceNavigationAction.QUICK_SETTINGS -> GLOBAL_ACTION_QUICK_SETTINGS
+            DeviceNavigationAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
+            DeviceNavigationAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
+            DeviceNavigationAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            DeviceNavigationAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+            DeviceNavigationAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
         }
     }
 }
