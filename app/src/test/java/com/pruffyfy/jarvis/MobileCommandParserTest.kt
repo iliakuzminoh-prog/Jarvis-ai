@@ -62,6 +62,73 @@ class MobileCommandParserTest {
     }
 
     @Test
+    fun parsesRussianSystemSettingsShortcuts() {
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.WIFI),
+            MobileCommandParser.parse("открой настройки Wi-Fi")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.BLUETOOTH),
+            MobileCommandParser.parse("открой настройки Bluetooth")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.LOCATION),
+            MobileCommandParser.parse("открой настройки геолокации")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.DISPLAY),
+            MobileCommandParser.parse("открой настройки дисплея")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.SOUND),
+            MobileCommandParser.parse("открой настройки звука")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.NOTIFICATIONS),
+            MobileCommandParser.parse("открой настройки уведомлений")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.BATTERY),
+            MobileCommandParser.parse("открой настройки энергосбережения")
+        )
+    }
+
+    @Test
+    fun parsesEnglishSystemSettingsShortcuts() {
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.WIFI),
+            MobileCommandParser.parse("open wifi settings")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.BLUETOOTH),
+            MobileCommandParser.parse("open bluetooth settings")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.LOCATION),
+            MobileCommandParser.parse("open location settings")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.DISPLAY),
+            MobileCommandParser.parse("open display settings")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.SOUND),
+            MobileCommandParser.parse("open sound settings")
+        )
+        assertEquals(
+            MobileCommand.OpenSystemSettings(DeviceSettingsPage.NOTIFICATIONS),
+            MobileCommandParser.parse("open notification settings")
+        )
+    }
+
+    @Test
+    fun generalQuestionsAreNotMistakenForSystemSettingsActions() {
+        assertNull(MobileCommandParser.parse("как работает Wi-Fi"))
+        assertNull(MobileCommandParser.parse("расскажи про Bluetooth"))
+        assertNull(MobileCommandParser.parse("почему быстро садится батарея"))
+    }
+
+    @Test
     fun parsesRussianTimersIntoSeconds() {
         assertEquals(MobileCommand.SetTimer(300), MobileCommandParser.parse("поставь таймер на 5 минут"))
         assertEquals(MobileCommand.SetTimer(45), MobileCommandParser.parse("таймер на 45 секунд"))
