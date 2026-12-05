@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from brain.console import send_chat, validate_local_api_url
+from brain.knowledge import build_index
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -65,6 +66,8 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert health["offline_inference"] is True
     assert health["model"] == "jarvis-test-checkpoint"
     assert health["local_tools"] == []
+    assert health["knowledge_available"] is False
+    assert health["knowledge_documents"] == 0
 
     status, models = _request(local_api + "/api/v1/models")
     assert status == 200
@@ -76,6 +79,9 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert spec["info"]["title"] == "Jarvis Local API"
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]
+    assert "/api/v1/ask" in spec["paths"]
+    assert "/api/v1/knowledge/search" in spec["paths"]
+    assert "/api/v1/knowledge/answer" in spec["paths"]
 
 
 def test_native_chat_and_generate_endpoints(local_api: str) -> None:
@@ -137,6 +143,18 @@ def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None
     assert unknown.value.code == 404
 
 
+def test_knowledge_routes_report_missing_local_index(local_api: str) -> None:
+    for path, payload in (
+        ("/api/v1/knowledge/search", {"query": "столица Германии"}),
+        ("/api/v1/knowledge/answer", {"query": "столица Германии"}),
+    ):
+        with pytest.raises(HTTPError) as unavailable:
+            _request(local_api + path, method="POST", payload=payload)
+        assert unavailable.value.code == 503
+        error = json.loads(unavailable.value.read().decode("utf-8"))
+        assert error["error"]["type"] == "knowledge_index_unavailable"
+
+
 def test_api_key_is_required_when_configured() -> None:
     key = "test-local-key-" + ("x" * 24)
     server = create_server(FakeRuntime(), host="127.0.0.1", port=0, api_key=key)
@@ -187,6 +205,133 @@ def test_console_normalizes_ipv4_local_url() -> None:
         "http://127.0.0.1:8765/api/v1/chat"
     )
 
+
+
+def test_real_jarvis_api_searches_local_knowledge_and_abstains(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "tokenizer-corpus.txt"
+    corpus.write_text(
+        "\n".join(
+            [
+                "<|user|> Привет, Jarvis.",
+                "<|assistant|> Здравствуйте. Я локальная модель.",
+                "<|user|> What is two plus two?",
+                "<|assistant|> The answer is four.",
+                "<|user|> Назови столицу Германии.",
+                "<|assistant|> Берлин.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(
+        corpus,
+        tmp_path / "jarvis-tokenizer",
+        vocab_size=512,
+    )
+    tokenizer_path = tmp_path / "jarvis-tokenizer.model"
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=96,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config)
+    checkpoint_path = tmp_path / "jarvis-smoke.pt"
+    import torch
+
+    torch.save(
+        {
+            "format_version": 2,
+            "config": config.to_dict(),
+            "model_state": model.state_dict(),
+            "tokenizer_sha256": hashlib.sha256(tokenizer_path.read_bytes()).hexdigest(),
+        },
+        checkpoint_path,
+    )
+
+    source_path = tmp_path / "approved-knowledge.jsonl"
+    source_path.write_text(
+        json.dumps(
+            {
+                "text": (
+                    "Берлин является столицей Германии. Он расположен на северо-востоке "
+                    "страны и является крупнейшим городом Германии."
+                ),
+                "source": "jarvis-test-knowledge",
+                "source_id": "de-capital-1",
+                "title": "Столица Германии: Берлин",
+                "source_url": "https://example.org/germany-capital",
+                "license": "CC0-1.0",
+                "approved": True,
+                "language": "ru",
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    knowledge_path = tmp_path / "knowledge.sqlite"
+    build_index([source_path], knowledge_path)
+    runtime = JarvisRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+        knowledge_index_path=knowledge_path,
+    )
+    server = create_server(runtime, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        _, health = _request(base_url + "/api/v1/health")
+        assert health["knowledge_available"] is True
+        assert health["knowledge_documents"] == 1
+
+        _, search = _request(
+            base_url + "/api/v1/knowledge/search",
+            method="POST",
+            payload={"query": "Какая столица Германии?"},
+        )
+        assert search["engine"] == "local_retrieval"
+        assert search["count"] >= 1
+        assert search["results"][0]["title"] == "Столица Германии: Берлин"
+
+        _, evidence = _request(
+            base_url + "/api/v1/knowledge/answer",
+            method="POST",
+            payload={"query": "Какая столица Германии?"},
+        )
+        assert evidence["found"] is True
+        assert evidence["policy"] == "extractive_local_evidence"
+        assert "Берлин" in evidence["answer"]
+        assert evidence["sources"][0]["source_url"] == "https://example.org/germany-capital"
+
+        _, answer = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Какая столица Германии?", "max_tokens": 8},
+        )
+        assert answer["engine"] == "local_retrieval"
+        assert answer["knowledge_found"] is True
+        assert "Берлин" in answer["message"]["content"]
+        assert answer["sources"][0]["source_url"] == "https://example.org/germany-capital"
+
+        _, unknown = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Кто выиграет футбольный матч завтра?", "max_tokens": 2},
+        )
+        assert unknown["knowledge_found"] is False
+        assert unknown["engine"] == "transformer"
+        assert unknown["sources"] == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
 
 
 def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
