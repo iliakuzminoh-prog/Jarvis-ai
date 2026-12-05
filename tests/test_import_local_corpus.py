@@ -208,3 +208,21 @@ def test_document_chunking_preserves_content_order_and_respects_limits():
     assert all(len(chunk) <= 300 for chunk in chunks)
     assert "Paragraph one" in chunks[0]
     assert "Paragraph two" in chunks[-1]
+
+
+def test_local_import_enforces_total_source_bytes_limit(tmp_path):
+    source = tmp_path / "large-source.txt"
+    source.write_text("A" * 1_500_000, encoding="utf-8")
+    output = tmp_path / "limited.jsonl"
+
+    with pytest.raises(LocalCorpusError, match="total input-size limit"):
+        import_local_corpus(
+            **import_args(
+                [source],
+                output,
+                max_file_bytes=2_000_000,
+                max_total_source_bytes=1_000_000,
+            )
+        )
+    assert not output.exists()
+    assert not list(tmp_path.glob(".limited.jsonl.*.tmp"))
