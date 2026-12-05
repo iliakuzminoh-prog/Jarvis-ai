@@ -142,6 +142,8 @@ def test_openai_shaped_compatibility_route_is_only_a_local_adapter(local_api: st
     )
     assert status == 200
     assert response["object"] == "chat.completion"
+    assert response["engine"] == "test-runtime"
+    assert response["knowledge_found"] is False
     assert response["choices"][0]["message"]["role"] == "assistant"
 
 
@@ -188,6 +190,23 @@ def test_ask_accepts_conversation_history_and_rejects_ambiguous_payloads(
             },
         )
     assert invalid_history.value.code == 400
+
+
+def test_compatibility_route_rejects_history_that_does_not_end_with_user(
+    local_api: str,
+) -> None:
+    with pytest.raises(HTTPError) as invalid:
+        _request(
+            local_api + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Question"},
+                    {"role": "assistant", "content": "Previous answer"},
+                ]
+            },
+        )
+    assert invalid.value.code == 400
 
 
 def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None:
