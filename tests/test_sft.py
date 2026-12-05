@@ -368,6 +368,58 @@ def test_sft_split_keeps_all_turns_from_one_conversation_together(tmp_path: Path
     assert index.counts["conversation_groups"] == 3
 
 
+def test_sft_split_groups_prompt_variants_without_explicit_group_ids(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "prompt-variants.jsonl"
+    records = [
+        {
+            "prompt": "What is two plus two?",
+            "answer": "4",
+            "source": "source-a",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+        {
+            "prompt": "What is two plus two?",
+            "answer": "The answer is four.",
+            "source": "source-b",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+        {
+            "prompt": "What is the capital of Germany?",
+            "answer": "Berlin.",
+            "source": "source-a",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+        {
+            "prompt": "Explain why water matters for life.",
+            "answer": "Water is necessary for many biological processes.",
+            "source": "source-a",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+    ]
+    _write_jsonl(data, records)
+
+    index = build_sft_index(data, validation_percent=20)
+    rows_by_prompt: dict[str, set[str]] = {}
+    for entry in index.entries:
+        with data.open("rb") as source:
+            source.seek(entry.offset)
+            record = json.loads(source.readline().decode("utf-8"))
+        rows_by_prompt.setdefault(record["prompt"], set()).add(entry.split)
+
+    assert len(rows_by_prompt["What is two plus two?"]) == 1
+    assert {next(iter(splits)) for splits in rows_by_prompt.values()} == {
+        "train",
+        "validation",
+    }
+    assert index.counts["conversation_groups"] == 3
+
+
 def test_sft_split_rejects_a_single_group_instead_of_leaking_turns(tmp_path: Path) -> None:
     data = tmp_path / "one-conversation.jsonl"
     records = [
