@@ -116,6 +116,8 @@ def test_build_agent_registers_only_local_workspace_and_artifact_tools(tmp_path)
         "desktop_open_app",
         "desktop_focus_window",
         "desktop_type_text",
+        "desktop_list_controls",
+        "desktop_click_control",
     }
     assert "web_search" not in agent.registry.names()
     assert "generate_image" not in agent.registry.names()
