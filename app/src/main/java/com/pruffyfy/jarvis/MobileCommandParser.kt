@@ -51,8 +51,8 @@ internal object MobileCommandParser {
         RegexOption.IGNORE_CASE
     )
     private val openCommand = Regex(
-        "^(?:открой(?:\\s+приложение)?|запусти(?:\\s+приложение)?|" +
-            "open(?:\\s+app)?)\\s+(.+)$",
+        "^(?:открой(?:\\s+(?:приложение|сайт))?|запусти(?:\\s+приложение)?|" +
+            "open(?:\\s+(?:app|website))?)\\s+(.+)$",
         RegexOption.IGNORE_CASE
     )
     private val batteryCommand = Regex(
