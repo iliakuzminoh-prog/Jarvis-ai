@@ -119,7 +119,7 @@ def iter_pages(dump_path: str | Path) -> Iterator[ET.Element]:
 
 
 def _validate_dump_date(value: str) -> str:
-    if not re.fullmatch(r"\\d{8}", value):
+    if not re.fullmatch(r"\d{8}", value):
         raise ValueError("dump_date must use YYYYMMDD format")
     return value
 
