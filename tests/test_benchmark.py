@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from brain import benchmark
+from brain.knowledge import build_index
 
 
 def _item(item_id: str = "case-1", *, category: str = "format", check: dict | None = None) -> dict:
@@ -129,12 +130,31 @@ def test_evaluate_checkpoint_writes_atomic_predictions_and_category_metrics(
     }
 
     class FakeRuntime:
-        def __init__(self, checkpoint_path: Path, tokenizer_path: Path) -> None:
+        completion_engine = "fixture-transformer"
+
+        def __init__(
+            self,
+            checkpoint_path: Path,
+            tokenizer_path: Path,
+            knowledge_index_path: Path | None = None,
+        ) -> None:
             assert checkpoint_path == checkpoint.resolve()
             assert tokenizer_path == tokenizer.resolve()
+            assert knowledge_index_path is None
 
-        def complete(self, messages: list[dict], **kwargs):
-            return answers[messages[-1]["content"]], 10, 4
+        def route_question(self, question: str, **kwargs):
+            return {
+                "answer": answers[question],
+                "engine": self.completion_engine,
+                "prompt_tokens": 10,
+                "completion_tokens": 4,
+                "knowledge_available": False,
+                "knowledge_found": False,
+                "knowledge_confidence": 0.0,
+                "supporting_source_count": 0,
+                "knowledge_reason": "knowledge_index_not_configured",
+                "sources": [],
+            }
 
     monkeypatch.setattr(benchmark, "JarvisRuntime", FakeRuntime)
     summary = benchmark.evaluate_checkpoint(
@@ -155,10 +175,101 @@ def test_evaluate_checkpoint_writes_atomic_predictions_and_category_metrics(
     assert summary["accuracy"] == 1.0
     assert summary["by_category"]["math"]["accuracy"] == 1.0
     assert summary["by_category"]["language"]["passed"] == 1
+    assert summary["by_engine"]["fixture-transformer"]["passed"] == 2
+    assert summary["by_engine"]["fixture-transformer"]["total"] == 2
     assert len(predictions) == 2
     assert all(row["passed"] is True for row in predictions)
+    assert all(row["engine"] == "fixture-transformer" for row in predictions)
     assert all(len(row["checkpoint_sha256"]) == 64 for row in predictions)
     assert not list(output.parent.glob(".*.tmp"))
+
+
+def test_evaluate_routes_through_local_knowledge_and_records_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checkpoint = tmp_path / "checkpoint.pt"
+    tokenizer = tmp_path / "tokenizer.model"
+    benchmark_file = tmp_path / "benchmark.jsonl"
+    knowledge_source = tmp_path / "knowledge.jsonl"
+    knowledge_index = tmp_path / "knowledge.sqlite"
+    output = tmp_path / "predictions.jsonl"
+    checkpoint.write_bytes(b"checkpoint")
+    tokenizer.write_bytes(b"tokenizer")
+
+    _write_jsonl(
+        knowledge_source,
+        [
+            {
+                "text": "Берлин является столицей Германии.",
+                "source": "project-fixture",
+                "source_id": "de-capital",
+                "title": "Столица Германии",
+                "source_url": "https://example.org/de",
+                "license": "CC0-1.0",
+                "approved": True,
+            }
+        ],
+    )
+    build_index([knowledge_source], knowledge_index)
+    item = _item(
+        "de-capital",
+        category="knowledge",
+        check={"type": "contains_all", "needles": ["Берлин", "Германии"]},
+    )
+    item["question"] = "Какая столица Германии?"
+    item["reference_answer"] = "Берлин"
+    _write_jsonl(benchmark_file, [item])
+
+    class RetrievalRuntime:
+        def __init__(
+            self,
+            checkpoint_path: Path,
+            tokenizer_path: Path,
+            knowledge_index_path: Path,
+        ) -> None:
+            assert checkpoint_path == checkpoint.resolve()
+            assert tokenizer_path == tokenizer.resolve()
+            assert knowledge_index_path == knowledge_index.resolve()
+
+        def route_question(self, question: str, **kwargs):
+            assert question == "Какая столица Германии?"
+            return {
+                "answer": "Берлин является столицей Германии.",
+                "engine": "local_retrieval",
+                "prompt_tokens": 8,
+                "completion_tokens": 6,
+                "knowledge_available": True,
+                "knowledge_found": True,
+                "knowledge_confidence": 0.9,
+                "supporting_source_count": 1,
+                "knowledge_reason": "local_source_passage_found",
+                "sources": [
+                    {
+                        "title": "Столица Германии",
+                        "source": "project-fixture",
+                        "source_id": "de-capital",
+                        "source_url": "https://example.org/de",
+                        "license": "CC0-1.0",
+                    }
+                ],
+            }
+
+    monkeypatch.setattr(benchmark, "JarvisRuntime", RetrievalRuntime)
+    summary = benchmark.evaluate_checkpoint(
+        checkpoint=checkpoint,
+        tokenizer=tokenizer,
+        benchmark=benchmark_file,
+        output=output,
+        knowledge_index=knowledge_index,
+    )
+    prediction = json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+    assert summary["passed"] == 1
+    assert summary["by_engine"]["local_retrieval"]["accuracy"] == 1.0
+    assert summary["knowledge_index"] == str(knowledge_index.resolve())
+    assert len(summary["knowledge_index_sha256"]) == 64
+    assert prediction["engine"] == "local_retrieval"
+    assert prediction["knowledge_found"] is True
+    assert prediction["sources"][0]["source_url"] == "https://example.org/de"
 
 
 def test_evaluate_requires_explicit_overwrite_and_protects_inputs(

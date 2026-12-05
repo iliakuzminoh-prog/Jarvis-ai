@@ -1,0 +1,670 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+from brain.console import send_chat, validate_local_api_url
+from brain.knowledge import build_index
+from brain.model import JarvisLanguageModel, ModelConfig
+from brain.server import JarvisRuntime, create_server
+from brain.tokenizer import JarvisTokenizer
+
+
+class FakeRuntime:
+    completion_engine = "test-runtime"
+    local_tool_names: tuple[str, ...] = ()
+    model_name = "jarvis-test-checkpoint"
+    device = "cpu"
+    parameter_count = 12345
+    config = SimpleNamespace(context_length=64, vocab_size=512)
+
+    def complete(self, messages, **options):
+        last_message = messages[-1]["content"]
+        answer = "Jarvis local test reply: " + last_message
+        return answer, 17, 6
+
+    def route_question(self, question, *, messages=None, **options):
+        assert messages
+        assert messages[-1]["role"] == "user"
+        assert messages[-1]["content"] == question
+        return {
+            "answer": "Jarvis local test reply: " + question,
+            "engine": "test-runtime",
+            "prompt_tokens": 17 + len(messages),
+            "completion_tokens": 6,
+            "knowledge_available": False,
+            "knowledge_found": False,
+            "knowledge_confidence": 0.0,
+            "supporting_source_count": 0,
+            "knowledge_reason": "knowledge_index_not_configured",
+            "sources": [],
+        }
+
+
+@pytest.fixture
+def local_api():
+    server = create_server(FakeRuntime(), host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        yield base_url
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def _request(url: str, *, method: str = "GET", payload: dict | None = None, key: str | None = None):
+    headers = {}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    request = Request(url, data=data, headers=headers, method=method)
+    with urlopen(request, timeout=5) as response:
+        return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def test_local_health_models_and_openapi(local_api: str) -> None:
+    status, health = _request(local_api + "/api/v1/health")
+    assert status == 200
+    assert health["status"] == "ok"
+    assert health["offline_inference"] is True
+    assert health["model"] == "jarvis-test-checkpoint"
+    assert health["local_tools"] == []
+    assert health["knowledge_available"] is False
+    assert health["knowledge_documents"] == 0
+
+    status, models = _request(local_api + "/api/v1/models")
+    assert status == 200
+    assert models["data"][0]["owned_by"] == "jarvis"
+    assert models["data"][0]["parameters"] == 12345
+
+    status, spec = _request(local_api + "/api/v1/openapi.json")
+    assert status == 200
+    assert spec["info"]["title"] == "Jarvis Local API"
+    assert "/api/v1/chat" in spec["paths"]
+    assert "/api/v1/generate" in spec["paths"]
+    assert "/api/v1/ask" in spec["paths"]
+    assert "/api/v1/knowledge/search" in spec["paths"]
+    assert "/api/v1/knowledge/answer" in spec["paths"]
+    ask_schema = spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert {
+        tuple(sorted(item["required"]))
+        for item in ask_schema["oneOf"]
+    } == {("messages",), ("question",)}
+
+
+def test_native_chat_and_generate_endpoints(local_api: str) -> None:
+    status, chat = _request(
+        local_api + "/api/v1/chat",
+        method="POST",
+        payload={
+            "messages": [{"role": "user", "content": "Привет, Jarvis"}],
+            "max_tokens": 16,
+            "top_k": 1,
+        },
+    )
+    assert status == 200
+    assert chat["object"] == "jarvis.chat"
+    assert chat["engine"] == "test-runtime"
+    assert chat["message"]["role"] == "assistant"
+    assert "Привет, Jarvis" in chat["message"]["content"]
+    assert chat["usage"]["prompt_tokens"] == 17
+
+    status, generated = _request(
+        local_api + "/api/v1/generate",
+        method="POST",
+        payload={"prompt": "Сделай краткое резюме", "max_tokens": 12},
+    )
+    assert status == 200
+    assert generated["object"] == "jarvis.generation"
+    assert generated["engine"] == "test-runtime"
+    assert "Сделай краткое резюме" in generated["text"]
+
+
+def test_openai_shaped_compatibility_route_is_only_a_local_adapter(local_api: str) -> None:
+    status, response = _request(
+        local_api + "/v1/chat/completions",
+        method="POST",
+        payload={"messages": [{"role": "user", "content": "test"}], "max_tokens": 4},
+    )
+    assert status == 200
+    assert response["object"] == "chat.completion"
+    assert response["engine"] == "test-runtime"
+    assert response["knowledge_found"] is False
+    assert response["choices"][0]["message"]["role"] == "assistant"
+
+
+def test_ask_accepts_conversation_history_and_rejects_ambiguous_payloads(
+    local_api: str,
+) -> None:
+    history = [
+        {"role": "user", "content": "Первый вопрос"},
+        {"role": "assistant", "content": "Первый ответ"},
+        {"role": "user", "content": "Проверь сохранение контекста"},
+    ]
+    status, response = _request(
+        local_api + "/api/v1/ask",
+        method="POST",
+        payload={"messages": history, "max_tokens": 16},
+    )
+    assert status == 200
+    assert response["message"]["content"] == (
+        "Jarvis local test reply: Проверь сохранение контекста"
+    )
+    assert response["engine"] == "test-runtime"
+    assert response["usage"]["prompt_tokens"] == 20
+
+    with pytest.raises(HTTPError) as both_inputs:
+        _request(
+            local_api + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Вопрос",
+                "messages": history,
+            },
+        )
+    assert both_inputs.value.code == 400
+
+    with pytest.raises(HTTPError) as invalid_history:
+        _request(
+            local_api + "/api/v1/ask",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Вопрос"},
+                    {"role": "assistant", "content": "Ответ"},
+                ],
+            },
+        )
+    assert invalid_history.value.code == 400
+
+
+def test_compatibility_route_rejects_history_that_does_not_end_with_user(
+    local_api: str,
+) -> None:
+    with pytest.raises(HTTPError) as invalid:
+        _request(
+            local_api + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Question"},
+                    {"role": "assistant", "content": "Previous answer"},
+                ]
+            },
+        )
+    assert invalid.value.code == 400
+
+
+def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None:
+    with pytest.raises(HTTPError) as bad_messages:
+        _request(
+            local_api + "/api/v1/chat",
+            method="POST",
+            payload={"messages": []},
+        )
+    assert bad_messages.value.code == 400
+    error = json.loads(bad_messages.value.read().decode("utf-8"))
+    assert error["error"]["type"] == "invalid_request_error"
+
+    with pytest.raises(HTTPError) as unknown:
+        _request(
+            local_api + "/api/v1/not-a-route",
+            method="POST",
+            payload={"prompt": "test"},
+        )
+    assert unknown.value.code == 404
+
+
+def test_knowledge_routes_report_missing_local_index(local_api: str) -> None:
+    for path, payload in (
+        ("/api/v1/knowledge/search", {"query": "столица Германии"}),
+        ("/api/v1/knowledge/answer", {"query": "столица Германии"}),
+    ):
+        with pytest.raises(HTTPError) as unavailable:
+            _request(local_api + path, method="POST", payload=payload)
+        assert unavailable.value.code == 503
+        error = json.loads(unavailable.value.read().decode("utf-8"))
+        assert error["error"]["type"] == "knowledge_index_unavailable"
+
+
+def test_api_key_is_required_when_configured() -> None:
+    key = "test-local-key-" + ("x" * 24)
+    server = create_server(FakeRuntime(), host="127.0.0.1", port=0, api_key=key)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with pytest.raises(HTTPError) as unauthorized:
+            _request(base_url + "/api/v1/health")
+        assert unauthorized.value.code == 401
+        status, response = _request(base_url + "/api/v1/health", key=key)
+        assert status == 200
+        assert response["status"] == "ok"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_console_sends_messages_only_to_loopback_api(local_api: str) -> None:
+    response = send_chat(
+        local_api,
+        [{"role": "user", "content": "Проверь локальный API"}],
+        max_tokens=8,
+        top_k=1,
+    )
+    assert response["message"]["content"] == "Jarvis local test reply: Проверь локальный API"
+    assert response["usage"]["completion_tokens"] == 6
+    assert response["engine"] == "test-runtime"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1:8765",
+        "http://example.com:8765",
+        "http://192.168.1.2:8765",
+        "http://user:pass@127.0.0.1:8765",
+        "http://127.0.0.1:8765/path-that-calls-something",
+    ],
+)
+def test_console_refuses_non_local_or_ambiguous_urls(url: str) -> None:
+    with pytest.raises(ValueError):
+        validate_local_api_url(url)
+
+
+def test_console_normalizes_ipv4_local_url() -> None:
+    assert validate_local_api_url("http://127.0.0.1:8765") == (
+        "http://127.0.0.1:8765/api/v1/ask"
+    )
+    assert validate_local_api_url("http://127.0.0.1:8765/api/v1/chat") == (
+        "http://127.0.0.1:8765/api/v1/ask"
+    )
+
+
+
+def test_real_jarvis_api_searches_local_knowledge_and_abstains(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "tokenizer-corpus.txt"
+    corpus.write_text(
+        "\n".join(
+            [
+                "<|user|> Привет, Jarvis.",
+                "<|assistant|> Здравствуйте. Я локальная модель.",
+                "<|user|> What is two plus two?",
+                "<|assistant|> The answer is four.",
+                "<|user|> Назови столицу Германии.",
+                "<|assistant|> Берлин.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(
+        corpus,
+        tmp_path / "jarvis-tokenizer",
+        vocab_size=512,
+    )
+    tokenizer_path = tmp_path / "jarvis-tokenizer.model"
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=96,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config)
+    checkpoint_path = tmp_path / "jarvis-smoke.pt"
+    import torch
+
+    torch.save(
+        {
+            "format_version": 2,
+            "config": config.to_dict(),
+            "model_state": model.state_dict(),
+            "tokenizer_sha256": hashlib.sha256(tokenizer_path.read_bytes()).hexdigest(),
+        },
+        checkpoint_path,
+    )
+
+    source_path = tmp_path / "approved-knowledge.jsonl"
+    source_path.write_text(
+        json.dumps(
+            {
+                "text": (
+                    "Берлин является столицей Германии. Он расположен на северо-востоке "
+                    "страны и является крупнейшим городом Германии."
+                ),
+                "source": "jarvis-test-knowledge",
+                "source_id": "de-capital-1",
+                "title": "Столица Германии: Берлин",
+                "source_url": "https://example.org/germany-capital",
+                "license": "CC0-1.0",
+                "approved": True,
+                "language": "ru",
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    knowledge_path = tmp_path / "knowledge.sqlite"
+    build_index([source_path], knowledge_path)
+    runtime = JarvisRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+        knowledge_index_path=knowledge_path,
+    )
+    server = create_server(runtime, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        _, health = _request(base_url + "/api/v1/health")
+        assert health["knowledge_available"] is True
+        assert health["knowledge_documents"] == 1
+
+        _, search = _request(
+            base_url + "/api/v1/knowledge/search",
+            method="POST",
+            payload={"query": "Какая столица Германии?"},
+        )
+        assert search["engine"] == "local_retrieval"
+        assert search["count"] >= 1
+        assert search["results"][0]["title"] == "Столица Германии: Берлин"
+
+        _, evidence = _request(
+            base_url + "/api/v1/knowledge/answer",
+            method="POST",
+            payload={"query": "Какая столица Германии?"},
+        )
+        assert evidence["found"] is True
+        assert evidence["policy"] == "extractive_local_evidence"
+        assert evidence["reason"] == "local_source_passage_found"
+        assert evidence["supporting_source_count"] == 1
+        assert "Берлин" in evidence["answer"]
+        assert evidence["sources"][0]["source_url"] == "https://example.org/germany-capital"
+
+        _, answer = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Какая столица Германии?", "max_tokens": 8},
+        )
+        assert answer["engine"] == "local_retrieval"
+        assert answer["knowledge_found"] is True
+        assert answer["supporting_source_count"] == 1
+        assert answer["knowledge_reason"] == "local_source_passage_found"
+        assert "Берлин" in answer["message"]["content"]
+        assert answer["sources"][0]["source_url"] == "https://example.org/germany-capital"
+
+        _, android_compat = _request(
+            base_url + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Какая столица Германии?"}
+                ],
+                "max_tokens": 8,
+            },
+        )
+        assert android_compat["engine"] == "local_retrieval"
+        assert android_compat["knowledge_found"] is True
+        assert "Берлин" in android_compat["choices"][0]["message"]["content"]
+        assert android_compat["sources"][0]["source_url"] == "https://example.org/germany-capital"
+
+        _, android_fallback = _request(
+            base_url + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Кто выиграет футбольный матч завтра?"}
+                ],
+                "max_tokens": 2,
+            },
+        )
+        assert android_fallback["knowledge_found"] is False
+        assert android_fallback["engine"] == "transformer"
+
+        _, android_strict = _request(
+            base_url + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Кто выиграет футбольный матч завтра?"}
+                ],
+                "max_tokens": 2,
+                "allow_transformer_fallback": False,
+            },
+        )
+        assert android_strict["knowledge_found"] is False
+        assert android_strict["engine"] == "local_retrieval"
+        assert "не найдено достаточно подтверждений" in (
+            android_strict["choices"][0]["message"]["content"].lower()
+        )
+
+        _, calculated = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Ответь только числом: 19 + 23.", "max_tokens": 8},
+        )
+        assert calculated["engine"] == "local_calculator"
+        assert calculated["message"]["content"] == "42"
+
+        _, unknown = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Кто выиграет футбольный матч завтра?", "max_tokens": 2},
+        )
+        assert unknown["knowledge_found"] is False
+        assert unknown["knowledge_available"] is True
+        assert unknown["engine"] == "local_retrieval"
+        assert unknown["supporting_source_count"] == 0
+        assert unknown["knowledge_reason"] == "no_matching_passages"
+        assert "не найдено достаточно подтверждений" in unknown["message"]["content"].lower()
+        assert unknown["sources"] == []
+
+        _, explicit_fallback = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Кто выиграет футбольный матч завтра?",
+                "max_tokens": 2,
+                "allow_transformer_fallback": True,
+            },
+        )
+        assert explicit_fallback["knowledge_found"] is False
+        assert explicit_fallback["engine"] == "transformer"
+
+        with pytest.raises(HTTPError) as invalid_fallback:
+            _request(
+                base_url + "/api/v1/ask",
+                method="POST",
+                payload={
+                    "question": "Кто выиграет футбольный матч завтра?",
+                    "allow_transformer_fallback": "yes",
+                },
+            )
+        assert invalid_fallback.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
+    """Smoke-test a real Jarvis model over loopback, without a hosted model."""
+    corpus = tmp_path / "tokenizer-corpus.txt"
+    corpus.write_text(
+        "\n".join(
+            [
+                "<|user|> Привет, Jarvis.",
+                "<|assistant|> Здравствуйте. Я локальная модель.",
+                "<|user|> What is two plus two?",
+                "<|assistant|> The answer is four.",
+                "<|user|> Назови столицу Германии.",
+                "<|assistant|> Берлин.",
+                "<|user|> Explain a simple idea.",
+                "<|assistant|> A clear explanation uses simple words.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(
+        corpus,
+        tmp_path / "jarvis-tokenizer",
+        vocab_size=512,
+    )
+    tokenizer_path = tmp_path / "jarvis-tokenizer.model"
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=64,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config)
+    digest = hashlib.sha256(tokenizer_path.read_bytes()).hexdigest()
+    checkpoint_path = tmp_path / "jarvis-smoke.pt"
+    import torch
+
+    torch.save(
+        {
+            "format_version": 2,
+            "config": config.to_dict(),
+            "model_state": model.state_dict(),
+            "tokenizer_sha256": digest,
+        },
+        checkpoint_path,
+    )
+
+    runtime = JarvisRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+    )
+    server = create_server(runtime, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        health_status, health = _request(base_url + "/api/v1/health")
+        assert health_status == 200
+        assert health["offline_inference"] is True
+        assert health["parameters"] == model.parameter_count()
+
+        questions = [
+            ("Ответь только числом: 19 + 23.", "42", "local_calculator"),
+            ("144 разделить на 12", "12", "local_calculator"),
+            ("Сколько составляет 15 процентов от 200?", "30", "local_calculator"),
+            ("What is 25 percent of 80? Reply with only the number.", "20", "local_calculator"),
+            ("Вычисли (3 + 5) * 2", "16", "local_calculator"),
+            (
+                "Прямоугольник имеет стороны 4 и 7. Найди периметр.",
+                "22",
+                "local_geometry",
+            ),
+            ("Найди периметр прямоугольника со сторонами 4 и 7", "22", "local_geometry"),
+            ("Площадь прямоугольника со сторонами 4 и 7", "28", "local_geometry"),
+            (
+                "Продолжи последовательность: 3, 6, 12, 24.",
+                "48",
+                "local_sequence_solver",
+            ),
+            (
+                "Continue the sequence 5, 10, 20, 40. Give only the next number.",
+                "80",
+                "local_sequence_solver",
+            ),
+            ("Сколько секунд в трех минутах?", "180", "local_unit_converter"),
+            ("How many minutes are in 2 hours?", "120", "local_unit_converter"),
+            ("Сколько часов в двух днях?", "48", "local_unit_converter"),
+        ]
+        for question, expected, engine in questions:
+            _, response = _request(
+                base_url + "/api/v1/ask",
+                method="POST",
+                payload={
+                    "question": question,
+                    "max_tokens": 16,
+                    "temperature": 0.7,
+                    "top_k": 1,
+                },
+            )
+            assert response["message"]["content"] == expected
+            assert response["engine"] == engine
+            assert response["model"] == "jarvis-own-checkpoint"
+            assert response["knowledge_available"] is False
+            assert response["usage"]["prompt_tokens"] > 0
+
+        # Conversation history must not make an older tool result override
+        # the latest user request.
+        contextual = send_chat(
+            base_url,
+            [
+                {"role": "user", "content": "19 + 23"},
+                {"role": "assistant", "content": "42"},
+                {"role": "user", "content": "15 процентов от 200"},
+            ],
+            max_tokens=8,
+            temperature=0.7,
+            top_k=1,
+        )
+        assert contextual["message"]["content"] == "30"
+        assert contextual["engine"] == "local_calculator"
+
+        # The same router exposed by /api/v1/ask uses deterministic tools first.
+        _, routed_calculation = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Ответь только числом: 19 + 23.", "max_tokens": 8},
+        )
+        assert routed_calculation["engine"] == "local_calculator"
+        assert routed_calculation["message"]["content"] == "42"
+        assert routed_calculation["knowledge_available"] is False
+
+        # A non-tool question must still go through the local Transformer.
+        response = send_chat(
+            base_url,
+            [{"role": "user", "content": "Объясни фотосинтез простыми словами."}],
+            max_tokens=4,
+            temperature=0.7,
+            top_k=1,
+        )
+        assert response["engine"] == "transformer"
+        assert isinstance(response["message"]["content"], str)
+        assert 0 <= response["usage"]["completion_tokens"] <= 4
+
+        _, routed_generation = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Объясни фотосинтез простыми словами.",
+                "max_tokens": 4,
+            },
+        )
+        assert routed_generation["engine"] == "transformer"
+        assert routed_generation["knowledge_available"] is False
+        assert routed_generation["knowledge_found"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

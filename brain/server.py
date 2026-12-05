@@ -1,26 +1,33 @@
-"""Local inference server backed only by Jarvis checkpoint weights.
+"""Offline local API server for Jarvis's own language-model checkpoint.
 
-The OpenAI-shaped endpoint is a transport adapter for the Android app. No
-third-party model API is called during inference.
+Inference is performed only by JarvisRuntime and the checkpoint on disk. This
+module contains no outbound HTTP client and never calls a hosted model.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
+import math
 import os
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import torch
 
+from .knowledge import LocalKnowledgeIndex
+from .local_tools import run_local_tool
 from .model import JarvisLanguageModel, ModelConfig
 from .tokenizer import JarvisTokenizer
 
 _RESERVED_MARKERS = ("<|system|>", "<|user|>", "<|assistant|>", "<|end|>")
+_MAX_REQUEST_BYTES = 1_000_000
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def escape_reserved_markers(content: str) -> str:
@@ -30,17 +37,18 @@ def escape_reserved_markers(content: str) -> str:
 
 
 def format_messages(messages: list[dict[str, Any]]) -> str:
-    if not messages:
-        raise ValueError("messages must not be empty")
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("messages must be a non-empty JSON array")
+
     parts: list[str] = []
     has_user = False
-    for message in messages:
+    for index, message in enumerate(messages):
         if not isinstance(message, dict):
-            raise ValueError("Each message must be a JSON object")
+            raise ValueError(f"messages[{index}] must be a JSON object")
         role = str(message.get("role", "")).strip().lower()
         content = message.get("content", "")
         if not isinstance(content, str):
-            raise ValueError("Message content must be text")
+            raise ValueError(f"messages[{index}].content must be text")
         content = escape_reserved_markers(content.strip())
         if not content:
             continue
@@ -52,35 +60,229 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
         elif role == "assistant":
             parts.append(f"<|assistant|>\n{content}\n<|end|>\n")
         else:
-            raise ValueError(f"Unsupported message role: {role}")
+            raise ValueError(f"Unsupported message role: {role!r}")
+
     if not has_user:
         raise ValueError("At least one non-empty user message is required")
     return "".join(parts) + "<|assistant|>\n"
 
 
 class JarvisRuntime:
-    def __init__(self, checkpoint_path: str | Path, tokenizer_path: str | Path) -> None:
-        self.checkpoint_path = Path(checkpoint_path)
+    """Loads one local checkpoint and performs inference without external services."""
+
+    def __init__(
+        self,
+        checkpoint_path: str | Path,
+        tokenizer_path: str | Path,
+        *,
+        device: str | None = None,
+        knowledge_index_path: str | Path | None = None,
+    ) -> None:
+        self.checkpoint_path = Path(checkpoint_path).expanduser().resolve()
+        tokenizer_file = Path(tokenizer_path).expanduser().resolve()
         if not self.checkpoint_path.is_file():
             raise FileNotFoundError(self.checkpoint_path)
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if not tokenizer_file.is_file():
+            raise FileNotFoundError(tokenizer_file)
+
+        if device is None or device == "auto":
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            self.device = torch.device(device)
+            if self.device.type == "cuda" and not torch.cuda.is_available():
+                raise RuntimeError("CUDA was requested but is not available")
+
         checkpoint = torch.load(
             self.checkpoint_path,
             map_location=self.device,
             weights_only=True,
         )
-        if checkpoint.get("format_version") != 2:
-            raise ValueError("Unsupported Jarvis checkpoint format")
+        if not isinstance(checkpoint, dict) or checkpoint.get("format_version") != 2:
+            raise ValueError("Unsupported Jarvis checkpoint format; expected format_version=2")
+        if "config" not in checkpoint or "model_state" not in checkpoint:
+            raise ValueError("Checkpoint is missing model configuration or weights")
+
         self.config = ModelConfig.from_dict(checkpoint["config"])
         self.model = JarvisLanguageModel(self.config).to(self.device)
-        self.model.load_state_dict(checkpoint["model_state"])
+        self.model.load_state_dict(checkpoint["model_state"], strict=True)
         self.model.eval()
-        self.tokenizer = JarvisTokenizer(tokenizer_path)
+
+        expected_tokenizer_hash = checkpoint.get("tokenizer_sha256")
+        if expected_tokenizer_hash is not None:
+            digest = hashlib.sha256()
+            with tokenizer_file.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            actual_hash = digest.hexdigest()
+            if not isinstance(expected_tokenizer_hash, str) or not hmac.compare_digest(
+                expected_tokenizer_hash, actual_hash
+            ):
+                raise ValueError("Tokenizer SHA-256 does not match the checkpoint")
+
+        self.tokenizer = JarvisTokenizer(tokenizer_file)
         if self.tokenizer.vocab_size != self.config.vocab_size:
             raise ValueError("Tokenizer vocabulary does not match model checkpoint")
+
         self.end_token_id = self.tokenizer.id_for("<|end|>")
         self.model_name = "jarvis-own-checkpoint"
         self.lock = threading.Lock()
+        self._completion_state = threading.local()
+        self.knowledge_index = (
+            LocalKnowledgeIndex(knowledge_index_path)
+            if knowledge_index_path is not None
+            else None
+        )
+        self.parameter_count = self.model.parameter_count()
+
+    @property
+    def completion_engine(self) -> str:
+        return getattr(self._completion_state, "engine", "transformer")
+
+    @property
+    def local_tool_names(self) -> tuple[str, ...]:
+        return (
+            "local_calculator",
+            "local_geometry",
+            "local_sequence_solver",
+            "local_unit_converter",
+        )
+
+    def route_question(
+        self,
+        question: str,
+        *,
+        messages: list[dict[str, Any]] | None = None,
+        system_prompt: str | None = None,
+        allow_transformer_fallback: bool = False,
+        max_tokens: int = 128,
+        temperature: float = 0.8,
+        top_p: float = 0.92,
+        top_k: int = 50,
+    ) -> dict[str, Any]:
+        """Route one question through local tools, local evidence, then the model.
+
+        If a knowledge index is present, unsupported factual questions abstain by
+        default. Transformer fallback must be explicitly enabled by the caller.
+        """
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("question must be non-empty text")
+        if len(question) > 1_000:
+            raise ValueError("question must be at most 1000 characters")
+        if not isinstance(allow_transformer_fallback, bool):
+            raise ValueError("allow_transformer_fallback must be a boolean")
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+            raise ValueError("max_tokens must be an integer")
+        if not 1 <= max_tokens <= 512:
+            raise ValueError("max_tokens must be between 1 and 512")
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            raise ValueError("temperature must be a number")
+        if not math.isfinite(float(temperature)) or not 0.0 < float(temperature) <= 2.0:
+            raise ValueError("temperature must be finite and in (0, 2]")
+        if isinstance(top_p, bool) or not isinstance(top_p, (int, float)):
+            raise ValueError("top_p must be a number")
+        if not math.isfinite(float(top_p)) or not 0.0 < float(top_p) <= 1.0:
+            raise ValueError("top_p must be finite and in (0, 1]")
+        if isinstance(top_k, bool) or not isinstance(top_k, int):
+            raise ValueError("top_k must be an integer")
+        if not 0 <= top_k <= self.config.vocab_size:
+            raise ValueError("top_k is outside the model vocabulary range")
+
+        if messages is not None:
+            if system_prompt is not None:
+                raise ValueError("system_prompt cannot be combined with an explicit messages history")
+            if not isinstance(messages, list) or not messages:
+                raise ValueError("messages must be a non-empty array")
+            formatted = format_messages(messages)
+            latest_message = next(
+                (
+                    item for item in reversed(messages)
+                    if isinstance(item, dict)
+                    and str(item.get("role", "")).strip().lower() == "user"
+                    and isinstance(item.get("content"), str)
+                    and item["content"].strip()
+                ),
+                None,
+            )
+            if latest_message is None:
+                raise ValueError("messages must contain a non-empty user message")
+            if not isinstance(messages[-1], dict) or str(messages[-1].get("role", "")).strip().lower() != "user":
+                raise ValueError("the final message in the history must be a user message")
+            question = latest_message["content"].strip()
+        else:
+            messages = []
+            if system_prompt is not None:
+                if not isinstance(system_prompt, str) or len(system_prompt) > 4_000:
+                    raise ValueError("system_prompt must be text no longer than 4000 characters")
+                if system_prompt.strip():
+                    messages.append({"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": question})
+            formatted = format_messages(messages)
+        prompt_tokens = len(self.tokenizer.encode(formatted, add_bos=True))
+        knowledge_available = self.knowledge_index is not None
+        knowledge_found = False
+        knowledge_confidence = 0.0
+        supporting_source_count = 0
+        knowledge_reason = "knowledge_index_not_configured"
+        sources: list[dict[str, Any]] = []
+
+        local_tool_result = run_local_tool(messages)
+        if local_tool_result is not None:
+            answer = local_tool_result.answer
+            engine = local_tool_result.tool_name
+            knowledge_reason = "answered_by_local_tool"
+            completion_tokens = len(self.tokenizer.encode(answer))
+            self._completion_state.engine = engine
+        elif self.knowledge_index is not None:
+            evidence = self.knowledge_index.answer(question)
+            knowledge_found = bool(evidence["found"])
+            knowledge_confidence = float(evidence["confidence"])
+            supporting_source_count = int(evidence.get("supporting_source_count", 0))
+            knowledge_reason = str(evidence.get("reason", "unknown"))
+            if knowledge_found:
+                answer = str(evidence["answer"])
+                sources = evidence["sources"]
+                engine = "local_retrieval"
+                completion_tokens = len(self.tokenizer.encode(answer))
+                self._completion_state.engine = engine
+            elif not allow_transformer_fallback:
+                answer = (
+                    "В локальной базе знаний не найдено достаточно подтверждений. "
+                    "Я не буду придумывать ответ. Проверьте источники или дополните базу знаний."
+                )
+                engine = "local_retrieval"
+                completion_tokens = len(self.tokenizer.encode(answer))
+                self._completion_state.engine = engine
+            else:
+                answer, prompt_tokens, completion_tokens = self.complete(
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=float(temperature),
+                    top_p=float(top_p),
+                    top_k=top_k,
+                )
+                engine = self.completion_engine
+        else:
+            answer, prompt_tokens, completion_tokens = self.complete(
+                messages,
+                max_tokens=max_tokens,
+                temperature=float(temperature),
+                top_p=float(top_p),
+                top_k=top_k,
+            )
+            engine = self.completion_engine
+
+        return {
+            "answer": answer,
+            "engine": engine,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "knowledge_available": knowledge_available,
+            "knowledge_found": knowledge_found,
+            "knowledge_confidence": knowledge_confidence,
+            "supporting_source_count": supporting_source_count,
+            "knowledge_reason": knowledge_reason,
+            "sources": sources,
+        }
 
     def complete(
         self,
@@ -91,15 +293,33 @@ class JarvisRuntime:
         top_p: float = 0.92,
         top_k: int = 50,
     ) -> tuple[str, int, int]:
-        prompt_ids = self.tokenizer.encode(
-            format_messages(messages),
-            add_bos=True,
-        )
+        if not 1 <= max_tokens <= 512:
+            raise ValueError("max_tokens must be between 1 and 512")
+        if not math.isfinite(temperature) or not 0.0 < temperature <= 2.0:
+            raise ValueError("temperature must be finite and in (0, 2]")
+        if not math.isfinite(top_p) or not 0.0 < top_p <= 1.0:
+            raise ValueError("top_p must be finite and in (0, 1]")
+        if isinstance(top_k, bool) or not 0 <= top_k <= self.config.vocab_size:
+            raise ValueError("top_k is outside the model vocabulary range")
+
+        formatted = format_messages(messages)
+        prompt_ids = self.tokenizer.encode(formatted, add_bos=True)
         if not prompt_ids:
             raise ValueError("The prompt produced no tokens")
+
         if len(prompt_ids) > self.config.context_length:
             prompt_ids = prompt_ids[-self.config.context_length:]
 
+        tool_result = run_local_tool(messages)
+        if tool_result is not None:
+            self._completion_state.engine = tool_result.tool_name
+            return (
+                tool_result.answer,
+                len(prompt_ids),
+                len(self.tokenizer.encode(tool_result.answer)),
+            )
+
+        self._completion_state.engine = "transformer"
         with self.lock:
             generated = self.model.generate(
                 prompt_ids,
@@ -109,10 +329,187 @@ class JarvisRuntime:
                 top_k=top_k,
                 eos_id=self.end_token_id,
             )
+
         new_ids = generated[len(prompt_ids):]
-        if self.end_token_id in new_ids:
+        stopped = self.end_token_id in new_ids
+        if stopped:
             new_ids = new_ids[:new_ids.index(self.end_token_id)]
-        return self.tokenizer.decode(new_ids).strip(), len(prompt_ids), len(new_ids)
+        return (
+            self.tokenizer.decode(new_ids).strip(),
+            len(prompt_ids),
+            len(new_ids),
+        )
+
+
+def openapi_document() -> dict[str, Any]:
+    """Static local API schema. It is generated in-process and fetched locally."""
+    error_schema = {
+        "type": "object",
+        "properties": {
+            "error": {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string"},
+                    "type": {"type": "string"},
+                },
+                "required": ["message", "type"],
+            }
+        },
+        "required": ["error"],
+    }
+    message_schema = {
+        "type": "object",
+        "properties": {
+            "role": {"type": "string", "enum": ["system", "user", "assistant"]},
+            "content": {"type": "string"},
+        },
+        "required": ["role", "content"],
+        "additionalProperties": False,
+    }
+    return {
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Jarvis Local API",
+            "version": "1.0.0",
+            "description": (
+                "Self-hosted API. Inference uses only a local Jarvis checkpoint; "
+                "no hosted model provider or external inference API is used."
+            ),
+        },
+        "servers": [{"url": "http://127.0.0.1:8765"}],
+        "paths": {
+            "/api/v1/health": {
+                "get": {
+                    "summary": "Check the local model runtime",
+                    "responses": {"200": {"description": "Runtime is loaded"}},
+                }
+            },
+            "/api/v1/models": {
+                "get": {
+                    "summary": "List the loaded local model",
+                    "responses": {"200": {"description": "Loaded model information"}},
+                }
+            },
+            "/api/v1/chat": {
+                "post": {
+                    "summary": "Generate an assistant reply from conversation messages",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "messages": {
+                                            "type": "array",
+                                            "items": message_schema,
+                                            "minItems": 1,
+                                        },
+                                        "max_tokens": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 512,
+                                            "default": 128,
+                                        },
+                                        "temperature": {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 2,
+                                            "default": 0.8,
+                                        },
+                                        "top_p": {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 1,
+                                            "default": 0.92,
+                                        },
+                                        "top_k": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "default": 50,
+                                        },
+                                    },
+                                    "required": ["messages"],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "Assistant reply"},
+                        "400": {"description": "Invalid request", "content": {"application/json": {"schema": error_schema}}},
+                        "401": {"description": "Authentication required"},
+                    },
+                }
+            },
+            "/api/v1/ask": {
+                "post": {
+                    "summary": "Route a question through local tools, local evidence, then the local Transformer",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "question": {"type": "string", "minLength": 1, "maxLength": 1000},
+                                        "messages": {"type": "array", "items": message_schema, "minItems": 1},
+                                        "allow_transformer_fallback": {"type": "boolean", "default": False},
+                                        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
+                                    },
+                                    "oneOf": [
+                                        {"required": ["question"]},
+                                        {"required": ["messages"]},
+                                    ],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {"200": {"description": "Answer with the engine and local sources identified"}},
+                }
+            },
+            "/api/v1/knowledge/search": {
+                "post": {
+                    "summary": "Search the configured local SQLite knowledge index",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, "required": ["query"]}}},
+                    },
+                    "responses": {"200": {"description": "Ranked local source passages"}, "503": {"description": "No local knowledge index configured"}},
+                }
+            },
+            "/api/v1/knowledge/answer": {
+                "post": {
+                    "summary": "Return an extractive answer only when local evidence is sufficient",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {"query": {"type": "string"}, "min_confidence": {"type": "number", "minimum": 0.1, "maximum": 1}}, "required": ["query"]}}},
+                    },
+                    "responses": {"200": {"description": "Evidence result or an explicit no-evidence response"}, "503": {"description": "No local knowledge index configured"}},
+                }
+            },
+            "/api/v1/generate": {
+                "post": {
+                    "summary": "Generate text from a single prompt",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "prompt": {"type": "string", "minLength": 1},
+                                        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
+                                    },
+                                    "required": ["prompt"],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {"200": {"description": "Generated text"}},
+                }
+            },
+        },
+    }
 
 
 class JarvisRequestHandler(BaseHTTPRequestHandler):
@@ -124,11 +521,17 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         return
 
     def send_json(self, status: int, payload: dict[str, Any]) -> None:
-        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps(
+            payload,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -138,125 +541,408 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         supplied = self.headers.get("Authorization", "")
         return hmac.compare_digest(supplied, "Bearer " + self.api_key)
 
-    def do_GET(self) -> None:
-        if self.path != "/health":
-            self.send_json(404, {"error": {"message": "Not found", "type": "not_found"}})
-            return
-        if not self.authorized():
-            self.send_json(401, {"error": {"message": "Unauthorized", "type": "authentication_error"}})
-            return
-        self.send_json(
-            200,
-            {
-                "status": "ok",
-                "model": self.runtime.model_name,
-                "device": str(self.runtime.device),
-                "parameters": self.runtime.model.parameter_count(),
-            },
-        )
-
-    def do_POST(self) -> None:
-        if self.path != "/v1/chat/completions":
-            self.send_json(404, {"error": {"message": "Not found", "type": "not_found"}})
-            return
-        if not self.authorized():
-            self.send_json(401, {"error": {"message": "Unauthorized", "type": "authentication_error"}})
-            return
-
-        try:
-            raw_length = self.headers.get("Content-Length", "")
-            if not raw_length.isdigit():
-                raise ValueError("Content-Length must be a positive integer")
-            length = int(raw_length)
-            if not 1 <= length <= 1_000_000:
-                raise ValueError("Request body must be between 1 byte and 1 MB")
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("Request JSON must be an object")
-            messages = payload.get("messages")
-            if not isinstance(messages, list):
-                raise ValueError("messages must be a JSON array")
-
-            max_tokens = int(payload.get("max_tokens", 128))
-            temperature = float(payload.get("temperature", 0.8))
-            top_p = float(payload.get("top_p", 0.92))
-            top_k = int(payload.get("top_k", 50))
-            if not 1 <= max_tokens <= 512:
-                raise ValueError("max_tokens must be between 1 and 512")
-            if not 0.0 < temperature <= 2.0:
-                raise ValueError("temperature must be greater than 0 and at most 2")
-            if not 0.0 < top_p <= 1.0:
-                raise ValueError("top_p must be in (0, 1]")
-            if not 0 <= top_k <= self.runtime.config.vocab_size:
-                raise ValueError("top_k is outside the model vocabulary range")
-
-            answer, prompt_tokens, completion_tokens = self.runtime.complete(
-                messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                top_p=top_p,
-                top_k=top_k,
+    def request_payload(self) -> dict[str, Any]:
+        raw_length = self.headers.get("Content-Length", "")
+        if not raw_length.isdigit():
+            raise ValueError("Content-Length must be a positive integer")
+        length = int(raw_length)
+        if not 1 <= length <= _MAX_REQUEST_BYTES:
+            raise ValueError(
+                f"Request body must be between 1 byte and {_MAX_REQUEST_BYTES} bytes"
             )
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError("Request body ended before Content-Length bytes were received")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError("Request body must be valid UTF-8 JSON") from error
+        if not isinstance(payload, dict):
+            raise ValueError("Request JSON must be an object")
+        return payload
+
+    def _generation_options(self, payload: dict[str, Any]) -> dict[str, Any]:
+        options = {
+            "max_tokens": payload.get("max_tokens", 128),
+            "temperature": payload.get("temperature", 0.8),
+            "top_p": payload.get("top_p", 0.92),
+            "top_k": payload.get("top_k", 50),
+        }
+
+        max_tokens = options["max_tokens"]
+        top_k = options["top_k"]
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+            raise ValueError("max_tokens must be an integer")
+        if not 1 <= max_tokens <= 512:
+            raise ValueError("max_tokens must be between 1 and 512")
+        if isinstance(top_k, bool) or not isinstance(top_k, int):
+            raise ValueError("top_k must be an integer")
+        if not 0 <= top_k <= 100_000:
+            raise ValueError("top_k must be between 0 and 100000")
+
+        for key in ("temperature", "top_p"):
+            value = options[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            if not math.isfinite(float(value)):
+                raise ValueError(f"{key} must be finite")
+            options[key] = float(value)
+
+        if not 0.0 < options["temperature"] <= 2.0:
+            raise ValueError("temperature must be in (0, 2]")
+        if not 0.0 < options["top_p"] <= 1.0:
+            raise ValueError("top_p must be in (0, 1]")
+        if top_k > self.runtime.config.vocab_size:
+            raise ValueError("top_k is outside the model vocabulary range")
+        return options
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path not in {
+            "/health",
+            "/api/v1/health",
+            "/api/v1/models",
+            "/api/v1/openapi.json",
+        }:
+            self.send_json(404, {"error": {"message": "Not found", "type": "not_found"}})
+            return
+        if not self.authorized():
+            self.send_json(
+                401,
+                {"error": {"message": "Unauthorized", "type": "authentication_error"}},
+            )
+            return
+
+        if path in {"/health", "/api/v1/health"}:
             self.send_json(
                 200,
                 {
-                    "id": f"jarvis-{int(time.time() * 1000)}",
+                    "status": "ok",
+                    "offline_inference": True,
+                    "model": self.runtime.model_name,
+                    "device": str(self.runtime.device),
+                    "parameters": self.runtime.parameter_count,
+                    "context_length": self.runtime.config.context_length,
+                    "vocab_size": self.runtime.config.vocab_size,
+                    "local_tools": list(getattr(self.runtime, "local_tool_names", ())),
+                    "knowledge_available": getattr(self.runtime, "knowledge_index", None) is not None,
+                    "knowledge_documents": getattr(getattr(self.runtime, "knowledge_index", None), "document_count", 0),
+                    "knowledge_chunks": getattr(getattr(self.runtime, "knowledge_index", None), "chunk_count", 0),
+                },
+            )
+            return
+
+        if path == "/api/v1/models":
+            self.send_json(
+                200,
+                {
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": self.runtime.model_name,
+                            "object": "model",
+                            "owned_by": "jarvis",
+                            "parameters": self.runtime.parameter_count,
+                            "device": str(self.runtime.device),
+                            "context_length": self.runtime.config.context_length,
+                        }
+                    ],
+                },
+            )
+            return
+
+        self.send_json(200, openapi_document())
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0]
+        supported_paths = {
+            "/api/v1/chat",
+            "/api/v1/generate",
+            "/api/v1/ask",
+            "/api/v1/knowledge/search",
+            "/api/v1/knowledge/answer",
+            "/v1/chat/completions",
+        }
+        if path not in supported_paths:
+            self.send_json(404, {"error": {"message": "Not found", "type": "not_found"}})
+            return
+        if not self.authorized():
+            self.send_json(
+                401,
+                {"error": {"message": "Unauthorized", "type": "authentication_error"}},
+            )
+            return
+
+        try:
+            payload = self.request_payload()
+            options = self._generation_options(payload)
+
+            if path in {"/api/v1/knowledge/search", "/api/v1/knowledge/answer"}:
+                knowledge = getattr(self.runtime, "knowledge_index", None)
+                if knowledge is None:
+                    self.send_json(
+                        503,
+                        {
+                            "error": {
+                                "message": "No local knowledge index is configured. Build one from reviewed approved JSONL sources and start Jarvis with --knowledge-index.",
+                                "type": "knowledge_index_unavailable",
+                            }
+                        },
+                    )
+                    return
+                query = payload.get("query")
+                if not isinstance(query, str) or not query.strip():
+                    raise ValueError("query must be non-empty text")
+
+                if path == "/api/v1/knowledge/search":
+                    limit = payload.get("limit", 5)
+                    results = knowledge.search(query, limit=limit)
+                    self.send_json(
+                        200,
+                        {
+                            "object": "jarvis.knowledge_search",
+                            "engine": "local_retrieval",
+                            "query": query,
+                            "results": results,
+                            "count": len(results),
+                        },
+                    )
+                    return
+
+                evidence = knowledge.answer(
+                    query,
+                    min_confidence=payload.get("min_confidence", 0.62),
+                )
+                self.send_json(
+                    200,
+                    {
+                        "object": "jarvis.knowledge_answer",
+                        "engine": "local_retrieval",
+                        "query": query,
+                        **evidence,
+                    },
+                )
+                return
+
+            if path == "/api/v1/generate":
+                prompt = payload.get("prompt")
+                if not isinstance(prompt, str) or not prompt.strip():
+                    raise ValueError("prompt must be non-empty text")
+                messages = [{"role": "user", "content": prompt}]
+            elif path == "/api/v1/ask":
+                has_question = "question" in payload
+                has_messages = "messages" in payload
+                if has_question == has_messages:
+                    raise ValueError("Provide exactly one of question or messages")
+                if has_messages:
+                    messages = payload.get("messages")
+                    if not isinstance(messages, list) or not messages:
+                        raise ValueError("messages must be a non-empty JSON array")
+                    format_messages(messages)
+                    if (
+                        not isinstance(messages[-1], dict)
+                        or str(messages[-1].get("role", "")).strip().lower() != "user"
+                        or not isinstance(messages[-1].get("content"), str)
+                        or not messages[-1]["content"].strip()
+                    ):
+                        raise ValueError("the final message must be a non-empty user message")
+                    question = messages[-1]["content"].strip()
+                else:
+                    question = payload.get("question")
+                    if not isinstance(question, str) or not question.strip():
+                        raise ValueError("question must be non-empty text")
+                    messages = [{"role": "user", "content": question}]
+            else:
+                messages = payload.get("messages")
+                if not isinstance(messages, list):
+                    raise ValueError("messages must be a JSON array")
+                format_messages(messages)
+                if path == "/v1/chat/completions" and (
+                    not messages
+                    or not isinstance(messages[-1], dict)
+                    or str(messages[-1].get("role", "")).strip().lower() != "user"
+                    or not isinstance(messages[-1].get("content"), str)
+                    or not messages[-1]["content"].strip()
+                ):
+                    raise ValueError("the final compatibility chat message must be a non-empty user message")
+
+            sources: list[dict[str, Any]] = []
+            evidence_found = False
+            evidence_confidence = 0.0
+
+            if path in {"/api/v1/ask", "/v1/chat/completions"}:
+                default_fallback = path == "/v1/chat/completions"
+                allow_fallback = payload.get(
+                    "allow_transformer_fallback",
+                    default_fallback,
+                )
+                routed = self.runtime.route_question(
+                    question if path == "/api/v1/ask" else messages[-1]["content"],
+                    messages=messages,
+                    allow_transformer_fallback=allow_fallback,
+                    **options,
+                )
+                answer = routed["answer"]
+                engine = routed["engine"]
+                prompt_tokens = routed["prompt_tokens"]
+                completion_tokens = routed["completion_tokens"]
+                evidence_found = routed["knowledge_found"]
+                evidence_confidence = routed["knowledge_confidence"]
+                sources = routed["sources"]
+            else:
+                answer, prompt_tokens, completion_tokens = self.runtime.complete(
+                    messages,
+                    **options,
+                )
+                engine = getattr(self.runtime, "completion_engine", "transformer")
+
+            request_id = "jarvis-" + uuid.uuid4().hex
+            finish_reason = (
+                "stop"
+                if (path == "/api/v1/ask" and engine != "transformer")
+                or completion_tokens < options["max_tokens"]
+                else "length"
+            )
+            usage = {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+            }
+
+            if path == "/v1/chat/completions":
+                response = {
+                    "id": request_id,
                     "object": "chat.completion",
                     "created": int(time.time()),
                     "model": self.runtime.model_name,
+                    "engine": engine,
+                    "knowledge_found": evidence_found,
+                    "sources": sources,
                     "choices": [{
                         "index": 0,
                         "message": {"role": "assistant", "content": answer},
-                        "finish_reason": "stop" if completion_tokens < max_tokens else "length",
+                        "finish_reason": finish_reason,
                     }],
-                    "usage": {
-                        "prompt_tokens": prompt_tokens,
-                        "completion_tokens": completion_tokens,
-                        "total_tokens": prompt_tokens + completion_tokens,
-                    },
-                },
+                    "usage": usage,
+                }
+            elif path == "/api/v1/generate":
+                response = {
+                    "id": request_id,
+                    "object": "jarvis.generation",
+                    "model": self.runtime.model_name,
+                    "engine": engine,
+                    "text": answer,
+                    "finish_reason": finish_reason,
+                    "usage": usage,
+                }
+            elif path == "/api/v1/ask":
+                response = {
+                    "id": request_id,
+                    "object": "jarvis.answer",
+                    "model": self.runtime.model_name,
+                    "engine": engine,
+                    "message": {"role": "assistant", "content": answer},
+                    "knowledge_available": getattr(self.runtime, "knowledge_index", None) is not None,
+                    "knowledge_found": evidence_found,
+                    "knowledge_confidence": evidence_confidence,
+                    "supporting_source_count": routed["supporting_source_count"],
+                    "knowledge_reason": routed["knowledge_reason"],
+                    "sources": sources,
+                    "finish_reason": finish_reason,
+                    "usage": usage,
+                }
+            else:
+                response = {
+                    "id": request_id,
+                    "object": "jarvis.chat",
+                    "model": self.runtime.model_name,
+                    "engine": engine,
+                    "message": {"role": "assistant", "content": answer},
+                    "finish_reason": finish_reason,
+                    "usage": usage,
+                }
+            self.send_json(200, response)
+        except (ValueError, TypeError) as error:
+            self.send_json(
+                400,
+                {"error": {"message": str(error), "type": "invalid_request_error"}},
             )
-        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            self.send_json(400, {"error": {"message": str(error), "type": "invalid_request_error"}})
         except Exception:
             # Do not expose local filesystem paths, stack traces, or model internals.
-            self.send_json(500, {"error": {"message": "Internal model error", "type": "server_error"}})
+            self.send_json(
+                500,
+                {"error": {"message": "Internal Jarvis inference error", "type": "server_error"}},
+            )
+
+def create_server(
+    runtime: JarvisRuntime,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    api_key: str | None = None,
+) -> ThreadingHTTPServer:
+    """Build the HTTP server; useful to embed Jarvis or test it on an ephemeral port."""
+    configured_handler = type(
+        "ConfiguredJarvisHandler",
+        (JarvisRequestHandler,),
+        {"runtime": runtime, "api_key": api_key},
+    )
+    server = ThreadingHTTPServer((host, port), configured_handler)
+    server.daemon_threads = True
+    return server
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Serve Jarvis's own language-model checkpoint")
+    parser = argparse.ArgumentParser(
+        description="Run Jarvis's own offline local inference API"
+    )
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--tokenizer", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
+    parser.add_argument(
+        "--knowledge-index",
+        default=None,
+        help="Optional local SQLite FTS5 index built by python -m brain.knowledge",
+    )
     args = parser.parse_args()
     if not 1 <= args.port <= 65_535:
         raise SystemExit("port must be between 1 and 65535")
 
     api_key = os.environ.get("JARVIS_API_KEY", "").strip()
-    loopback_hosts = {"127.0.0.1", "localhost", "::1"}
-    if args.host.strip().lower() not in loopback_hosts and len(api_key) < 24:
+    if args.host.strip().lower() not in _LOOPBACK_HOSTS and len(api_key) < 24:
         raise SystemExit(
             "Binding beyond localhost requires JARVIS_API_KEY with at least 24 characters. "
-            "Put this HTTP server behind a trusted HTTPS reverse proxy."
+            "For remote access, use a trusted HTTPS reverse proxy. "
+            "Localhost inference does not require an API key."
         )
 
-    runtime = JarvisRuntime(args.checkpoint, args.tokenizer)
-    handler = type(
-        "ConfiguredJarvisHandler",
-        (JarvisRequestHandler,),
-        {"runtime": runtime, "api_key": api_key or None},
+    runtime = JarvisRuntime(
+        args.checkpoint,
+        args.tokenizer,
+        device=args.device,
+        knowledge_index_path=args.knowledge_index,
     )
-    server = ThreadingHTTPServer((args.host, args.port), handler)
-    server.daemon_threads = True
+    server = create_server(
+        runtime,
+        host=args.host,
+        port=args.port,
+        api_key=api_key or None,
+    )
     print(
-        f"Jarvis own-model server listening on http://{args.host}:{args.port}; "
-        f"device={runtime.device}; parameters={runtime.model.parameter_count():,}"
+        f"Jarvis Local API ready: http://{args.host}:{args.port}\n"
+        f"Model: {runtime.model_name} | device={runtime.device} | "
+        f"parameters={runtime.parameter_count:,}\n"
+        "Local inference does not call any external model service.\n"
+        "Endpoints: GET /api/v1/health, GET /api/v1/models, "
+        "POST /api/v1/chat, POST /api/v1/ask, POST /api/v1/generate, "
+        "POST /api/v1/knowledge/search, POST /api/v1/knowledge/answer"
     )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nStopping Jarvis server")
+        print("\nStopping Jarvis Local API")
     finally:
         server.server_close()
 

@@ -7,10 +7,13 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, SwiGLU, tied embeddings and causal attention.
 - SentencePiece BPE tokenizer with byte fallback and explicit chat markers.
 - JSONL corpus curation with source/license metadata, an explicit approval gate, deduplication, deterministic train/validation partitions and streaming tokenization.
-- Offline synthetic instruction generation: a teacher proposes examples, a separately selected judge checks factual support, and provenance/evidence quotes are retained.
+- Deterministic offline SFT curriculum generator with nine narrowly scoped Russian/English skill categories; each arithmetic, equation, sequence, translation, JSON and Python answer is checked by a local deterministic validator before writing, with CC0 provenance.
 - Next-token pretraining with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, deterministic validation windows, early stopping, metrics and resumable best/latest checkpoints.
 - Local HTTP inference endpoint backed by a Jarvis checkpoint.
-- Fixed benchmark runner that records Jarvis answers and can optionally use a separate offline judge.
+- Deterministic offline tools for safe arithmetic, rectangle geometry, unambiguous arithmetic sequences, and basic time-unit conversion. The API reports whether each answer came from a local tool or the Transformer.
+- License-aware local SQLite FTS5 knowledge index. It accepts only explicitly approved JSONL records with source and license metadata, chunks long documents, and preserves attribution and revision URLs.
+- Extractive offline retrieval with source citations and an explicit insufficient-evidence result. The API exposes `/api/v1/knowledge/search`, `/api/v1/knowledge/answer`, and an orchestrating `/api/v1/ask` endpoint that routes supported questions through local tools, then local evidence, then the local Transformer.
+- Fixed benchmark runner that records Jarvis answers, including the engine responsible for each answer.
 - Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
 
 ## Important: source code is not trained intelligence
@@ -51,16 +54,11 @@ Python 3.11 is recommended. Install CPU or CUDA-matched PyTorch using the offici
 
 CPU mode supports small experiments and CI tests, not large pretraining. The trainer selects CUDA when PyTorch can see a CUDA device.
 
-## 1. Prepare teacher-generated candidate examples
+## 1. Strictly offline workflow
 
-Create a seed JSONL with approved source passages. Each seed must include text, source, license, and optionally source_id; the generator requires a passage of at least 500 characters.
+The Jarvis inference server, local REST API, Python console, Transformer, tokenizer, benchmark runner, and deterministic local tools do not require a hosted model, API key, or network connection once the Python dependencies, reviewed data, tokenizer, and checkpoint are already on disk. The runtime does not call Gemini, ChatGPT, DeepSeek, or any other hosted model.
 
-PowerShell:
-
-    $env:GEMINI_API_KEY = "YOUR_KEY"
-    python -m brain.synthetic --seeds datasets/seeds.jsonl --output datasets/generated/teacher-examples.jsonl --teacher-model MODEL_ID --judge-model A_DIFFERENT_MODEL_ID --examples-per-seed 6
-
-The teacher creates candidate question/answer pairs and a short exact evidence quote. A separate judge reviews support. Records that fail are written with approved=false, so the corpus preparation gate rejects them. The judge is not infallible; human review is still required. Gemini is used only in this offline data-preparation tool, never in the Jarvis inference server. The REST adapter uses Google's generateContent API and reads the key from the process environment: https://ai.google.dev/api/generate-content.
+A legacy optional teacher/judge synthetic-data module remains in the repository, but it can contact an external provider and is not used by the local curriculum, inference or required training path. Do not use it for a strictly disconnected workflow. For the fully self-contained path, generate the project curriculum with `brain.curriculum`, audit all source files with `brain.audit_corpus`, preserve provenance, then train with `brain.prepare`, `brain.train`, and `brain.sft`.
 
 ## 2. Import a reviewed assistant-dialogue dataset (optional)
 
@@ -95,11 +93,25 @@ Every exported row retains the page title, page/revision IDs, revision timestamp
 
 This adds a sizeable factual-text source, not reasoning ability by itself. Encyclopedia text is not a substitute for reviewed instruction data, mathematical/code reasoning examples, current verified sources, or a held-out capability benchmark. It also does not mean that Jarvis has downloaded or trained on any dump: the user must supply the local input file and run the importer.
 
-## 4. Curate, tokenize and split
+## 4. Generate a small verified offline curriculum, audit, then prepare data
 
-    python -m brain.prepare --data datasets/generated/teacher-examples.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
+Generate project-authored bilingual exercises without any hosted teacher, network call, or API key:
 
-The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically.
+    python -m brain.curriculum --output datasets/generated/curriculum-ru-en.jsonl --count 10000 --seed 42
+
+The generator balances nine narrow categories: arithmetic, percentages, linear equations, sequences, unit conversion, chained-premise logic, strict JSON output, vocabulary translation and small Python functions. Each generated answer is independently checked by a deterministic local validator before it is written. Records include project provenance and CC0-1.0 metadata. The fixed seed makes the file reproducible. This is deliberately a limited skills curriculum, not general knowledge, open-ended reasoning, or evidence that the model has become intelligent.
+
+Audit every local source before including it in training:
+
+    python -m brain.audit_corpus --data datasets/generated/curriculum-ru-en.jsonl datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output runs/data-audit.json
+
+The report includes explicit approval counts, source/license/language distribution, exact duplicates, conflicting answers for identical prompts, short/oversized samples, source concentration, and heuristic email/phone matches. It stores file hashes, not the underlying training text. This is a technical audit only: it does not verify facts, grant legal approval, or detect all personal data. `--strict` exits non-zero if any warning is found; review warnings instead of automatically approving records.
+
+Curate, tokenize and split the approved material:
+
+    python -m brain.prepare --data datasets/generated/curriculum-ru-en.jsonl datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
+
+The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically. For instruction tuning, retain the original prompt/answer JSONL file and train the assistant-only objective from it after a base checkpoint exists.
 
 ## 5. Train Jarvis weights
 
@@ -119,22 +131,166 @@ Create a benchmark JSONL with id, question, reference_answer, source, license, a
 
     {"id":"science-001","question":"Example question?","reference_answer":"Reference answer.","source":"project-owned-benchmark","license":"CC0-1.0","approved":true,"category":"science"}
 
-Run Jarvis-generated predictions:
+For a reviewed instruction dataset or the generated project curriculum, run assistant-only SFT after a base checkpoint exists:
 
-    python -m brain.evaluate --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --output runs/jarvis-experiment-01/benchmark-predictions.jsonl
+    python -m brain.sft --data datasets/generated/curriculum-ru-en.jsonl --tokenizer datasets/processed/tokenizer.model --base-checkpoint runs/jarvis-experiment-01/jarvis-best.pt --output runs/jarvis-sft-01 --sequence-length 512 --steps 1000
 
-For offline grading only, set GEMINI_API_KEY and pass --judge-model MODEL_ID. The benchmark should remain fixed between checkpoints.
+SFT supervises only the assistant response tokens. Its train/validation split groups full OASST conversations together and, when explicit group IDs are absent, keeps identical final user prompts in the same split. The test suite also verifies that at least one model weight really changes during SFT.
 
-## 7. Run the Jarvis-owned inference server
+Run Jarvis-generated predictions through the same local tool / retrieval / Transformer router used by the API:
 
-Local-only:
+    python -m brain.benchmark --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --output runs/jarvis-experiment-01/benchmark-predictions.jsonl
 
-    python -m brain.server --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --host 127.0.0.1 --port 8765
+To include the offline knowledge index:
 
-GET /health reports runtime status; POST /v1/chat/completions generates from the loaded Jarvis weights.
+    python -m brain.benchmark --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --knowledge-index datasets/knowledge.sqlite --output runs/jarvis-experiment-01/benchmark-with-knowledge.jsonl
+
+When an index is supplied, questions without sufficient evidence are scored as abstentions by default. Add --allow-transformer-fallback only when you want to measure ungrounded model generation too. Each prediction records its engine, evidence status, confidence and source metadata. The fully offline grading path uses deterministic local checks. Keep the benchmark fixed between checkpoints.
+
+## 7. Build a local knowledge index and run the Jarvis-owned API
+
+Place reviewed local documents in JSONL. Every record must contain `text`, `source`, `license`, and `approved: true`; optional fields such as `title`, `source_id`, `source_url`, `history_url`, `attribution`, `license_url`, `language`, `source_dump`, `dataset_revision`, `page_id`, `revision_id`, and `revision_timestamp` are preserved as provenance. The indexer rejects unapproved or unlicensed records and accepts only HTTP(S) source links.
+
+Build the index without contacting any external service:
+
+    python -m brain.knowledge build --data datasets/reviewed/ru-en.jsonl --output datasets/knowledge.sqlite
+
+The index is a local SQLite FTS5 database. It performs lexical retrieval, deduplicates multiple chunks from the same document, and returns source passages with revision metadata. Single-word questions are treated as ambiguous and do not receive an extractive answer. Its confidence value is a text-match signal, not a probability that a source is true. `knowledge/answer` refuses to return a passage when the overlap is below the configured threshold. Review the underlying sources before treating them as authoritative.
+
+Start Jarvis with the optional knowledge index:
+
+    python -m brain.server --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --host 127.0.0.1 --port 8765
+
+The API exposes `POST /api/v1/knowledge/search` for ranked passages, `POST /api/v1/knowledge/answer` for extractive evidence-only answers, and `POST /api/v1/ask` to route a question through deterministic tools, local evidence, then the own Transformer. `/api/v1/ask` accepts either a single `question` or the full `messages` history. The Python console uses this route and preserves conversation context. The Android `/v1/chat/completions` compatibility adapter also uses the shared router, attaches source metadata, and keeps Transformer fallback enabled by default for legacy conversational behavior; pass `allow_transformer_fallback: false` to make it abstain when no evidence is found. The default evidence threshold is 0.62, and this score is based on lexical overlap, not factual certainty. When an index is configured but does not contain enough evidence, `/api/v1/ask` abstains rather than inventing an answer; set `allow_transformer_fallback: true` only when you explicitly want an ungrounded model generation. `GET /api/v1/health` reports whether a knowledge index is loaded. These capabilities work offline once the input files, dependencies, tokenizer and checkpoint are on disk.
+
+In another terminal, ask the local API from the interactive Python console:
+
+    python -m brain.console --url http://127.0.0.1:8765
+
+Or open the desktop chat window against an already-running local API:
+
+    python -m brain.desktop --url http://127.0.0.1:8765
+
+Or start the local API and desktop window together in one command:
+
+    python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --device auto
+
+The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The desktop UI is built on Python's standard Tkinter library. It is designed for a normal Windows Python installation with Tcl/Tk enabled. It keeps chat context in memory, shows the producing engine, displays source references and only opens HTTPS links. Its free-generation switch is off by default. Both desktop modes connect only to loopback. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
 ## Quality gates
 
 Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
+
+
+## 8. Assistant-only supervised fine-tuning
+
+The base trainer above performs next-token pretraining over the entire text
+stream. For a chat dataset, use the separate SFT stage below: the user prompt
+is visible as context, but its tokens are masked from the training loss. Loss
+is applied only to the assistant response, the end marker and EOS.
+
+Prepare a JSONL file containing reviewed prompt/answer pairs. Every approved
+row must include `prompt`, `answer`, `source`, `license`, and
+`approved: true`. Rows explicitly marked `approved: false` are skipped.
+Rows with missing or unknown rights metadata are rejected rather than silently
+treated as usable.
+
+Example row:
+
+    {"prompt":"What is 2 + 2?","answer":"4","source":"project-reviewed-dialogues","license":"CC0-1.0","approved":true}
+
+Run SFT from an existing Jarvis pretraining checkpoint:
+
+    python -m brain.sft --data datasets/reviewed-dialogues.jsonl --tokenizer datasets/processed/tokenizer.model --base-checkpoint runs/pretraining/jarvis-best.pt --output runs/jarvis-sft-01 --sequence-length 512 --steps 1000
+
+The SFT loader creates a deterministic, content-hash-based train/validation
+split from approved pairs and removes duplicate prompt/answer content. The
+same pair cannot appear in both partitions. If a prompt is too long, its
+oldest tokens are removed so the end of the question is retained. An answer
+that cannot fit without truncation is excluded and counted in the run summary.
+Source data is never rewritten.
+
+The trainer supports CUDA mixed precision, token-weighted gradient
+accumulation, assistant-token-weighted validation loss, best/latest checkpoints,
+and resume. Checkpoints retain the standard Jarvis format version 2, so the
+normal local inference server can load the SFT result. Resume verifies that the
+data file, tokenizer, sequence length and validation split are unchanged:
+
+    python -m brain.sft --data datasets/reviewed-dialogues.jsonl --tokenizer datasets/processed/tokenizer.model --output runs/jarvis-sft-01 --sequence-length 512 --steps 2000 --resume runs/jarvis-sft-01/jarvis-last.pt
+
+This is a supervised fine-tuning stage, not a substitute for broad next-token
+pretraining and not proof of reasoning or AGI. Quality must be checked with the
+fixed held-out benchmark and a broader independent evaluation set. Do not put
+benchmark questions or answers into the SFT training file.
+
+
+For the pinned OASST1 export above, the end-to-end dialogue path is:
+
+    python -m pip install "datasets>=3.0,<5.0"
+    python -m brain.import_oasst1 --output datasets/generated/oasst1-ru-en.jsonl --languages ru en
+    python -m brain.sft --data datasets/generated/oasst1-ru-en.jsonl --tokenizer datasets/processed/tokenizer.model --base-checkpoint runs/pretraining/jarvis-best.pt --output runs/jarvis-oasst-sft --sequence-length 512 --steps 1000
+
+The importer and SFT trainer both preserve dataset identity, revision and
+license metadata. The SFT stage makes a fresh deterministic train/validation
+split from the exported conversation pairs. Review the selected dataset
+version and its contents before treating every exported pair as appropriate
+training material.
+
+
+## 9. Jarvis Local API (fully local inference)
+
+The API server loads a Jarvis checkpoint directly into \`JarvisRuntime\`.
+Inference does not call a hosted provider and does not require Internet access.
+The API listens on loopback by default, so other computers cannot connect unless
+you deliberately change the bind address.
+
+Start it from the repository root:
+
+    python -m brain.server --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --host 127.0.0.1 --port 8765
+
+In a second terminal, start the interactive Python client:
+
+    python -m brain.console
+
+Type questions normally. Use \`/clear\` to clear the conversation and \`/exit\`
+to close the console. The console sends requests only to 127.0.0.1, localhost
+or ::1 and refuses non-local addresses.
+
+Native endpoints:
+
+- \`GET /api/v1/health\` — model readiness, device, parameter count and context.
+- \`GET /api/v1/models\` — loaded Jarvis checkpoint metadata.
+- \`GET /api/v1/openapi.json\` — local OpenAPI 3.1 specification.
+- \`POST /api/v1/chat\` — multi-message conversation request.
+- \`POST /api/v1/generate\` — one-shot text generation request.
+
+Example chat request:
+
+    {
+      "messages": [
+        {"role": "system", "content": "Answer clearly."},
+        {"role": "user", "content": "What is 2 + 2?"}
+      ],
+      "max_tokens": 64,
+      "temperature": 0.7,
+      "top_p": 0.9,
+      "top_k": 40
+    }
+
+The chat response contains \`message.content\`, \`finish_reason\`, and token
+usage. All server-side inference is local to the loaded checkpoint. The legacy
+\`/v1/chat/completions\` route remains as a transport adapter for the existing
+Android client; it is not a connection to OpenAI.
+
+To make the API available to another device on a trusted local network, bind
+to the machine's LAN interface and set \`JARVIS_API_KEY\` to a random secret of
+at least 24 characters. Do not expose the built-in plain-HTTP server directly
+to the Internet; use a trusted HTTPS reverse proxy for remote access.
+
+**Important:** a functioning API is not the same as a capable trained model.
+It will faithfully run whatever checkpoint you give it. A random or tiny smoke
+checkpoint will produce poor text. Do not evaluate answer quality until a
+substantial reviewed corpus has been used for training and held-out benchmarks
+show measurable performance.

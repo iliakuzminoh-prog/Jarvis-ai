@@ -3,9 +3,11 @@ package com.pruffyfy.jarvis
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -35,14 +37,28 @@ import org.json.JSONObject
  * A Jarvis-owned inference runtime can implement AssistantEngine later
  * without changing MainActivity or the conversation store.
  */
+private data class SourceReference(
+    val title: String,
+    val url: String?,
+    val license: String?
+)
+
 private data class ChatMessage(
     val role: String,
     val content: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val engine: String? = null,
+    val sources: List<SourceReference> = emptyList(),
+    val knowledgeFound: Boolean? = null
 )
 
 private sealed class EngineResult {
-    data class Success(val text: String) : EngineResult()
+    data class Success(
+        val text: String,
+        val engine: String,
+        val sources: List<SourceReference>,
+        val knowledgeFound: Boolean
+    ) : EngineResult()
     data class Failure(val message: String) : EngineResult()
 }
 
@@ -185,11 +201,45 @@ private class ConversationMemory(context: Context) {
                     val role = item.optString("role")
                     val message = item.optString("content")
                     if ((role == "user" || role == "assistant") && message.isNotBlank()) {
+                        val sourcesJson = item.optJSONArray("sources") ?: JSONArray()
+                        val sources = buildList {
+                            for (sourceIndex in 0 until sourcesJson.length()) {
+                                val source = sourcesJson.optJSONObject(sourceIndex) ?: continue
+                                val title = source.optString("title").ifBlank {
+                                    source.optString("source", "Локальный источник")
+                                }
+                                val url = if (source.isNull("url")) {
+                                    null
+                                } else {
+                                    source.optString("url")
+                                        .takeIf { OpenAiCompatibleEngine.isTrustedSourceUrl(it) }
+                                }
+                                val license = if (source.isNull("license")) {
+                                    null
+                                } else {
+                                    source.optString("license").takeIf { it.isNotBlank() }
+                                }
+                                add(SourceReference(title, url, license))
+                            }
+                        }
+                        val engine = if (item.isNull("engine")) {
+                            null
+                        } else {
+                            item.optString("engine").takeIf { it.isNotBlank() }
+                        }
+                        val knowledgeFound = if (item.isNull("knowledge_found")) {
+                            null
+                        } else {
+                            item.optBoolean("knowledge_found")
+                        }
                         add(
                             ChatMessage(
                                 role = role,
                                 content = message,
-                                timestamp = item.optLong("timestamp", 0L)
+                                timestamp = item.optLong("timestamp", 0L),
+                                engine = engine,
+                                sources = sources,
+                                knowledgeFound = knowledgeFound
                             )
                         )
                     }
@@ -224,6 +274,21 @@ private class ConversationMemory(context: Context) {
                     .put("role", item.role)
                     .put("content", item.content)
                     .put("timestamp", item.timestamp)
+                    .put("engine", item.engine ?: JSONObject.NULL)
+                    .put("knowledge_found", item.knowledgeFound ?: JSONObject.NULL)
+                    .put(
+                        "sources",
+                        JSONArray().apply {
+                            item.sources.forEach { source ->
+                                put(
+                                    JSONObject()
+                                        .put("title", source.title)
+                                        .put("url", source.url ?: JSONObject.NULL)
+                                        .put("license", source.license ?: JSONObject.NULL)
+                                )
+                            }
+                        }
+                    )
             )
         }
         secureStore.put(CONVERSATION_KEY, array.toString())
@@ -293,11 +358,17 @@ private class OpenAiCompatibleEngine(
                     else "Сервис вернул HTTP $statusCode: $detail"
                 )
             } else {
-                val answer = extractAnswer(responseBody)
+                val root = JSONObject(responseBody)
+                val answer = extractAnswer(root)
                 if (answer.isBlank()) {
                     EngineResult.Failure("Сервис вернул пустой ответ.")
                 } else {
-                    EngineResult.Success(answer)
+                    EngineResult.Success(
+                        text = answer,
+                        engine = root.optString("engine", "unknown"),
+                        sources = extractSources(root.optJSONArray("sources")),
+                        knowledgeFound = root.optBoolean("knowledge_found", false)
+                    )
                 }
             }
         } catch (error: Exception) {
@@ -339,8 +410,7 @@ private class OpenAiCompatibleEngine(
             .put("stream", false)
     }
 
-    private fun extractAnswer(responseBody: String): String {
-        val root = JSONObject(responseBody)
+    private fun extractAnswer(root: JSONObject): String {
         val choices = root.optJSONArray("choices")
             ?: throw IllegalStateException("В ответе API отсутствует массив choices.")
         val firstChoice = choices.optJSONObject(0)
@@ -350,10 +420,49 @@ private class OpenAiCompatibleEngine(
         return message.optString("content").trim()
     }
 
+    private fun extractSources(array: JSONArray?): List<SourceReference> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (index in 0 until minOf(array.length(), MAX_DISPLAYED_SOURCES)) {
+                val item = array.optJSONObject(index) ?: continue
+                val title = item.optString("title").ifBlank {
+                    item.optString("source", "Локальный источник")
+                }
+                val rawUrl = item.optString("source_url")
+                val safeUrl = rawUrl.takeIf { isTrustedSourceUrl(it) }
+                val license = item.optString("license").takeIf { it.isNotBlank() }
+                add(SourceReference(title, safeUrl, license))
+            }
+        }
+    }
+
+    private fun isTrustedSourceUrl(value: String): Boolean {
+        return try {
+            val uri = URI(value)
+            uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo == null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 90_000
         private const val MAX_ERROR_CHARS = 1_000
+        private const val MAX_DISPLAYED_SOURCES = 5
+
+        fun isTrustedSourceUrl(value: String): Boolean {
+            return try {
+                val uri = URI(value)
+                uri.scheme.equals("https", ignoreCase = true) &&
+                    !uri.host.isNullOrBlank() &&
+                    uri.userInfo == null
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun validateEndpoint(value: String) {
             val uri = URI(value.trim())
@@ -544,7 +653,15 @@ class MainActivity : Activity() {
     private fun restoreConversation() {
         try {
             val saved = conversationMemory.load()
-            saved.forEach { addMessage(it.role, it.content) }
+            saved.forEach {
+                addMessage(
+                    role = it.role,
+                    text = it.content,
+                    engine = it.engine,
+                    sources = it.sources,
+                    knowledgeFound = it.knowledgeFound
+                )
+            }
 
             if (saved.isEmpty()) {
                 addMessage(
@@ -617,9 +734,23 @@ class MainActivity : Activity() {
                 when (result) {
                     is EngineResult.Success -> {
                         try {
-                            conversationMemory.append(ChatMessage("assistant", result.text))
-                            addMessage("assistant", result.text)
-                            status.text = "Готов • история сохранена"
+                            conversationMemory.append(
+                                ChatMessage(
+                                    role = "assistant",
+                                    content = result.text,
+                                    engine = result.engine,
+                                    sources = result.sources,
+                                    knowledgeFound = result.knowledgeFound
+                                )
+                            )
+                            addMessage(
+                                role = "assistant",
+                                text = result.text,
+                                engine = result.engine,
+                                sources = result.sources,
+                                knowledgeFound = result.knowledgeFound
+                            )
+                            status.text = engineStatus(result.engine, result.sources.size)
                         } catch (error: Exception) {
                             addMessage(
                                 "assistant",
@@ -742,19 +873,82 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun addMessage(role: String, text: String) {
+    private fun addMessage(
+        role: String,
+        text: String,
+        engine: String? = null,
+        sources: List<SourceReference> = emptyList(),
+        knowledgeFound: Boolean? = null
+    ) {
         val isUser = role == "user"
-        val bubble = TextView(this).apply {
-            this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + text
-            textSize = 14.5f
-            setTextColor(Color.rgb(239, 242, 248))
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(16, 13, 16, 13)
             background = rounded(
                 if (isUser) Color.rgb(42, 75, 145) else Color.rgb(29, 33, 43),
                 18
             )
+        }
+
+        card.addView(TextView(this).apply {
+            this.text = if (isUser) "ВЫ" else "JARVIS"
+            textSize = 10f
+            letterSpacing = 0.08f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(
+                if (isUser) Color.rgb(208, 222, 255)
+                else Color.rgb(128, 166, 255)
+            )
+        })
+
+        card.addView(TextView(this).apply {
+            this.text = text
+            textSize = 14.5f
+            setTextColor(Color.rgb(239, 242, 248))
+            setPadding(0, 6, 0, 0)
             setTextIsSelectable(true)
             gravity = Gravity.START
+        })
+
+        if (!isUser && !engine.isNullOrBlank()) {
+            val evidenceLabel = when {
+                engine == "local_retrieval" && knowledgeFound == true ->
+                    "Локальная база знаний • подтверждений: " + sources.size
+                engine == "local_retrieval" ->
+                    "Локальная база знаний • достаточных подтверждений нет"
+                engine == "transformer" && knowledgeFound == false ->
+                    "Transformer • ответ без подтверждённых локальных источников"
+                engine == "transformer" ->
+                    "Собственная модель Jarvis"
+                else -> "Локальный инструмент • " + engine
+            }
+            card.addView(TextView(this).apply {
+                this.text = evidenceLabel
+                textSize = 10.5f
+                setTextColor(Color.rgb(157, 170, 194))
+                setPadding(0, 10, 0, 0)
+            })
+        }
+
+        if (!isUser && sources.isNotEmpty()) {
+            sources.forEach { source ->
+                val sourceLabel = buildString {
+                    append("↗  ")
+                    append(source.title)
+                    source.license?.let { append("  ·  " + it) }
+                }
+                card.addView(TextView(this).apply {
+                    this.text = sourceLabel
+                    textSize = 11.5f
+                    setTextColor(Color.rgb(126, 171, 255))
+                    setPadding(0, 8, 0, 0)
+                    isClickable = !source.url.isNullOrBlank()
+                    isFocusable = isClickable
+                    if (isClickable) {
+                        setOnClickListener { openSource(source.url!!) }
+                    }
+                })
+            }
         }
 
         val params = LinearLayout.LayoutParams(
@@ -765,8 +959,28 @@ class MainActivity : Activity() {
             bottomMargin = 10
             gravity = if (isUser) Gravity.END else Gravity.START
         }
-        messages.addView(bubble, params)
+        messages.addView(card, params)
         scrollToBottom()
+    }
+
+    private fun engineStatus(engine: String, sourceCount: Int): String {
+        return when (engine) {
+            "local_retrieval" -> "Готов • локальных источников: " + sourceCount
+            "transformer" -> "Готов • ответ сгенерирован Transformer"
+            else -> "Готов • локальный инструмент: " + engine
+        }
+    }
+
+    private fun openSource(value: String) {
+        if (!OpenAiCompatibleEngine.isTrustedSourceUrl(value)) {
+            status.text = "Ссылка на источник отклонена: разрешён только HTTPS"
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
+        } catch (_: Exception) {
+            status.text = "Не удалось открыть источник"
+        }
     }
 
     private fun setControlsEnabled(enabled: Boolean) {
