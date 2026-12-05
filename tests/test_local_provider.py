@@ -76,7 +76,8 @@ def test_local_provider_parses_allowed_tool_call_and_emits_agent_protocol():
     assert json.loads(call["function"]["arguments"]) == {"path": "README.md"}
     assert runtime.calls[0]["temperature"] == 0.1
     assert runtime.calls[0]["top_k"] == 1
-    assert "LOCAL TOOL PROTOCOL" in runtime.calls[0]["messages"][-1]["content"]
+    assert '"action":"tool_call"' in runtime.calls[0]["messages"][-1]["content"]
+    assert "workspace_read_file" in runtime.calls[0]["messages"][-1]["content"]
 
 
 def test_local_provider_never_emits_an_unregistered_tool_call():
