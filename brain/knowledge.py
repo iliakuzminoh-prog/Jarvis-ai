@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 
 _SCHEMA_VERSION = 2
+_MAX_QUERY_TERMS = 64
 _REJECTED_LICENSES = {"unknown", "none", "unlicensed", "all rights reserved"}
 _TOKEN_RE = re.compile(r"(?u)\b[\w]{2,}\b")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])\s+|\n+")
@@ -399,7 +400,11 @@ class LocalKnowledgeIndex:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
             raise ValueError("limit must be an integer between 1 and 20")
 
-        terms = list(dict.fromkeys(_tokens(query)))[:16]
+        terms = list(dict.fromkeys(_tokens(query)))
+        if len(terms) > _MAX_QUERY_TERMS:
+            raise ValueError(
+                f"query contains too many meaningful terms (maximum {_MAX_QUERY_TERMS})"
+            )
         if not terms:
             return []
         match_expression = " OR ".join(f'"{term.replace(chr(34), "")}"' for term in terms)
@@ -407,32 +412,44 @@ class LocalKnowledgeIndex:
             db.execute("PRAGMA query_only=ON")
             rows = db.execute(
                 """
+                WITH ranked_chunks AS (
+                    SELECT
+                        documents.id AS document_id,
+                        documents.source AS source,
+                        documents.source_id AS source_id,
+                        documents.title AS title,
+                        documents.source_url AS source_url,
+                        documents.history_url AS history_url,
+                        documents.attribution AS attribution,
+                        documents.source_dump AS source_dump,
+                        documents.dataset_revision AS dataset_revision,
+                        documents.page_id AS page_id,
+                        documents.revision_id AS revision_id,
+                        documents.revision_timestamp AS revision_timestamp,
+                        documents.license AS license,
+                        documents.license_url AS license_url,
+                        documents.language AS language,
+                        chunks.text AS content,
+                        bm25(chunk_search, 5.0, 1.0) AS relevance,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY documents.id
+                            ORDER BY bm25(chunk_search, 5.0, 1.0) ASC
+                        ) AS document_rank
+                    FROM chunk_search
+                    JOIN chunks ON chunks.id = chunk_search.rowid
+                    JOIN documents ON documents.id = chunks.document_id
+                    WHERE chunk_search MATCH ?
+                )
                 SELECT
-                    documents.id,
-                    documents.source,
-                    documents.source_id,
-                    documents.title,
-                    documents.source_url,
-                    documents.history_url,
-                    documents.attribution,
-                    documents.source_dump,
-                    documents.dataset_revision,
-                    documents.page_id,
-                    documents.revision_id,
-                    documents.revision_timestamp,
-                    documents.license,
-                    documents.license_url,
-                    documents.language,
-                    chunks.text,
-                    bm25(chunk_search, 5.0, 1.0) AS relevance
-                FROM chunk_search
-                JOIN chunks ON chunks.id = chunk_search.rowid
-                JOIN documents ON documents.id = chunks.document_id
-                WHERE chunk_search MATCH ?
+                    document_id, source, source_id, title, source_url, history_url,
+                    attribution, source_dump, dataset_revision, page_id, revision_id,
+                    revision_timestamp, license, license_url, language, content, relevance
+                FROM ranked_chunks
+                WHERE document_rank = 1
                 ORDER BY relevance ASC
                 LIMIT ?
                 """,
-                (match_expression, max(limit * 8, 24)),
+                (match_expression, limit),
             ).fetchall()
 
         results: list[dict[str, Any]] = []
@@ -499,6 +516,10 @@ class LocalKnowledgeIndex:
             raise ValueError("min_confidence must be between 0.1 and 1.0")
 
         query_terms = set(_tokens(query)) if isinstance(query, str) else set()
+        if len(query_terms) > _MAX_QUERY_TERMS:
+            raise ValueError(
+                f"query contains too many meaningful terms (maximum {_MAX_QUERY_TERMS})"
+            )
         results = self.search(query, limit=3)
         best = results[0] if results else None
         if len(query_terms) < 2:
