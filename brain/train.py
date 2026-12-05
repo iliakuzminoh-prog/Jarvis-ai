@@ -384,7 +384,7 @@ def train(args: argparse.Namespace) -> Path:
                     "best_checkpoint_step": best_checkpoint_step,
                     "best_validation": best_validation,
                     "tokenizer_path": str(Path(args.tokenizer).resolve()),
-            "tokenizer_sha256": tokenizer_sha256,
+                    "tokenizer_sha256": tokenizer_sha256,
                 }
                 atomic_save(payload, last_path)
                 if improved:
