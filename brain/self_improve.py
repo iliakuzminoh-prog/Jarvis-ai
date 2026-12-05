@@ -22,6 +22,9 @@ from .curriculum_eval import run_local_curriculum
 from .data import prepare_corpus, tokenize_text_file
 from .preflight import inspect_host
 from .tokenizer import JarvisTokenizer
+from .server import format_messages
+from .agent import AgentConfig
+from .tool_protocol import CURRICULUM_TOOL_SYSTEM_PROMPT
 from .train import train as train_model
 
 
@@ -172,6 +175,11 @@ def run_self_improve(
             + str(recommendation.get("reason", "unknown hardware limitation"))
         )
     settings = dict(recommendation["config"])
+    if settings.get("sequence_length", 0) < 1_024:
+        raise SelfImproveError(
+            "The selected hardware profile provides less than 1024 context tokens; "
+            "local structured tool use requires at least 1024."
+        )
 
     config = {
         "format_version": 1,
@@ -273,6 +281,21 @@ def run_self_improve(
                 prepared_dir / "tokenizer",
                 vocab_size=vocab_size,
             )
+            tool_prompt = format_messages(
+                [
+                    {"role": "system", "content": AgentConfig().system_prompt},
+                    {"role": "user", "content": "Create a local report."},
+                    {"role": "system", "content": CURRICULUM_TOOL_SYSTEM_PROMPT},
+                ]
+            )
+            tool_prompt_tokens = len(tokenizer.encode(tool_prompt, add_bos=True))
+            if tool_prompt_tokens + 64 > settings["sequence_length"]:
+                raise SelfImproveError(
+                    "The local tool protocol requires "
+                    f"{tool_prompt_tokens + 64} context tokens including response space, "
+                    f"but the selected model context is {settings['sequence_length']}. "
+                    "Use a larger-context training profile or a smaller tool registry."
+                )
             train_stats = tokenize_text_file(tokenizer, prepared_dir / "train.txt", train_bin)
             validation_stats = tokenize_text_file(
                 tokenizer, prepared_dir / "validation.txt", validation_bin
@@ -280,6 +303,8 @@ def run_self_improve(
             preparation = {
                 "corpus_manifest": corpus_manifest,
                 "vocab_size": tokenizer.vocab_size,
+                "tool_prompt_tokens": tool_prompt_tokens,
+                "training_context_length": settings["sequence_length"],
                 "train": train_stats,
                 "validation": validation_stats,
                 "tokenizer_sha256": _sha256_file(tokenizer_path),
