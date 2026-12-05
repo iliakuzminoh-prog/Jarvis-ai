@@ -167,7 +167,8 @@ def main() -> None:
         def select_and_toggle() -> None:
             if app is None:
                 raise AssertionError("Desktop instance disappeared")
-            app.show_page("brain")
+            # The page must already be visible. Calling show_page("brain") here
+            # would start another list request and block the toggle save.
             app.command_listbox.selection_clear(0, "end")
             app.command_listbox.selection_set(0)
             app.command_listbox.activate(0)
@@ -186,6 +187,18 @@ def main() -> None:
 
             if app.current_page != "brain":
                 app.show_page("brain")
+                app.root.after(50, verify_connection_and_toggle)
+                return
+
+            if app.tool_action_in_progress:
+                if time.monotonic() >= deadline:
+                    outcome["error"] = (
+                        "Timed out waiting for the current desktop API operation"
+                    )
+                    app.close()
+                    return
+                app.root.after(50, verify_connection_and_toggle)
+                return
 
             if not app.custom_commands:
                 if time.monotonic() >= deadline:
