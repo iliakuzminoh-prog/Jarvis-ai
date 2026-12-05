@@ -1,12 +1,14 @@
 package com.pruffyfy.jarvis
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
+import android.provider.Settings
 import android.content.pm.PackageManager
 import java.util.Locale
 
@@ -20,6 +22,7 @@ internal object PhoneActionExecutor {
 
     fun execute(activity: Activity, command: MobileCommand): String {
         return when (command) {
+            is MobileCommand.NavigateSystem -> navigateSystem(activity, command.action)
             is MobileCommand.SetTimer -> setTimer(activity, command.seconds)
             is MobileCommand.SetAlarm -> setAlarm(activity, command.hour, command.minute)
             is MobileCommand.DialNumber -> openDialler(activity, command.number)
@@ -28,6 +31,46 @@ internal object PhoneActionExecutor {
             is MobileCommand.OpenApplication -> openApplication(activity, command.name)
             MobileCommand.BatteryStatus -> readBatteryStatus(activity)
         }
+    }
+
+    private fun navigateSystem(
+        activity: Activity,
+        action: DeviceNavigationAction
+    ): String {
+        if (JarvisAccessibilityService.performAction(action)) {
+            return when (action) {
+                DeviceNavigationAction.HOME -> "Открыл главный экран Android."
+                DeviceNavigationAction.BACK -> "Выполнил системную команду «Назад»."
+                DeviceNavigationAction.RECENTS -> "Открыл список последних приложений."
+                DeviceNavigationAction.NOTIFICATIONS -> "Открыл панель уведомлений."
+                DeviceNavigationAction.QUICK_SETTINGS -> "Открыл быстрые настройки Android."
+            }
+        }
+
+        AlertDialog.Builder(activity)
+            .setTitle("Доступ к системной навигации")
+            .setMessage(
+                "Для этой команды требуется отдельно включить службу Jarvis в настройках специальных " +
+                    "возможностей Android. Служба выполняет только пять явных команд: Домой, Назад, " +
+                    "Недавние приложения, Уведомления и Быстрые настройки. Она не читает содержимое " +
+                    "экрана, поля ввода или платёжные данные и не нажимает произвольные кнопки."
+            )
+            .setNegativeButton("Не сейчас", null)
+            .setPositiveButton("Открыть настройки") { _, _ ->
+                try {
+                    activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: ActivityNotFoundException) {
+                    android.widget.Toast.makeText(
+                        activity,
+                        "Настройки специальных возможностей недоступны.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .show()
+
+        return "Android пока не разрешил системную навигацию. " +
+            "Я показал, где можно отдельно включить и в любой момент отключить эту возможность."
     }
 
     private fun setTimer(activity: Activity, seconds: Int): String {
