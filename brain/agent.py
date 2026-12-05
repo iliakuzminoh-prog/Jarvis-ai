@@ -48,7 +48,7 @@ def _has_explicit_intent(pattern: re.Pattern[str], text: str) -> bool:
             text.rfind("!", 0, match.start()),
             text.rfind("?", 0, match.start()),
             text.rfind(";", 0, match.start()),
-            text.rfind("\\n", 0, match.start()),
+            text.rfind("\n", 0, match.start()),
         ) + 1
         prefix = text[max(prefix_start, match.start() - 100):match.start()]
         # A contrastive clause can introduce a new positive request.
