@@ -24,15 +24,15 @@ def validate_local_api_url(value: str) -> str:
         )
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("API URL must not contain credentials, query parameters or fragments")
-    if parsed.path not in ("", "/", "/api/v1/chat"):
-        raise ValueError("API URL path must be empty, / or /api/v1/chat")
+    if parsed.path not in ("", "/", "/api/v1/chat", "/api/v1/ask"):
+        raise ValueError("API URL path must be empty, /, /api/v1/chat or /api/v1/ask")
     port = parsed.port or 8765
     host = parsed.hostname
     if host == "::1":
         authority = f"[::1]:{port}"
     else:
         authority = f"{host}:{port}"
-    return f"http://{authority}/api/v1/chat"
+    return f"http://{authority}/api/v1/ask"
 
 
 def send_chat(
@@ -44,6 +44,7 @@ def send_chat(
     top_p: float = 0.9,
     top_k: int = 40,
     api_key: str | None = None,
+    allow_transformer_fallback: bool = False,
     timeout: float = 120.0,
 ) -> dict[str, Any]:
     endpoint = validate_local_api_url(api_url)
@@ -53,6 +54,7 @@ def send_chat(
         "temperature": temperature,
         "top_p": top_p,
         "top_k": top_k,
+        "allow_transformer_fallback": allow_transformer_fallback,
     }
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -97,10 +99,11 @@ def run_console(
 ) -> None:
     endpoint = validate_local_api_url(api_url)
     history: list[dict[str, str]] = []
+    allow_transformer_fallback = False
     print("Jarvis Local Console")
     print(f"API: {endpoint}")
-    print("Commands: /clear clears conversation, /exit closes console.")
-    print("Requests are sent only to loopback localhost.\n")
+    print("Commands: /clear clears conversation, /fallback on|off, /exit closes console.")
+    print("Requests are sent only to loopback localhost. Transformer fallback is off by default.\n")
 
     while True:
         try:
@@ -117,6 +120,11 @@ def run_console(
             history.clear()
             print("История очищена.\n")
             continue
+        if question.casefold() in {"/fallback on", "/fallback off"}:
+            allow_transformer_fallback = question.casefold().endswith("on")
+            state = "включён" if allow_transformer_fallback else "выключен"
+            print(f"Свободная генерация Transformer: {state}.\n")
+            continue
 
         history.append({"role": "user", "content": question})
         if len(history) > max_history_messages:
@@ -129,6 +137,7 @@ def run_console(
                 history,
                 max_tokens=max_tokens,
                 api_key=api_key,
+                allow_transformer_fallback=allow_transformer_fallback,
             )
         except (RuntimeError, ValueError) as error:
             history.pop()
@@ -141,9 +150,25 @@ def run_console(
         engine = result.get("engine", "transformer")
         if engine == "transformer":
             engine_label = "локальный Transformer"
+        elif engine == "local_retrieval":
+            engine_label = "локальная база знаний"
         else:
             engine_label = f"локальный инструмент: {engine}"
         print(f"Jarvis: {answer}")
+        sources = result.get("sources", [])
+        if isinstance(sources, list):
+            for source in sources:
+                if not isinstance(source, dict):
+                    continue
+                title = source.get("title") or source.get("source") or "Локальный источник"
+                source_url = source.get("source_url")
+                license_name = source.get("license")
+                details = [str(title)]
+                if isinstance(license_name, str) and license_name:
+                    details.append(f"лицензия: {license_name}")
+                if isinstance(source_url, str) and source_url:
+                    details.append(source_url)
+                print("  Источник: " + " | ".join(details))
         if isinstance(usage, dict):
             print(
                 f"[источник: {engine_label} | токенов запроса: {usage.get('prompt_tokens', '?')} | "
