@@ -160,6 +160,28 @@ The local API adapter accepts only 127.0.0.1, localhost or ::1 over plain HTTP, 
 
 The local engine's context limit, tool parser and model compatibility must be tested on the actual computer. The default 8192-token example is intentionally much smaller than the model's advertised maximum context to reduce memory use. Do not select a bigger context until memory usage has been measured.
 
+### Native Windows setup with Ollama
+
+For Windows, Ollama is the simplest local inference host to try first. It installs as a native Windows app and exposes its OpenAI-compatible API on loopback at port 11434. The model stays on the computer after the initial download; use a local model tag, never a cloud tag.
+
+Install Ollama from its official Windows page: https://ollama.com/download/windows
+
+The official Windows documentation lists Windows 10 version 22H2 or newer. AMD acceleration requires a supported modern ROCm/Vulkan stack; older graphics cards may fall back to CPU. Do not assume the GPU is usable until Ollama reports the backend.
+
+Open PowerShell and download a small starter model:
+
+    ollama run qwen3.5:0.8b
+
+This tag is about 1.2–1.3 GB on the current Ollama library. The stronger qwen3.5:2b tag is about 2.7–3.1 GB and needs more RAM when running. The weight-file size is not the same as the total RAM requirement, so use the smaller tag first on constrained computers. Qwen3.5 model weights are published under Apache 2.0. Check the actual computer's free memory before moving to 2B.
+
+With Ollama running, start Jarvis in another PowerShell window:
+
+    python -m brain.agent_server --backend local-api --model-api-base-url http://127.0.0.1:11434/v1 --model-api-model qwen3.5:0.8b --workspace .\jarvis-workspace
+
+No native Jarvis checkpoint or tokenizer is required for this mode. Jarvis sends prompts only to 127.0.0.1 and continues to validate tool names, arguments, explicit user intent and desktop permissions itself.
+
+The small 0.8B model is a starting point, not a promise of strong tool use. Benchmark it before relying on it. If it returns ordinary text instead of structured tool calls, Jarvis will not perform the requested desktop action.
+
 ## 7. Run the native Jarvis agent
 
 
@@ -220,7 +242,13 @@ Create a reviewed benchmark JSONL with id, question, reference_answer, source, l
 
 This records local model predictions. It does not pretend that an external judge has certified them. For procedural tasks with deterministic references, use brain.curriculum_eval.
 
-For testing tool use with the local agent:
+For a locally hosted pretrained model, no native Jarvis checkpoint is required:
+
+    python -m brain.agent_benchmark --backend local-api --model-api-base-url http://127.0.0.1:11434/v1 --model-api-model qwen3.5:0.8b --input datasets/agent-benchmark.jsonl --output runs/qwen35-08b/agent-results.jsonl --limit 50 --workspace .\jarvis-workspace
+
+The benchmark records the actual answer, steps, tool names, success flags and time. It does not award correctness automatically: review the saved cases and use a separate answer evaluator for semantic grading.
+
+For testing the native Jarvis checkpoint instead, use:
 
     python -m brain.agent_benchmark --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --input datasets/agent-benchmark.jsonl --output runs/jarvis-experiment-01/agent-results.jsonl --limit 100 --workspace ./jarvis-workspace
 

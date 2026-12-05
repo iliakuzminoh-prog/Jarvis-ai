@@ -145,8 +145,8 @@ def build_agent(
     max_steps: int = 8,
     max_tool_calls: int = 12,
     backend: str = "native",
-    local_api_base_url: str = "http://127.0.0.1:8000/v1",
-    local_api_model: str = "jarvis-local-model",
+    local_api_base_url: str = "http://127.0.0.1:11434/v1",
+    local_api_model: str = "qwen3.5:0.8b",
     local_api_key: str = "EMPTY",
     local_api_timeout: float = 120.0,
     provider: ChatProvider | None = None,
@@ -212,11 +212,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--model-api-base-url",
-        default=os.environ.get("JARVIS_MODEL_API_BASE_URL", "http://127.0.0.1:8000/v1"),
+        default=os.environ.get("JARVIS_MODEL_API_BASE_URL", "http://127.0.0.1:11434/v1"),
     )
     parser.add_argument(
         "--model-api-model",
-        default=os.environ.get("JARVIS_MODEL_API_MODEL", "jarvis-local-model"),
+        default=os.environ.get("JARVIS_MODEL_API_MODEL", "qwen3.5:0.8b"),
     )
     parser.add_argument(
         "--model-api-key",

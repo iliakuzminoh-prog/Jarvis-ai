@@ -5,7 +5,7 @@ import json
 import pytest
 
 from brain.agent import Agent, AgentConfig, ToolRegistry
-from brain.agent_benchmark import iter_benchmark_items, run_agent_benchmark
+from brain.agent_benchmark import build_parser, iter_benchmark_items, run_agent_benchmark
 
 
 class RecordingProvider:
@@ -290,3 +290,20 @@ def test_agent_benchmark_does_not_leave_files_when_first_case_is_unapproved(tmp_
         )
     assert not output.exists()
     assert not output.with_suffix(output.suffix + ".state.json").exists()
+
+
+
+def test_agent_benchmark_parser_accepts_loopback_local_model_backend():
+    args = build_parser().parse_args(
+        [
+            "--input", "cases.jsonl",
+            "--output", "results.jsonl",
+            "--limit", "25",
+            "--backend", "local-api",
+            "--model-api-base-url", "http://127.0.0.1:11434/v1",
+            "--model-api-model", "qwen3.5:0.8b",
+        ]
+    )
+    assert args.backend == "local-api"
+    assert args.model_api_base_url == "http://127.0.0.1:11434/v1"
+    assert args.model_api_model == "qwen3.5:0.8b"

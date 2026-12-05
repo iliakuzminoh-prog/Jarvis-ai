@@ -357,6 +357,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workspace", default="./jarvis-workspace")
     parser.add_argument("--checkpoint", default=None, help="Local Jarvis checkpoint; defaults to JARVIS_CHECKPOINT")
     parser.add_argument("--tokenizer", default=None, help="Local Jarvis tokenizer; defaults to JARVIS_TOKENIZER")
+    parser.add_argument(
+        "--backend",
+        choices=("native", "local-api"),
+        default=os.environ.get("JARVIS_MODEL_BACKEND", "native"),
+    )
+    parser.add_argument(
+        "--model-api-base-url",
+        default=os.environ.get("JARVIS_MODEL_API_BASE_URL", "http://127.0.0.1:11434/v1"),
+    )
+    parser.add_argument(
+        "--model-api-model",
+        default=os.environ.get("JARVIS_MODEL_API_MODEL", "qwen3.5:0.8b"),
+    )
+    parser.add_argument(
+        "--model-api-key",
+        default=os.environ.get("JARVIS_MODEL_API_KEY", "EMPTY"),
+    )
     parser.add_argument("--limit", type=int, required=True, help="Maximum number of benchmark cases (each may require multiple model calls)")
     parser.add_argument("--batch-size", type=int, default=25)
     parser.add_argument("--include-unreviewed", action="store_true")
@@ -370,17 +387,22 @@ def main() -> None:
     args = build_parser().parse_args()
     checkpoint = args.checkpoint or os.environ.get("JARVIS_CHECKPOINT", "")
     tokenizer = args.tokenizer or os.environ.get("JARVIS_TOKENIZER", "")
-    if not checkpoint or not tokenizer:
+    if args.backend == "native" and (not checkpoint or not tokenizer):
         raise SystemExit(
-            "Pass --checkpoint and --tokenizer or set JARVIS_CHECKPOINT and JARVIS_TOKENIZER"
+            "Native backend requires --checkpoint/--tokenizer or "
+            "JARVIS_CHECKPOINT/JARVIS_TOKENIZER. Use --backend local-api for a local model server."
         )
 
     agent = build_agent(
-        checkpoint_path=checkpoint,
-        tokenizer_path=tokenizer,
+        checkpoint_path=checkpoint or None,
+        tokenizer_path=tokenizer or None,
         workspace=args.workspace,
         max_steps=args.max_steps,
         max_tool_calls=args.max_tool_calls,
+        backend=args.backend,
+        local_api_base_url=args.model_api_base_url,
+        local_api_model=args.model_api_model,
+        local_api_key=args.model_api_key,
     )
     model_name = getattr(agent.provider, "model_name", "jarvis-local-checkpoint")
     summary = run_agent_benchmark(
