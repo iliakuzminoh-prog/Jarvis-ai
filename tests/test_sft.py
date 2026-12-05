@@ -455,3 +455,56 @@ def test_sft_split_rejects_a_single_group_instead_of_leaking_turns(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="two distinct conversation groups"):
         build_sft_index(data, validation_percent=20)
+
+
+class TinyQwenTokenizer(TinyTokenizer):
+    chat_style = "qwen2"
+
+    def __init__(self) -> None:
+        self.bos_id = 1
+        self.eos_id = 2
+        self.pad_id = 3
+        self.vocab_size = 256
+        self.prefixes = {"system": [40], "user": [41], "assistant": [42]}
+
+    def encode(self, text: str) -> list[int]:
+        return [10 + ord(character) % 180 for character in text]
+
+    def role_prefix_ids(self, role: str) -> list[int]:
+        return list(self.prefixes[role])
+
+    @property
+    def chat_prefix_ids(self) -> list[int]:
+        return []
+
+    @property
+    def message_end_ids(self) -> list[int]:
+        return [43]
+
+    @property
+    def user_message_end_ids(self) -> list[int]:
+        return [43]
+
+    @property
+    def supervised_suffix_ids(self) -> list[int]:
+        return [43]
+
+
+def test_qwen_sft_uses_native_chat_markers_and_supervises_only_assistant() -> None:
+    tokenizer = TinyQwenTokenizer()
+    encoded = encode_sft_record(
+        {"prompt": "Explain the task.", "answer": "The answer is 42."},
+        tokenizer,
+        sequence_length=96,
+    )
+    inputs = encoded["input_ids"].tolist()
+    labels = encoded["labels"].tolist()
+    assert inputs[0] == 41
+    assert 43 in inputs
+    supervised = [index for index, value in enumerate(labels) if value != -100]
+    assert supervised
+    first = supervised[0]
+    assert inputs[first] == 42
+    assert labels[-1] == 43
+    assert all(value == -100 for value in labels[:first])
+    assert 1 not in inputs
