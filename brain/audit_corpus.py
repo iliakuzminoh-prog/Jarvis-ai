@@ -242,6 +242,20 @@ def audit_corpus(
         1 for answers in prompt_answers.values() if len(answers) > 1
     )
     counters["unique_prompt_groups"] = len(prompt_answers)
+    for key in (
+        "rows_seen",
+        "rows_approved",
+        "rows_explicitly_unapproved",
+        "rows_missing_approval",
+        "approved_rows_missing_source",
+        "approved_rows_missing_license",
+        "approved_rows_rejected_license",
+        "approved_rows_missing_text",
+        "duplicate_samples",
+        "short_samples",
+        "oversized_samples",
+    ):
+        counters.setdefault(key, 0)
     counters["unique_sources"] = len(sources)
     counters["unique_licenses"] = len(licenses)
     counters["unique_samples"] = len(seen_samples)
