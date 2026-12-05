@@ -17,6 +17,7 @@ from brain.memory import PersistentMemoryStore
 from brain.library import DocumentLibrary
 from brain.workspace import WorkspaceAgent
 from brain.coding_agent import CodingAgent
+from brain.commands import CustomCommandStore
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -90,6 +91,7 @@ def local_api_with_capabilities(tmp_path: Path):
             raise AssertionError("Unexpected coding-agent prompt")
 
     runtime.coding_agent = CodingAgent(runtime.workspace_agent, ApiFakeCodingGenerator())
+    runtime.command_store = CustomCommandStore(tmp_path / "commands.sqlite")
     server = create_server(runtime, host="127.0.0.1", port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -188,6 +190,90 @@ def test_coding_agent_api_plan_propose_review_and_apply_requires_confirmation(
         payload={"path": "main.py"},
     )
     assert file["content"] == "value = 42\n"
+
+
+def test_custom_command_api_save_update_match_and_delete_requires_confirmation(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    command = {
+        "name": "Проверка проекта",
+        "description": "Проверить сборку и найти причины ошибок.",
+        "instructions": "Сначала изучи ошибки, затем объясни причину и предложи безопасное исправление.",
+        "examples": [
+            "проверь проект",
+            "разберись со сбоями сборки",
+            "почему не компилируется",
+        ],
+        "enabled": True,
+    }
+
+    with pytest.raises(HTTPError) as denied_save:
+        _request(
+            base + "/api/v1/commands/save",
+            method="POST",
+            payload={**command, "confirmed": False},
+        )
+    assert denied_save.value.code == 403
+
+    status, saved = _request(
+        base + "/api/v1/commands/save",
+        method="POST",
+        payload={**command, "confirmed": True},
+    )
+    assert status == 201
+    command_id = saved["command"]["id"]
+
+    _, matched = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "проверь проектом", "limit": 5},
+    )
+    assert matched["count"] == 1
+    assert matched["commands"][0]["id"] == command_id
+    assert matched["selection_mode"] == "lexical_candidates"
+
+    updated_command = {
+        **command,
+        "command_id": command_id,
+        "name": "Анализ проекта",
+        "description": "Аккуратно изучить структуру проекта.",
+        "instructions": "Составь план исследования, не меняй файлы автоматически.",
+        "examples": ["изучи проект", "разбери структуру приложения"],
+        "confirmed": True,
+    }
+    status, updated = _request(
+        base + "/api/v1/commands/save",
+        method="POST",
+        payload=updated_command,
+    )
+    assert status == 200
+    assert updated["command"]["id"] == command_id
+    assert updated["command"]["name"] == "Анализ проекта"
+
+    _, semantic = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "пожалуйста, расскажи кратко о возможностях", "limit": 5},
+    )
+    assert semantic["count"] == 1
+    assert semantic["selection_mode"] == "local_model_semantic_review"
+    assert semantic["commands"][0]["candidate_mode"] == "semantic_review"
+
+    with pytest.raises(HTTPError) as denied_delete:
+        _request(
+            base + "/api/v1/commands/delete",
+            method="POST",
+            payload={"command_id": command_id, "confirmed": False},
+        )
+    assert denied_delete.value.code == 403
+
+    _, deleted = _request(
+        base + "/api/v1/commands/delete",
+        method="POST",
+        payload={"command_id": command_id, "confirmed": True},
+    )
+    assert deleted["deleted"] is True
 
 
 def test_memory_api_requires_confirmation_persists_recalls_and_deletes(
@@ -352,6 +438,10 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert "/api/v1/coding/propose" in spec["paths"]
     assert "/api/v1/coding/review" in spec["paths"]
     assert "/api/v1/coding/apply" in spec["paths"]
+    assert "/api/v1/commands/list" in spec["paths"]
+    assert "/api/v1/commands/save" in spec["paths"]
+    assert "/api/v1/commands/delete" in spec["paths"]
+    assert "/api/v1/commands/match" in spec["paths"]
     assert "use_web_research" in spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]

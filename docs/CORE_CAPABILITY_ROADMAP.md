@@ -75,7 +75,12 @@ Each stage is separate; malformed JSON is rejected, and the Python patch validat
 uses AST syntax checks. Applying requires a prior successful review and explicit
 user confirmation. The current model budget is deliberately narrow: up to three
 files, existing files no larger than about 1.2 KiB, and 512 output tokens per stage.
-Sessions remain in process memory and expire after 30 minutes. This is a bounded
+Sessions remain in process memory and expire after 30 minutes. The My Commands
+page stores up to 100 user-authored command recipes in a separate SQLite database.
+Each can include a short description, up to eight trigger examples and a bounded
+instruction. Candidate retrieval uses lexical/fuzzy matching and provides a small
+fallback set for model-based semantic selection when there is no useful word overlap.
+Recipes are contextual user instructions only; they do not execute arbitrary OS commands. This is a bounded
 first coding-agent workflow, not an autonomous repair loop or IDE replacement.
 
 Acceptance evidence for this stage:

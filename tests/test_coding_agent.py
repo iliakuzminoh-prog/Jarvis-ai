@@ -145,7 +145,7 @@ def test_coding_agent_preflights_every_file_before_applying_any_patch(tmp_path: 
     # Simulate another editor changing the second file after the proposal.
     (root / "b.py").write_text("b = 3\n", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="changed after"):
+    with pytest.raises(RuntimeError, match="изменился после предложения патча"):
         agent.apply(plan["session_id"], confirmed=True)
     assert (root / "a.py").read_text(encoding="utf-8") == "a = 1\n"
     assert (root / "b.py").read_text(encoding="utf-8") == "b = 3\n"

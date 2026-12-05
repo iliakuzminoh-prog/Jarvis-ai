@@ -60,7 +60,7 @@ COLORS = {
 NAV_ITEMS = (
     ("overview", "Обзор", "⌂", "Главная панель"),
     ("chat", "Диалог", "◉", "Работа с локальной моделью"),
-    ("brain", "Мозг", "◇", "Модель и интеллект"),
+    ("brain", "Мои команды", "◇", "Команды и пользовательские сценарии"),
     ("memory", "Память", "◷", "История и заметки"),
     ("files", "Файлы и проекты", "▧", "Рабочие материалы"),
     ("pc", "Проверка проектов", "⌘", "Сборка и тестирование кода"),
@@ -249,6 +249,9 @@ class JarvisDesktop:
         self.library_available = False
         self.workspace_available = False
         self.coding_agent_available = False
+        self.custom_commands_available = False
+        self.custom_commands: list[dict[str, Any]] = []
+        self.selected_command_id: str | None = None
         self.coding_session_id: str | None = None
         self.coding_proposal: dict[str, Any] | None = None
         self.coding_review_passed = False
@@ -337,8 +340,8 @@ class JarvisDesktop:
         self._build_memory_page(self.pages["memory"])
         self._build_files_page(self.pages["files"])
         self._build_pc_page(self.pages["pc"])
-        for page in ("brain", "settings"):
-            self._build_info_page(self.pages[page], page)
+        self._build_commands_page(self.pages["brain"])
+        self._build_info_page(self.pages["settings"], "settings")
 
         self.show_page("overview")
 
@@ -1746,6 +1749,38 @@ class JarvisDesktop:
         elif action=="Запись файла проекта":
             self.workspace_status_var.set("Файл записан. SHA-256: "+str(data.get("sha256") or ""))
             self._refresh_workspace()
+        elif action=="Загрузка команд":
+            self.custom_commands=[item for item in data.get("commands",[]) if isinstance(item,dict)]
+            self.command_listbox.delete(0,"end")
+            for item in self.custom_commands:
+                state="" if item.get("enabled") else " · выключена"
+                self.command_listbox.insert("end",str(item.get("name") or "Без названия")+state)
+            self.command_status_var.set("Сохранённых команд: "+str(len(self.custom_commands)))
+        elif action=="Сохранение команды":
+            item=data.get("command") if isinstance(data.get("command"),dict) else {}
+            self.selected_command_id=str(item.get("id") or "")
+            self.command_status_var.set("Команда сохранена: "+str(item.get("name") or ""))
+            self._refresh_custom_commands()
+        elif action=="Удаление команды":
+            self.selected_command_id=None
+            self.command_status_var.set("Команда удалена")
+            self._clear_custom_command_form()
+            self._refresh_custom_commands()
+        elif action=="Проверка распознавания команды":
+            candidates=data.get("commands",[])
+            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Найдено кандидатов: "+str(len(candidates)),""]
+            for index,item in enumerate(candidates,start=1):
+                lines.extend([
+                    str(index)+". "+str(item.get("name") or ""),
+                    "   Совпадение: "+str(item.get("match_score",0)),
+                    "   Примеры: "+", ".join(str(value) for value in item.get("examples",[])),
+                    "   Решение: подходящую команду окончательно выберет локальная модель.",
+                    "",
+                ])
+            self.command_match_output.configure(state="normal")
+            self.command_match_output.delete("1.0","end")
+            self.command_match_output.insert("end","\n".join(lines))
+            self.command_match_output.configure(state="disabled")
         elif action=="Планирование задачи":
             self.coding_session_id=str(data.get("session_id") or "")
             lines=[
@@ -1831,11 +1866,154 @@ class JarvisDesktop:
 
     def _handle_tool_failure(self, payload: dict[str, Any]) -> None:
         error=str(payload.get("error") or "Неизвестная ошибка")
-        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var"):
+        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var","command_status_var"):
             value=getattr(self,key,None)
             if value is not None:
                 value.set(error[:450])
         self.global_status_var.set("Ошибка операции Jarvis: "+error[:180])
+
+    def _build_commands_page(self, parent: Any) -> None:
+        tk=self.tk
+        outer=tk.Frame(parent,bg=COLORS["background"])
+        outer.pack(fill="both",expand=True,padx=30,pady=(14,24))
+        self._page_heading(
+            outer,
+            "Мои команды",
+            "Создавай свои сценарии обычным языком. Jarvis ищет похожие примеры, а локальная модель выбирает подходящую команду по смыслу.",
+        )
+        body=tk.Frame(outer,bg=COLORS["background"])
+        body.pack(fill="both",expand=True,pady=(14,0))
+        body.grid_columnconfigure(0,weight=3)
+        body.grid_columnconfigure(1,weight=2)
+        body.grid_rowconfigure(0,weight=1)
+
+        editor=self._card(body,padding=18)
+        editor.grid(row=0,column=0,sticky="nsew",padx=(0,10))
+        tk.Label(editor,text="НОВАЯ ПОЛЬЗОВАТЕЛЬСКАЯ КОМАНДА",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        tk.Label(editor,text="Название",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(10,3))
+        self.command_name_entry=tk.Entry(editor,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(10))
+        self.command_name_entry.pack(fill="x",ipady=7)
+        tk.Label(editor,text="Краткое описание назначения",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(9,3))
+        self.command_description_entry=tk.Entry(editor,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.command_description_entry.pack(fill="x",ipady=7)
+        tk.Label(editor,text="Примеры фраз вызова · каждая с новой строки",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(9,3))
+        self.command_examples_text=tk.Text(editor,height=4,wrap="word",bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",padx=9,pady=7,font=self._font(9))
+        self.command_examples_text.pack(fill="x")
+        tk.Label(editor,text="Что Jarvis должен делать или учитывать",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(9,3))
+        self.command_instructions_text=tk.Text(editor,height=8,wrap="word",bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",padx=9,pady=7,font=self._font(9))
+        self.command_instructions_text.pack(fill="both",expand=True)
+        actions=tk.Frame(editor,bg=COLORS["surface"])
+        actions.pack(fill="x",pady=(10,0))
+        self._action_button(actions,"Сохранить команду",self._save_custom_command,primary=True).pack(side="left")
+        self._action_button(actions,"Очистить форму",self._clear_custom_command_form).pack(side="left",padx=(7,0))
+        self.command_status_var=tk.StringVar(value="Команды загружаются после подключения API")
+        tk.Label(editor,textvariable=self.command_status_var,bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9),wraplength=620,justify="left").pack(anchor="w",pady=(10,0))
+
+        listing=self._card(body,padding=16)
+        listing.grid(row=0,column=1,sticky="nsew")
+        tk.Label(listing,text="ТВОИ КОМАНДЫ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        controls=tk.Frame(listing,bg=COLORS["surface"])
+        controls.pack(fill="x",pady=(9,8))
+        self._action_button(controls,"Обновить",self._refresh_custom_commands).pack(side="left")
+        self._action_button(controls,"Удалить выбранную",self._delete_custom_command).pack(side="left",padx=(7,0))
+        list_frame=tk.Frame(listing,bg=COLORS["surface"])
+        list_frame.pack(fill="both",expand=True)
+        self.command_listbox=tk.Listbox(list_frame,bg=COLORS["surface_alt"],fg=COLORS["text"],selectbackground=COLORS["accent_dark"],selectforeground="#FFFFFF",relief="flat",highlightthickness=0,font=self._font(9),activestyle="none")
+        scroll=tk.Scrollbar(list_frame,command=self.command_listbox.yview)
+        self.command_listbox.configure(yscrollcommand=scroll.set)
+        self.command_listbox.pack(side="left",fill="both",expand=True)
+        scroll.pack(side="right",fill="y")
+        self.command_listbox.bind("<<ListboxSelect>>",self._select_custom_command)
+
+        divider=tk.Frame(listing,bg=COLORS["border"],height=1)
+        divider.pack(fill="x",pady=(12,10))
+        tk.Label(listing,text="ПРОВЕРКА РАСПОЗНАВАНИЯ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        self.command_match_entry=tk.Entry(listing,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.command_match_entry.pack(fill="x",pady=(7,0),ipady=7)
+        self._action_button(listing,"Проверить эту фразу",self._test_custom_command_match).pack(anchor="w",pady=(7,0))
+        self.command_match_output=tk.Text(listing,height=8,wrap="word",state="disabled",bg=COLORS["surface_alt"],fg=COLORS["muted"],relief="flat",padx=9,pady=7,font=self._font(8))
+        self.command_match_output.pack(fill="both",expand=True,pady=(8,0))
+
+    def _clear_custom_command_form(self) -> None:
+        self.selected_command_id=None
+        self.command_name_entry.delete(0,"end")
+        self.command_description_entry.delete(0,"end")
+        self.command_examples_text.delete("1.0","end")
+        self.command_instructions_text.delete("1.0","end")
+        self.command_status_var.set("Новая команда. Заполни поля и сохрани её.")
+
+    def _refresh_custom_commands(self) -> None:
+        if not self.custom_commands_available:
+            self.command_status_var.set("Пользовательские команды недоступны в текущем API")
+            return
+        self._submit_api_action("Загрузка команд","/api/v1/commands/list",{"limit":100})
+
+    def _save_custom_command(self) -> None:
+        name=self.command_name_entry.get().strip()
+        description=self.command_description_entry.get().strip()
+        examples=[line.strip() for line in self.command_examples_text.get("1.0","end").splitlines() if line.strip()]
+        instructions=self.command_instructions_text.get("1.0","end").strip()
+        if not name or not examples or not instructions:
+            self.command_status_var.set("Нужны название, минимум одна фраза и инструкция")
+            return
+        from tkinter import messagebox
+        action="обновить" if self.selected_command_id else "создать"
+        if not messagebox.askyesno(
+            "Подтвердить команду",
+            "Сохранить и "+action+" эту пользовательскую команду?\n\n"
+            "Инструкция будет передаваться локальной модели как предпочтение пользователя. "
+            "Она не получает права запускать произвольные команды Windows или обходить подтверждения.",
+            parent=self.root,
+        ):
+            return
+        payload={
+            "name":name,"description":description,"examples":examples,
+            "instructions":instructions,"enabled":True,"confirmed":True,
+        }
+        if self.selected_command_id:
+            payload["command_id"]=self.selected_command_id
+        self._submit_api_action("Сохранение команды","/api/v1/commands/save",payload)
+
+    def _select_custom_command(self, _event: Any = None) -> None:
+        selected=self.command_listbox.curselection()
+        if not selected or selected[0]>=len(self.custom_commands):
+            return
+        item=self.custom_commands[selected[0]]
+        self.selected_command_id=str(item["id"])
+        self.command_name_entry.delete(0,"end")
+        self.command_name_entry.insert(0,str(item["name"]))
+        self.command_description_entry.delete(0,"end")
+        self.command_description_entry.insert(0,str(item["description"]))
+        self.command_examples_text.delete("1.0","end")
+        self.command_examples_text.insert("1.0","\n".join(item["examples"]))
+        self.command_instructions_text.delete("1.0","end")
+        self.command_instructions_text.insert("1.0",str(item["instructions"]))
+        self.command_status_var.set("Выбрана команда для редактирования: "+str(item["name"]))
+
+    def _delete_custom_command(self) -> None:
+        selected=self.command_listbox.curselection()
+        if not selected or selected[0]>=len(self.custom_commands):
+            self.command_status_var.set("Сначала выбери команду")
+            return
+        item=self.custom_commands[selected[0]]
+        from tkinter import messagebox
+        if not messagebox.askyesno("Удалить команду?","Удалить пользовательскую команду «"+str(item["name"])+"»?",parent=self.root):
+            return
+        self._submit_api_action(
+            "Удаление команды","/api/v1/commands/delete",
+            {"command_id":item["id"],"confirmed":True},
+        )
+
+    def _test_custom_command_match(self) -> None:
+        query=self.command_match_entry.get().strip()
+        if not query:
+            self.command_status_var.set("Введи фразу для проверки")
+            return
+        self._submit_api_action(
+            "Проверка распознавания команды",
+            "/api/v1/commands/match",
+            {"query":query,"limit":5},
+        )
 
     def _build_info_page(self, parent: Any, key: str) -> None:
         tk = self.tk
@@ -1938,6 +2116,8 @@ class JarvisDesktop:
                 self._refresh_library()
             elif self.workspace_available:
                 self._refresh_workspace()
+        elif key == "brain" and self.api_connected:
+            self._refresh_custom_commands()
 
     def _toggle_fallback(self) -> None:
         self.allow_transformer_fallback = bool(self.fallback_var.get())
@@ -2149,6 +2329,7 @@ class JarvisDesktop:
                     self.library_available = bool(health_data.get("document_library_enabled", False))
                     self.workspace_available = bool(health_data.get("workspace_enabled", False))
                     self.coding_agent_available = bool(health_data.get("coding_agent_enabled", False))
+                    self.custom_commands_available = bool(health_data.get("custom_commands_enabled", False))
                     self.overview_history_var.set(
                         "Записей в памяти: " + str(health_data.get("memory_entries", 0))
                         if self.memory_available else "Память недоступна"
@@ -2179,6 +2360,7 @@ class JarvisDesktop:
                     self.library_available = False
                     self.workspace_available = False
                     self.coding_agent_available = False
+                    self.custom_commands_available = False
                     self.overview_engine_var.set("Нет данных API")
                     self.overview_knowledge_var.set("Нет данных API")
                     self.overview_memory_var.set("Нет данных API")
@@ -2295,6 +2477,7 @@ def main() -> None:
     parser.add_argument("--library-db", default=str(data_dir / "documents.sqlite"))
     parser.add_argument("--document-import-root", default=str(Path.home() / "Documents"))
     parser.add_argument("--workspace", default=str(Path.home() / "JarvisWorkspace"))
+    parser.add_argument("--commands-db", default=str(data_dir / "commands.sqlite"))
     args = parser.parse_args()
     if not 1 <= args.max_tokens <= 512:
         raise SystemExit("--max-tokens must be between 1 and 512")
@@ -2325,6 +2508,7 @@ def main() -> None:
                 document_library_path=args.library_db,
                 document_import_root=args.document_import_root,
                 workspace_root=args.workspace,
+                commands_db_path=args.commands_db,
             )
             local_server = create_server(
                 runtime,

@@ -37,6 +37,7 @@ The local API starts with per-user stores by default:
   executes project code with the current Windows user's permissions.
 
 Useful local endpoints:
+- POST /api/v1/commands/list, /save, /delete, /match
 - POST /api/v1/memory/remember, /list, /recall, /forget, /export
 - POST /api/v1/library/add, /import, /list, /search, /get, /delete
 - POST /api/v1/workspace/list, /read, /preview-write, /write, /check
@@ -44,7 +45,7 @@ Useful local endpoints:
 
 A document import or memory write is not a training operation. The services are
 separate from the model checkpoint, and all stored information remains local.
-The Windows desktop exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and a model-assisted coding panel with plan/propose/review/apply stages. The current coding model is deliberately bounded: at most three files per plan, existing source files up to about 1.2 KiB each, and 512 generated tokens per stage. It rejects malformed JSON, validates workspace paths, checks Python syntax, and requires a separate user confirmation to apply. Static review is not behavioral verification, and the coding workflow is not yet a multi-file repair loop or IDE-grade system. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
+The Windows desktop exposes a My Commands page where the user can create/edit/delete personal recipes, define up to eight example phrases per command, and test recognition against a new phrase. Candidate matching first uses lexical/fuzzy matching; when wording differs, a few saved recipes are passed to the local model for semantic selection. The instruction is treated as user-level guidance and cannot grant arbitrary Windows execution. The desktop also exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and a model-assisted coding panel with plan/propose/review/apply stages. The current coding model is deliberately bounded: at most three files per plan, existing source files up to about 1.2 KiB each, and 512 generated tokens per stage. It rejects malformed JSON, validates workspace paths, checks Python syntax, and requires a separate user confirmation to apply. Static review is not behavioral verification, and the coding workflow is not yet a multi-file repair loop or IDE-grade system. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
 
 ## Live web research (opt-in)
 
