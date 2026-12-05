@@ -53,12 +53,12 @@ def test_curriculum_supports_direct_random_access_to_one_billionth_index():
 
 
 def test_curriculum_stream_is_balanced_across_all_families():
-    tasks = list(iter_tasks(count=800, seed=44))
+    tasks = list(iter_tasks(count=len(_FAMILIES) * 100, seed=44))
     counts = {}
     for task in tasks:
         counts[task["category"]] = counts.get(task["category"], 0) + 1
     assert counts == {family: 100 for family in _FAMILIES}
-    assert len({task["id"] for task in tasks}) == 800
+    assert len({task["id"] for task in tasks}) == len(_FAMILIES) * 100
 
 
 def test_answer_checker_accepts_only_clean_exact_numeric_answers():
@@ -220,3 +220,43 @@ def test_curriculum_rejects_unsupported_families(tmp_path):
             count=10,
             families=("internet_search",),
         )
+
+
+def test_local_tool_use_tasks_generate_strict_json_actions():
+    tasks = [
+        make_task(index, seed=7788, families=("tool_use",))
+        for index in range(500)
+    ]
+    assert {task["category"] for task in tasks} == {"tool_use"}
+    assert {task["answer_type"] for task in tasks} == {"json"}
+    assert all(check_answer(task, task["reference_answer"]) for task in tasks)
+
+    action_tools = set()
+    for task in tasks:
+        action = json.loads(task["reference_answer"])
+        assert action["action"] == "tool_call"
+        assert set(action) == {"action", "tool", "arguments"}
+        action_tools.add(action["tool"])
+    assert action_tools == {
+        "workspace_list_files",
+        "workspace_read_file",
+        "workspace_search_text",
+        "workspace_write_file",
+    }
+
+
+def test_json_tool_answer_checker_ignores_object_key_order_but_not_arguments():
+    task = make_task(0, seed=123, families=("tool_use",))
+    expected = json.loads(task["reference_answer"])
+    reordered = json.dumps(expected, ensure_ascii=False, indent=2)
+    assert check_answer(task, reordered)
+
+    wrong = dict(expected)
+    wrong["tool"] = "run_shell_command"
+    assert not check_answer(
+        task,
+        json.dumps(wrong, ensure_ascii=False, sort_keys=True),
+    )
+    assert not check_answer(task, "Here is the tool call: " + task["reference_answer"])
+    fence = chr(96) * 3
+    assert check_answer(task, fence + "json\n" + task["reference_answer"] + "\n" + fence)
