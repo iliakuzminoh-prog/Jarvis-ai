@@ -172,3 +172,34 @@ def test_huggingface_tokenizer_adapter_loads_qwen_chat_metadata(tmp_path) -> Non
     assert tokenizer.role_prefix_ids("user")[0] == 2
     assert tokenizer.message_end_ids == [3]
     assert tokenizer.chat_prefix_ids == []
+
+
+def test_pinned_qwen25_05b_architecture_has_expected_model_scale() -> None:
+    source_config = {
+        "model_type": "qwen2",
+        "vocab_size": 151_936,
+        "hidden_size": 896,
+        "intermediate_size": 4_864,
+        "num_hidden_layers": 24,
+        "num_attention_heads": 14,
+        "num_key_value_heads": 2,
+        "head_dim": 64,
+        "max_position_embeddings": 32_768,
+        "rms_norm_eps": 1e-6,
+        "rope_theta": 1_000_000.0,
+        "attention_bias": True,
+        "mlp_bias": False,
+        "tie_word_embeddings": True,
+        "hidden_act": "silu",
+        "use_sliding_window": False,
+    }
+    config = config_to_model_config(source_config, context_length=2_048)
+    assert config.n_layers == 24
+    assert config.d_model == 896
+    assert config.n_heads == 14
+    assert config.n_kv_heads == 2
+    assert config.intermediate_size == 4_864
+    assert config.vocab_size == 151_936
+    with torch.device("meta"):
+        model = JarvisLanguageModel(config)
+    assert model.parameter_count() == 494_032_768
