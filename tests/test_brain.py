@@ -8,7 +8,7 @@ import torch
 
 from brain.data import format_training_text, prepare_corpus, tokenize_text_file
 from brain.evaluate import evaluate_checkpoint, parse_judgement
-from brain.model import JarvisLanguageModel, ModelConfig
+from brain.model import JarvisLanguageModel, ModelConfig, apply_rotary
 from brain.server import format_messages
 from brain.synthetic import parse_json_array, parse_judgement as parse_teacher_judgement
 from brain.tokenizer import JarvisTokenizer
@@ -379,3 +379,15 @@ def test_end_to_end_tiny_training_inference_and_resume(tmp_path: Path) -> None:
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
     )
     assert resumed_summary["steps_completed"] == 3
+
+
+def test_qwen_split_half_rotary_embedding_layout() -> None:
+    values = torch.tensor([[[[1.0, 2.0, 3.0, 4.0]]]])
+    cosine = torch.zeros((1, 1, 1, 2))
+    sine = torch.ones((1, 1, 1, 2))
+
+    qwen_layout = apply_rotary(values, cosine, sine, interleaved=False)
+    jarvis_layout = apply_rotary(values, cosine, sine, interleaved=True)
+
+    assert torch.equal(qwen_layout, torch.tensor([[[[-3.0, -4.0, 1.0, 2.0]]]]))
+    assert torch.equal(jarvis_layout, torch.tensor([[[[-2.0, 1.0, -4.0, 3.0]]]]))
