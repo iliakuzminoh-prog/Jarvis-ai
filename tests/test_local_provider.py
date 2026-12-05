@@ -233,3 +233,30 @@ def test_local_provider_has_no_remote_endpoint_or_api_key():
     assert not hasattr(provider, "endpoint")
     assert not hasattr(provider, "api_key")
     assert provider.model_name == "jarvis-local-fixture"
+
+
+
+def test_default_registered_tool_schemas_fit_local_prompt_budget(tmp_path):
+    from brain.agent_server import build_agent
+
+    class DummyProvider:
+        model_name = "fixture"
+
+        def complete(self, messages, tools):
+            return {"role": "assistant", "content": "not used"}
+
+    agent = build_agent(
+        workspace=tmp_path / "workspace",
+        provider=DummyProvider(),
+    )
+    runtime = FakeRuntime(['{"action":"final","content":"ok"}'])
+    provider = LocalJarvisToolProvider(runtime)
+    definitions = provider._tool_definitions(agent.registry.schemas())
+    assert len(definitions) >= 7
+    serialized = json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
+    assert len(serialized) <= provider.max_tool_schema_chars
+    result = provider.complete(
+        [{"role": "user", "content": "Hello."}],
+        agent.registry.schemas(),
+    )
+    assert result["content"] == "ok"
