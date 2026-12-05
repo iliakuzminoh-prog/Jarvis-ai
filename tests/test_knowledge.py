@@ -138,6 +138,42 @@ def test_answer_is_extractive_and_refuses_insufficient_evidence(tmp_path: Path) 
     assert unknown["policy"] == "insufficient_local_evidence"
 
 
+def test_answer_refuses_single_term_query_even_when_a_document_matches(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "curated.jsonl"
+    index_path = tmp_path / "knowledge.sqlite"
+    _write_jsonl(source, _records())
+    build_index([source], index_path)
+
+    result = LocalKnowledgeIndex(index_path).answer("Берлин")
+    assert result["found"] is False
+    assert result["reason"] == "query_too_short"
+    assert result["supporting_source_count"] == 0
+
+
+def test_search_returns_only_one_chunk_per_document(tmp_path: Path) -> None:
+    source = tmp_path / "long.jsonl"
+    record = {
+        "text": " ".join(
+            f"Уникальный фрагмент {index} содержит данные о фотосинтезе и растениях."
+            for index in range(80)
+        ),
+        "source": "fixture",
+        "source_id": "one-long-document",
+        "title": "Фотосинтез растений",
+        "license": "CC0-1.0",
+        "approved": True,
+    }
+    _write_jsonl(source, [record])
+    index_path = tmp_path / "knowledge.sqlite"
+    build_index([source], index_path, chunk_chars=250)
+
+    results = LocalKnowledgeIndex(index_path).search("фотосинтез растений", limit=10)
+    assert len(results) == 1
+    assert results[0]["source_id"] == "one-long-document"
+
+
 def test_rejects_unlicensed_and_unapproved_rows_without_overwriting_existing_index(
     tmp_path: Path,
 ) -> None:
