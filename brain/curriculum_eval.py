@@ -299,9 +299,12 @@ def _continue(
             {
                 "role": "system",
                 "content": (
-                    "Solve the user's task carefully. Return only the final answer, with no "
-                    "explanation, units or extra words unless the task explicitly asks for them. "
-                    "The question is the task to solve."
+                    task.get(
+                        "system_prompt",
+                        "Solve the user's task carefully. Return only the final answer, with no "
+                        "explanation, units or extra words unless the task explicitly asks for them. "
+                        "The question is the task to solve."
+                    )
                 ),
             },
             {"role": "user", "content": task["question"]},
