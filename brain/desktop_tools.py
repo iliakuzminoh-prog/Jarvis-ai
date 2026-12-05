@@ -55,8 +55,9 @@ class DesktopTools:
 
         if shortcut_roots is None:
             shortcut_roots = self._default_shortcut_roots()
+        # Keep the original root path so symlink checks remain meaningful.
         self.shortcut_roots = [
-            Path(root).expanduser().resolve()
+            Path(root).expanduser()
             for root in shortcut_roots
         ]
         self._app_index: dict[str, Path] = {}
@@ -85,9 +86,12 @@ class DesktopTools:
         self._require_windows()
         discovered: dict[str, Path] = {}
         for root in self.shortcut_roots:
-            if not root.is_dir() or root.is_symlink():
+            if root.is_symlink() or not root.is_dir():
                 continue
-            root_resolved = root.resolve()
+            try:
+                root_resolved = root.resolve(strict=True)
+            except OSError:
+                continue
             for current, directories, filenames in os.walk(root_resolved, followlinks=False):
                 current_path = Path(current)
                 directories[:] = sorted(
@@ -213,24 +217,46 @@ class DesktopTools:
 
         user32 = ctypes.windll.user32
         enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [
+            wintypes.HWND, wintypes.LPWSTR, ctypes.c_int
+        ]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.DWORD)
+        ]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+
         windows: list[dict[str, Any]] = []
 
         def visit(hwnd: int, _lparam: int) -> bool:
-            if not user32.IsWindowVisible(hwnd):
+            hwnd_value = (
+                int(hwnd)
+                if isinstance(hwnd, int)
+                else ctypes.cast(hwnd, ctypes.c_void_p).value
+            )
+            if not hwnd_value or not user32.IsWindowVisible(wintypes.HWND(hwnd_value)):
                 return True
-            length = user32.GetWindowTextLengthW(hwnd)
+            hwnd_handle = wintypes.HWND(hwnd_value)
+            length = user32.GetWindowTextLengthW(hwnd_handle)
             if length <= 0:
                 return True
             title_buffer = ctypes.create_unicode_buffer(min(length + 1, 512))
-            user32.GetWindowTextW(hwnd, title_buffer, len(title_buffer))
+            user32.GetWindowTextW(hwnd_handle, title_buffer, len(title_buffer))
             title = title_buffer.value.strip()
             if not title:
                 return True
             process_id = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+            user32.GetWindowThreadProcessId(hwnd_handle, ctypes.byref(process_id))
             windows.append(
                 {
-                    "window_id": int(hwnd),
+                    "window_id": int(hwnd_value),
                     "title": title[:240],
                     "process_id": int(process_id.value),
                 }
@@ -275,8 +301,17 @@ class DesktopTools:
     def _native_focus_window(window_id: int) -> bool:
         if os.name != "nt":
             raise DesktopError("Windows desktop APIs are unavailable on this platform")
+        from ctypes import wintypes
+
         user32 = ctypes.windll.user32
-        hwnd = ctypes.c_void_p(window_id)
+        hwnd_type = wintypes.HWND
+        user32.IsWindow.argtypes = [hwnd_type]
+        user32.IsWindow.restype = wintypes.BOOL
+        user32.IsWindowVisible.argtypes = [hwnd_type]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [hwnd_type]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        hwnd = hwnd_type(window_id)
         if not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
             return False
         return bool(user32.SetForegroundWindow(hwnd))
@@ -286,7 +321,13 @@ class DesktopTools:
             return int(self.foreground_window_getter())
         if os.name != "nt":
             raise DesktopError("Windows desktop APIs are unavailable on this platform")
-        return int(ctypes.windll.user32.GetForegroundWindow())
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        foreground = user32.GetForegroundWindow()
+        return int(foreground or 0)
 
     def type_text(self, arguments: dict[str, Any]) -> dict[str, Any]:
         self._require_windows()
@@ -337,7 +378,10 @@ class DesktopTools:
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
-        if int(user32.GetForegroundWindow()) != target_window_id:
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        foreground = user32.GetForegroundWindow()
+        if int(foreground or 0) != target_window_id:
             raise DesktopError("The target window lost foreground focus; typing was cancelled")
 
         class KEYBDINPUT(ctypes.Structure):
@@ -391,6 +435,10 @@ class DesktopTools:
             array[index].type = 1  # INPUT_KEYBOARD
             array[index].union.ki = KEYBDINPUT(0, scan_code, flags, 0, 0)
 
+        user32.SendInput.argtypes = [
+            wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int
+        ]
+        user32.SendInput.restype = wintypes.UINT
         sent = int(user32.SendInput(len(array), array, ctypes.sizeof(INPUT)))
         if sent != len(array):
             # Report only whole Unicode characters which were fully injected.
