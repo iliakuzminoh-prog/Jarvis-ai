@@ -540,6 +540,7 @@ def train(args: argparse.Namespace) -> Path:
     tokenizer_hash = sha256_file(tokenizer_path)
     resume_payload: dict[str, Any] | None = None
     base_hash: str | None = None
+    model_provenance: dict[str, Any] = {}
 
     if args.resume:
         resume_path = Path(args.resume)
@@ -559,6 +560,8 @@ def train(args: argparse.Namespace) -> Path:
             if resume_payload.get(key) != expected:
                 raise ValueError(f"Resume checkpoint {key} does not match current inputs")
         base_hash = resume_payload.get("base_checkpoint_sha256")
+        saved_provenance = resume_payload.get("model_provenance", {})
+        model_provenance = saved_provenance if isinstance(saved_provenance, dict) else {}
     elif args.base_checkpoint:
         base_path = Path(args.base_checkpoint)
         if not base_path.is_file():
@@ -573,6 +576,8 @@ def train(args: argparse.Namespace) -> Path:
                 "rebuild the pretraining checkpoint with the current trainer"
             )
         base_hash = sha256_file(base_path)
+        saved_provenance = base_payload.get("model_provenance", {})
+        model_provenance = saved_provenance if isinstance(saved_provenance, dict) else {}
     else:
         config = ModelConfig(
             vocab_size=tokenizer.vocab_size,
@@ -639,6 +644,7 @@ def train(args: argparse.Namespace) -> Path:
             "sequence_length": args.sequence_length,
             "validation_percent": args.validation_percent,
             "base_checkpoint_sha256": base_hash,
+            "model_provenance": model_provenance,
         }
 
     if resume_payload is not None:
@@ -786,6 +792,7 @@ def train(args: argparse.Namespace) -> Path:
         "data_sha256": data_hash,
         "tokenizer_sha256": tokenizer_hash,
         "base_checkpoint_sha256": base_hash,
+        "model_provenance": model_provenance,
         "sequence_length": args.sequence_length,
         "validation_percent": args.validation_percent,
         "index_counts": index.counts,
