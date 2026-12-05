@@ -28,6 +28,11 @@ def _records() -> list[dict]:
             "source_url": "https://example.org/germany-capital",
             "history_url": "https://example.org/germany-capital/history",
             "attribution": "Project fixture authors",
+            "source_dump": "ruwiki-test-snapshot",
+            "dataset_revision": "2026-12-01",
+            "page_id": 42,
+            "revision_id": 1001,
+            "revision_timestamp": "2026-12-01T10:00:00Z",
             "license": "CC0-1.0",
             "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
             "language": "ru",
@@ -79,7 +84,7 @@ def test_build_index_keeps_approved_content_and_source_provenance(tmp_path: Path
     assert summary["documents_indexed"] == 3
     assert summary["rejected_records"] == 1
     assert summary["chunks_indexed"] >= 3
-    assert summary["format_version"] == 1
+    assert summary["format_version"] == 2
     assert len(summary["index_sha256"]) == 64
     assert index.document_count == 3
     assert index.chunk_count >= 3
@@ -104,6 +109,11 @@ def test_search_returns_relevant_results_with_revision_and_license_metadata(
     assert best["history_url"] == "https://example.org/germany-capital/history"
     assert best["license"] == "CC0-1.0"
     assert best["attribution"] == "Project fixture authors"
+    assert best["source_dump"] == "ruwiki-test-snapshot"
+    assert best["dataset_revision"] == "2026-12-01"
+    assert best["page_id"] == "42"
+    assert best["revision_id"] == "1001"
+    assert best["revision_timestamp"] == "2026-12-01T10:00:00Z"
     assert "германии" in best["matched_terms"]
 
 
@@ -131,6 +141,8 @@ def test_answer_is_extractive_and_refuses_insufficient_evidence(tmp_path: Path) 
     assert known["policy"] == "extractive_local_evidence"
     assert "Берлин" in known["answer"]
     assert known["sources"][0]["source_url"] == "https://example.org/germany-capital"
+    assert known["sources"][0]["revision_id"] == "1001"
+    assert known["supporting_source_count"] == 1
 
     unknown = index.answer("Кто выиграет футбольный матч завтра?")
     assert unknown["found"] is False
