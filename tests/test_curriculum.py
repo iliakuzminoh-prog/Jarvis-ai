@@ -229,6 +229,7 @@ def test_local_tool_use_tasks_generate_strict_json_actions():
     ]
     assert {task["category"] for task in tasks} == {"tool_use"}
     assert {task["answer_type"] for task in tasks} == {"json"}
+    assert all(task.get("system_prompt") for task in tasks)
     assert all(check_answer(task, task["reference_answer"]) for task in tasks)
 
     action_tools = set()
