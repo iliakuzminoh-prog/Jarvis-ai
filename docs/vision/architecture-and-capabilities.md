@@ -156,6 +156,14 @@ Google Play's Accessibility API policy prohibits using that API for a general as
 
 Actions with money, booking, purchases, account changes, message sending or other meaningful consequences require a preview of the exact target, amount/details and a separate user confirmation before commit. Credentials, payment PINs and one-time codes stay in the app's own trusted UI; Jarvis must not collect or store them. Unknown requests must never be guessed into a consequential phone action.
 
+The Android client now has a first native task-agent layer for its supported phone commands:
+- It splits an explicit request into at most six command steps using clear sequence phrases such as “затем”, “потом”, “then” or semicolons.
+- It validates every segment against the registered deterministic command parser before executing the first action. An unknown segment rejects the whole plan; no partial plan is run.
+- Multi-step plans are previewed in the chat and require the user to confirm the sequence.
+- Action results are typed as success/failure. The executor stops at the first failed action and records which steps actually succeeded.
+- Commands that hand control to another app or system screen may appear only as the final step. This avoids pretending Jarvis can reliably continue interacting after Android has switched away from the calling Activity.
+- The current planner is deterministic and covers only commands implemented in the native registry. It is not yet a general model-driven planner and cannot operate arbitrary app screens.
+
 ### 8. Visual identity and usability
 
 The Android experience should be redesigned as a distinctive, polished AI workspace:
@@ -205,8 +213,9 @@ The current Android branch has:
 - Device-native TTS with per-message playback and an optional persisted auto-speak preference.
 - Local commands for timers, alarms, dialler hand-off, browser search, HTTPS site opening, installed-app launching and battery status.
 - A user-enabled AccessibilityService that supports only explicit Home, Back, Recents, Notifications and Quick Settings commands. It does not read active-window content or perform arbitrary app clicks.
+- A deterministic multi-step native task agent that validates up to six known phone commands, previews multi-step plans for user confirmation, records typed success/failure outcomes and halts after the first failed action.
 
 The Jarvis-owned model code currently contains a decoder-only Transformer, tokenizer, corpus-preparation pipeline, trainer, benchmark and local inference server. The checkpoint starts with random weights; no capable pretrained Jarvis checkpoint or large reviewed training corpus is included. This is source code and a training pipeline, not yet a generally capable intelligence. A future AGI-level ambition must be assessed with independent, held-out tests and cannot be claimed from architecture diagrams or self-generated scores.
 
-Not yet complete: general autonomous planning, broad supported app integrations, reliable browser research with citations, file/build workflows from Android, image/video generation and a trained high-quality Jarvis-owned model. Do not describe these as implemented until the execution paths, permission flows, tests and runtime verification exist.
+Not yet complete: model-driven general planning, broad supported app integrations, reliable browser research with citations, file/build workflows from Android, image/video generation and a trained high-quality Jarvis-owned model. The current native task planner executes only the deterministic Android commands it recognizes. Do not describe broader autonomy as implemented until the execution paths, permission flows, tests and runtime verification exist.
 
