@@ -129,7 +129,7 @@ def test_local_import_rejects_bad_utf8_and_nul_binary_text(tmp_path):
 
 def test_local_import_enforces_file_and_output_size_limits_and_cleans_temp_files(tmp_path):
     small_source = tmp_path / "small.txt"
-    small_source.write_text(valid_paragraph("Large"), encoding="utf-8")
+    small_source.write_text("\n\n".join(valid_paragraph(f"Large {index}") for index in range(10)), encoding="utf-8")
     output = tmp_path / "corpus.jsonl"
 
     with pytest.raises(LocalCorpusError, match="per-file limit"):
