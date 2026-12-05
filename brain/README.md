@@ -10,7 +10,8 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Offline synthetic instruction generation: a teacher proposes examples, a separately selected judge checks factual support, and provenance/evidence quotes are retained.
 - Next-token pretraining with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, deterministic validation windows, early stopping, metrics and resumable best/latest checkpoints.
 - Local HTTP inference endpoint backed by a Jarvis checkpoint.
-- Fixed benchmark runner that records Jarvis answers and can optionally use a separate offline judge.
+- Deterministic offline tools for safe arithmetic, rectangle geometry, unambiguous arithmetic sequences, and basic time-unit conversion. The API reports whether each answer came from a local tool or the Transformer.
+- Fixed benchmark runner that records Jarvis answers, including the engine responsible for each answer.
 - Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
 
 ## Important: source code is not trained intelligence
@@ -51,16 +52,11 @@ Python 3.11 is recommended. Install CPU or CUDA-matched PyTorch using the offici
 
 CPU mode supports small experiments and CI tests, not large pretraining. The trainer selects CUDA when PyTorch can see a CUDA device.
 
-## 1. Prepare teacher-generated candidate examples
+## 1. Strictly offline workflow
 
-Create a seed JSONL with approved source passages. Each seed must include text, source, license, and optionally source_id; the generator requires a passage of at least 500 characters.
+The Jarvis inference server, local REST API, Python console, Transformer, tokenizer, benchmark runner, and deterministic local tools do not require a hosted model, API key, or network connection once the Python dependencies, reviewed data, tokenizer, and checkpoint are already on disk. The runtime does not call Gemini, ChatGPT, DeepSeek, or any other hosted model.
 
-PowerShell:
-
-    $env:GEMINI_API_KEY = "YOUR_KEY"
-    python -m brain.synthetic --seeds datasets/seeds.jsonl --output datasets/generated/teacher-examples.jsonl --teacher-model MODEL_ID --judge-model A_DIFFERENT_MODEL_ID --examples-per-seed 6
-
-The teacher creates candidate question/answer pairs and a short exact evidence quote. A separate judge reviews support. Records that fail are written with approved=false, so the corpus preparation gate rejects them. The judge is not infallible; human review is still required. Gemini is used only in this offline data-preparation tool, never in the Jarvis inference server. The REST adapter uses Google's generateContent API and reads the key from the process environment: https://ai.google.dev/api/generate-content.
+The repository also contains an optional synthetic-data generator that can contact a separately configured teacher/judge provider. It is not part of inference, is not required for training, and must not be used in a fully disconnected workflow. For this project's own-model path, use locally available source files, review the records, preserve provenance and license metadata, then train with `brain.prepare`, `brain.train`, and `brain.sft`.
 
 ## 2. Import a reviewed assistant-dialogue dataset (optional)
 
