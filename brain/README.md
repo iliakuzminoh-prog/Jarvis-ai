@@ -27,6 +27,8 @@ The built-in providers search Russian and English Wikipedia through the public
 MediaWiki API. To add general web search, configure a SearXNG instance and set
 its base URL before starting the server:
 
+The selected SearXNG instance must have JSON output enabled in its `search.formats` configuration; some public instances disable this format.
+
 PowerShell:
 
     $env:JARVIS_SEARXNG_URL = "http://127.0.0.1:8080"

@@ -1160,9 +1160,21 @@ class JarvisDesktop:
         if role == "assistant" and sources:
             for index, source in enumerate(sources[:MAX_DISPLAYED_SOURCES]):
                 title = _source_title(source)
+                metadata: list[str] = []
                 license_name = str(source.get("license") or "").strip()
+                attribution = str(source.get("attribution") or "").strip()
+                revised_at = str(source.get("revised_at") or "").strip()
+                published_at = str(source.get("published_at") or "").strip()
+                if license_name:
+                    metadata.append(license_name)
+                if attribution:
+                    metadata.append(attribution)
+                if revised_at:
+                    metadata.append("редакция: " + revised_at)
+                elif published_at:
+                    metadata.append("опубликовано: " + published_at)
                 url = safe_source_url(source.get("source_url"))
-                suffix = "  ·  " + license_name if license_name else ""
+                suffix = "  ·  " + "  ·  ".join(metadata) if metadata else ""
                 line = "↗  " + title + suffix
                 start = self.transcript.index("end-1c")
                 self.transcript.insert("end", line + "\n", "source")
