@@ -5,7 +5,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, offline benchmark, local REST API and Python console.
+- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, offline benchmark, deterministic local tools, SQLite FTS5 knowledge retrieval, local REST API and Python console.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
@@ -29,9 +29,13 @@ The corpus pipeline can import Russian and English Wikimedia `pages-articles` XM
 
 ## Run Jarvis locally
 
-After preparing a reviewed corpus and training a checkpoint, start the local API:
+After preparing a reviewed corpus and training a checkpoint, optionally build a local evidence index from reviewed JSONL sources:
 
-    python -m brain.server --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model
+    python -m brain.knowledge build --data datasets/reviewed/ru-en.jsonl --output datasets/knowledge.sqlite
+
+Start the local API with that index:
+
+    python -m brain.server --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite
 
 In another terminal:
 
