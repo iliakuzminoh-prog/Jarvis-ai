@@ -198,18 +198,23 @@ class JarvisRuntime:
         knowledge_available = self.knowledge_index is not None
         knowledge_found = False
         knowledge_confidence = 0.0
+        supporting_source_count = 0
+        knowledge_reason = "knowledge_index_not_configured"
         sources: list[dict[str, Any]] = []
 
         local_tool_result = run_local_tool(messages)
         if local_tool_result is not None:
             answer = local_tool_result.answer
             engine = local_tool_result.tool_name
+            knowledge_reason = "answered_by_local_tool"
             completion_tokens = len(self.tokenizer.encode(answer))
             self._completion_state.engine = engine
         elif self.knowledge_index is not None:
             evidence = self.knowledge_index.answer(question)
             knowledge_found = bool(evidence["found"])
             knowledge_confidence = float(evidence["confidence"])
+            supporting_source_count = int(evidence.get("supporting_source_count", 0))
+            knowledge_reason = str(evidence.get("reason", "unknown"))
             if knowledge_found:
                 answer = str(evidence["answer"])
                 sources = evidence["sources"]
@@ -251,6 +256,8 @@ class JarvisRuntime:
             "knowledge_available": knowledge_available,
             "knowledge_found": knowledge_found,
             "knowledge_confidence": knowledge_confidence,
+            "supporting_source_count": supporting_source_count,
+            "knowledge_reason": knowledge_reason,
             "sources": sources,
         }
 
@@ -776,6 +783,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "knowledge_available": getattr(self.runtime, "knowledge_index", None) is not None,
                     "knowledge_found": evidence_found,
                     "knowledge_confidence": evidence_confidence,
+                    "supporting_source_count": routed["supporting_source_count"],
+                    "knowledge_reason": routed["knowledge_reason"],
                     "sources": sources,
                     "finish_reason": finish_reason,
                     "usage": usage,
