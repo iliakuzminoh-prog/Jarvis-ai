@@ -168,11 +168,16 @@ class LocalJarvisToolProvider:
             item for item in messages
             if item["role"] == "user" and not item["content"].startswith("[Tool result ")
         ]
+        tool_requests = [
+            item for item in messages
+            if item["role"] == "assistant" and item["content"].startswith("[Previous tool request]")
+        ]
         tool_results = [
             item for item in messages
             if item["role"] == "user" and item["content"].startswith("[Tool result ")
         ]
         latest_user = user_messages[-1] if user_messages else None
+        latest_tool_request = tool_requests[-1] if tool_requests else None
         latest_tool_result = tool_results[-1] if tool_results else None
 
         # Keep the actual user request and latest tool result. Older chat turns
@@ -196,6 +201,11 @@ class LocalJarvisToolProvider:
                 if len(user_text) > user_limit:
                     user_text = user_text[:user_limit] + "\n[Earlier request text truncated to fit the local context.]"
                 candidate.append({"role": "user", "content": user_text})
+            if latest_tool_request is not None and latest_tool_result is not None:
+                candidate.append({
+                    "role": "assistant",
+                    "content": latest_tool_request["content"],
+                })
             if latest_tool_result is not None:
                 result_text = latest_tool_result["content"]
                 if len(result_text) > result_limit:
