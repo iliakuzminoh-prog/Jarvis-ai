@@ -221,8 +221,6 @@ class JarvisRuntime:
             raise ValueError("top_k must be an integer")
         if not 0 <= top_k <= self.config.vocab_size:
             raise ValueError("top_k is outside the model vocabulary range")
-        if not isinstance(skip_local_tools, bool):
-            raise ValueError("skip_local_tools must be a boolean")
 
         if messages is not None:
             if system_prompt is not None:
@@ -435,6 +433,8 @@ class JarvisRuntime:
             raise ValueError("top_p must be finite and in (0, 1]")
         if isinstance(top_k, bool) or not 0 <= top_k <= self.config.vocab_size:
             raise ValueError("top_k is outside the model vocabulary range")
+        if not isinstance(skip_local_tools, bool):
+            raise ValueError("skip_local_tools must be a boolean")
 
         formatted = format_messages(messages, self.tokenizer)
         prompt_ids = self.tokenizer.encode(
