@@ -102,7 +102,10 @@ internal class AssistantSpeechOutput(
             }
 
         try {
+            // Clear the previous request before stop() emits its completion callback.
+            finalUtteranceId = null
             current.stop()
+            onSpeakingChanged(false)
             current.language = selectedLocale
             current.setSpeechRate(DEFAULT_SPEECH_RATE)
             current.setPitch(DEFAULT_PITCH)
