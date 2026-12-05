@@ -429,6 +429,36 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         assert "Берлин" in android_compat["choices"][0]["message"]["content"]
         assert android_compat["sources"][0]["source_url"] == "https://example.org/germany-capital"
 
+        _, android_fallback = _request(
+            base_url + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Кто выиграет футбольный матч завтра?"}
+                ],
+                "max_tokens": 2,
+            },
+        )
+        assert android_fallback["knowledge_found"] is False
+        assert android_fallback["engine"] == "transformer"
+
+        _, android_strict = _request(
+            base_url + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Кто выиграет футбольный матч завтра?"}
+                ],
+                "max_tokens": 2,
+                "allow_transformer_fallback": False,
+            },
+        )
+        assert android_strict["knowledge_found"] is False
+        assert android_strict["engine"] == "local_retrieval"
+        assert "не найдено достаточно подтверждений" in (
+            android_strict["choices"][0]["message"]["content"].lower()
+        )
+
         _, calculated = _request(
             base_url + "/api/v1/ask",
             method="POST",
