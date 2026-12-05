@@ -181,7 +181,7 @@ def prepare_corpus(
                                 ),
                                 ensure_ascii=False,
                             )
-                            + "\\n"
+                            + "\n"
                         )
                         counts["provenance_records"] += 1
                         continue
@@ -201,7 +201,7 @@ def prepare_corpus(
                         else:
                             destination = train_file
                             split = "train"
-                    destination.write(sample.replace("\\n", " ") + "\\n")
+                    destination.write(sample.replace("\n", " ") + "\n")
                     provenance_file.write(
                         json.dumps(
                             _provenance_entry(
@@ -212,7 +212,7 @@ def prepare_corpus(
                             ),
                             ensure_ascii=False,
                         )
-                        + "\\n"
+                        + "\n"
                     )
                     counts["provenance_records"] += 1
                     counts["records_accepted"] += 1
