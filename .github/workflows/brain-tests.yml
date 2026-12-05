@@ -52,3 +52,56 @@ jobs:
           python-version: "3.11"
       - name: Construct and close the real Tkinter desktop
         run: python scripts/windows_desktop_smoke.py
+
+  build-windows-exe:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU PyTorch
+        run: python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4,<3.0"
+      - name: Install application and packaging dependencies
+        run: |
+          python -m pip install "numpy>=1.26,<3.0" "sentencepiece>=0.2.0,<1.0"
+          python -m pip install "pyinstaller>=6.10,<7"
+      - name: Compile Python package
+        run: python -m compileall -q brain
+      - name: Build portable Windows application
+        run: >
+          python -m PyInstaller
+          --noconfirm
+          --clean
+          --windowed
+          --onedir
+          --name Jarvis
+          --collect-all torch
+          --collect-all numpy
+          --collect-all sentencepiece
+          --collect-submodules brain
+          jarvis_desktop.py
+      - name: Add user instructions and checksum
+        shell: pwsh
+        run: |
+          Copy-Item docs/WINDOWS_PORTABLE_BUILD.md dist/Jarvis/README.txt
+          $hash = (Get-FileHash dist/Jarvis/Jarvis.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Jarvis.exe" | Set-Content dist/Jarvis/SHA256SUMS.txt -Encoding ascii
+      - name: Smoke-test the packaged EXE
+        run: python scripts/smoke_test_packaged_exe.py dist/Jarvis/Jarvis.exe
+      - name: Create portable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/Jarvis -DestinationPath dist/Jarvis-Windows-x64.zip -CompressionLevel Optimal
+          if (-not (Test-Path dist/Jarvis-Windows-x64.zip)) { throw "Portable ZIP was not created." }
+          $size = (Get-Item dist/Jarvis-Windows-x64.zip).Length
+          if ($size -le 0) { throw "Portable ZIP is empty." }
+          Write-Host "Portable ZIP size: $size bytes"
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Windows-x64
+          path: dist/Jarvis-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
