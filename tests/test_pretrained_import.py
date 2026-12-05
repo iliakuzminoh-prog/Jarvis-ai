@@ -82,6 +82,7 @@ def test_qwen_weight_conversion_is_strict_and_loads_every_parameter() -> None:
         assert torch.equal(value, imported.state_dict()[name]), name
     assert summary["mapped_tensor_count"] == len(source)
     assert summary["target_tensor_count"] == len(imported.state_dict())
+    assert summary["parameters"] == sum(parameter.numel() for parameter in imported.parameters())
     assert imported.language_head.weight.data_ptr() == imported.token_embedding.weight.data_ptr()
 
 
