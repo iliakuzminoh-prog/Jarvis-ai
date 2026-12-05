@@ -45,7 +45,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile
         private var activeService: WeakReference<JarvisAccessibilityService>? = null
 
-        fun performAction(action: DeviceNavigationAction): Boolean {
+        internal fun performAction(action: DeviceNavigationAction): Boolean {
             val service = activeService?.get() ?: return false
             return try {
                 service.performGlobalAction(action.toAndroidAction())
