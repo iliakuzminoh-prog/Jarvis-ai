@@ -174,6 +174,14 @@ Open PowerShell and download a small starter model:
 
 This tag is about 1.2–1.3 GB on the current Ollama library. The stronger qwen3.5:2b tag is about 2.7–3.1 GB and needs more RAM when running. The weight-file size is not the same as the total RAM requirement, so use the smaller tag first on constrained computers. Qwen3.5 model weights are published under Apache 2.0. Check the actual computer's free memory before moving to 2B.
 
+### Check a local model before enabling the agent
+
+After Ollama has downloaded a local model, run this diagnostic:
+
+    python -m brain.local_model_probe --model qwen3.5:0.8b --base-url http://127.0.0.1:11434/v1
+
+It sends two short requests to the local endpoint: one normal text prompt and one harmless function-call probe. The diagnostic never executes a real Jarvis tool. A model that passes text generation but fails the tool-call probe is not ready for desktop automation. A passing probe is only a smoke test; the resumable agent benchmark must still be run against reviewed cases.
+
 With Ollama running, start Jarvis in another PowerShell window:
 
     python -m brain.agent_server --backend local-api --model-api-base-url http://127.0.0.1:11434/v1 --model-api-model qwen3.5:0.8b --workspace .\jarvis-workspace
