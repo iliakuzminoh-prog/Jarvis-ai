@@ -151,6 +151,7 @@ class JarvisRuntime:
         self,
         question: str,
         *,
+        system_prompt: str | None = None,
         allow_transformer_fallback: bool = False,
         max_tokens: int = 128,
         temperature: float = 0.8,
@@ -185,7 +186,13 @@ class JarvisRuntime:
         if not 0 <= top_k <= self.config.vocab_size:
             raise ValueError("top_k is outside the model vocabulary range")
 
-        messages = [{"role": "user", "content": question}]
+        messages: list[dict[str, Any]] = []
+        if system_prompt is not None:
+            if not isinstance(system_prompt, str) or len(system_prompt) > 4_000:
+                raise ValueError("system_prompt must be text no longer than 4000 characters")
+            if system_prompt.strip():
+                messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": question})
         formatted = format_messages(messages)
         prompt_tokens = len(self.tokenizer.encode(formatted, add_bos=True))
         knowledge_available = self.knowledge_index is not None
