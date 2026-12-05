@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -9,7 +11,9 @@ from urllib.request import Request, urlopen
 import pytest
 
 from brain.console import send_chat, validate_local_api_url
-from brain.server import create_server
+from brain.model import JarvisLanguageModel, ModelConfig
+from brain.server import JarvisRuntime, create_server
+from brain.tokenizer import JarvisTokenizer
 
 
 class FakeRuntime:
@@ -177,3 +181,85 @@ def test_console_normalizes_ipv4_local_url() -> None:
     assert validate_local_api_url("http://127.0.0.1:8765") == (
         "http://127.0.0.1:8765/api/v1/chat"
     )
+
+
+
+def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
+    """Smoke-test a real Jarvis model over loopback, without a hosted model."""
+    corpus = tmp_path / "tokenizer-corpus.txt"
+    corpus.write_text(
+        "\n".join(
+            [
+                "<|user|> Привет, Jarvis.",
+                "<|assistant|> Здравствуйте. Я локальная модель.",
+                "<|user|> What is two plus two?",
+                "<|assistant|> The answer is four.",
+                "<|user|> Назови столицу Германии.",
+                "<|assistant|> Берлин.",
+                "<|user|> Explain a simple idea.",
+                "<|assistant|> A clear explanation uses simple words.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(
+        corpus,
+        tmp_path / "jarvis-tokenizer",
+        vocab_size=512,
+    )
+    tokenizer_path = tmp_path / "jarvis-tokenizer.model"
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=64,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config)
+    digest = hashlib.sha256(tokenizer_path.read_bytes()).hexdigest()
+    checkpoint_path = tmp_path / "jarvis-smoke.pt"
+    import torch
+
+    torch.save(
+        {
+            "format_version": 2,
+            "config": config.to_dict(),
+            "model_state": model.state_dict(),
+            "tokenizer_sha256": digest,
+        },
+        checkpoint_path,
+    )
+
+    runtime = JarvisRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+    )
+    server = create_server(runtime, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        health_status, health = _request(base_url + "/api/v1/health")
+        assert health_status == 200
+        assert health["offline_inference"] is True
+        assert health["parameters"] == model.parameter_count()
+
+        response = send_chat(
+            base_url,
+            [{"role": "user", "content": "Привет, Jarvis. Ответь коротко."}],
+            max_tokens=4,
+            temperature=0.7,
+            top_k=1,
+        )
+        answer = response["message"]["content"]
+        assert isinstance(answer, str)
+        assert response["model"] == "jarvis-own-checkpoint"
+        assert response["usage"]["prompt_tokens"] > 0
+        assert 0 <= response["usage"]["completion_tokens"] <= 4
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
