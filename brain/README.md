@@ -117,11 +117,15 @@ Create a benchmark JSONL with id, question, reference_answer, source, license, a
 
     {"id":"science-001","question":"Example question?","reference_answer":"Reference answer.","source":"project-owned-benchmark","license":"CC0-1.0","approved":true,"category":"science"}
 
-Run Jarvis-generated predictions:
+Run Jarvis-generated predictions through the same local tool / retrieval / Transformer router used by the API:
 
-    python -m brain.evaluate --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --output runs/jarvis-experiment-01/benchmark-predictions.jsonl
+    python -m brain.benchmark --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --output runs/jarvis-experiment-01/benchmark-predictions.jsonl
 
-The fully offline grading path uses the benchmark's deterministic local checks. The benchmark should remain fixed between checkpoints.
+To include the offline knowledge index:
+
+    python -m brain.benchmark --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --knowledge-index datasets/knowledge.sqlite --output runs/jarvis-experiment-01/benchmark-with-knowledge.jsonl
+
+When an index is supplied, questions without sufficient evidence are scored as abstentions by default. Add --allow-transformer-fallback only when you want to measure ungrounded model generation too. Each prediction records its engine, evidence status, confidence and source metadata. The fully offline grading path uses deterministic local checks. Keep the benchmark fixed between checkpoints.
 
 ## 7. Build a local knowledge index and run the Jarvis-owned API
 
