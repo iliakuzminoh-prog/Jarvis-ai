@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from brain.audit_corpus import audit_corpus
+from brain.audit_corpus import audit_corpus, write_audit_report
 
 
 def _write(path: Path, records: list[dict]) -> None:
@@ -191,6 +191,32 @@ def test_audit_rejects_unlicensed_approved_records_in_report(tmp_path: Path) -> 
     assert report["counts"]["approved_rows_missing_license"] == 1
     assert "approved_records_with_invalid_license_metadata" in report["warnings"]
     assert report["counts"].get("unique_samples", 0) == 0
+
+
+def test_audit_report_cannot_overwrite_a_source_dataset(tmp_path: Path) -> None:
+    source = tmp_path / "training.jsonl"
+    original = (
+        json.dumps(
+            {
+                "text": "An approved record long enough for an audit report test.",
+                "source": "fixture",
+                "license": "CC0-1.0",
+                "approved": True,
+            }
+        )
+        + "\n"
+    )
+    source.write_text(original, encoding="utf-8")
+    report = audit_corpus([source], min_chars=10)
+
+    with pytest.raises(ValueError, match="must not overwrite"):
+        write_audit_report(report, source, [source])
+    assert source.read_text(encoding="utf-8") == original
+
+    destination = tmp_path / "reports" / "audit.json"
+    write_audit_report(report, destination, [source])
+    saved = json.loads(destination.read_text(encoding="utf-8"))
+    assert saved == report
 
 
 def test_audit_does_not_change_source_file(tmp_path: Path) -> None:
