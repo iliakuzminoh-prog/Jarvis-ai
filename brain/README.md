@@ -7,7 +7,7 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, SwiGLU, tied embeddings and causal attention.
 - SentencePiece BPE tokenizer with byte fallback and explicit chat markers.
 - JSONL corpus curation with source/license metadata, an explicit approval gate, deduplication, deterministic train/validation partitions and streaming tokenization.
-- Offline synthetic instruction generation: a teacher proposes examples, a separately selected judge checks factual support, and provenance/evidence quotes are retained.
+- Deterministic offline SFT curriculum generator with nine narrowly scoped Russian/English skill categories; each arithmetic, equation, sequence, translation, JSON and Python answer is checked by a local deterministic validator before writing, with CC0 provenance.
 - Next-token pretraining with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, deterministic validation windows, early stopping, metrics and resumable best/latest checkpoints.
 - Local HTTP inference endpoint backed by a Jarvis checkpoint.
 - Deterministic offline tools for safe arithmetic, rectangle geometry, unambiguous arithmetic sequences, and basic time-unit conversion. The API reports whether each answer came from a local tool or the Transformer.
@@ -58,7 +58,7 @@ CPU mode supports small experiments and CI tests, not large pretraining. The tra
 
 The Jarvis inference server, local REST API, Python console, Transformer, tokenizer, benchmark runner, and deterministic local tools do not require a hosted model, API key, or network connection once the Python dependencies, reviewed data, tokenizer, and checkpoint are already on disk. The runtime does not call Gemini, ChatGPT, DeepSeek, or any other hosted model.
 
-The repository also contains an optional synthetic-data generator that can contact a separately configured teacher/judge provider. It is not part of inference, is not required for training, and must not be used in a fully disconnected workflow. For this project's own-model path, use locally available source files, review the records, preserve provenance and license metadata, then train with `brain.prepare`, `brain.train`, and `brain.sft`.
+A legacy optional teacher/judge synthetic-data module remains in the repository, but it can contact an external provider and is not used by the local curriculum, inference or required training path. Do not use it for a strictly disconnected workflow. For the fully self-contained path, generate the project curriculum with `brain.curriculum`, audit all source files with `brain.audit_corpus`, preserve provenance, then train with `brain.prepare`, `brain.train`, and `brain.sft`.
 
 ## 2. Import a reviewed assistant-dialogue dataset (optional)
 
