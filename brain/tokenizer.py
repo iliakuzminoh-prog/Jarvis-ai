@@ -89,7 +89,11 @@ class JarvisTokenizer:
 
         self._bos_id = self._required_hf_token_id(bos_token)
         self._eos_id = self._required_hf_token_id(eos_token)
-        self._pad_id = self.processor.token_to_id(pad_token) if pad_token else -1
+        if pad_token:
+            pad_id = self.processor.token_to_id(pad_token)
+            if pad_id is None:
+                raise ValueError(f"HF tokenizer metadata references an unknown pad token: {pad_token!r}")
+            self._pad_id = int(pad_id)
         vocabulary = self.processor.get_vocab(with_added_tokens=True)
         self._vocab_size = max(vocabulary.values(), default=-1) + 1
         self.add_bos_to_chat = bool(metadata.get("add_bos_token", False))
