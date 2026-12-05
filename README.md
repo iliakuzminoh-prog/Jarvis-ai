@@ -5,7 +5,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, tokenizer, OASST1 importer, provenance-aware data preparation, teacher/judge synthetic-data pipeline, pretraining, benchmark evaluation and local inference server.
+- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 dialogue importer, optional streaming Russian/English Wikimedia dump importer, provenance-preserving corpus preparation, synthetic-data pipeline, pretraining, benchmark evaluation and local inference server.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
@@ -16,6 +16,8 @@ The Android app builds in GitHub Actions. Its chat layer now sends recent conver
 The brain package is an independently trainable software foundation. It does not include pretrained weights or a large training corpus; its initial random weights are not a capable assistant. The own-model training pipeline, checkpoint loader, benchmark tool and local inference server are implemented in code, but useful quality still depends on a substantial, diverse, legally usable dataset and measured training on suitable accelerator hardware.
 
 See brain/README.md for the reproducible setup, data formats, training commands, evaluation process, and limitations.
+
+The corpus pipeline can import Russian and English Wikimedia `pages-articles` XML dumps. It preserves revision URLs, source history, attribution and CC BY-SA 4.0 metadata through deduplication. Imported Wikimedia rows default to `approved=false`; they are not admitted to training unless explicitly approved after content and rights review. This importer does not automatically resolve third-party exceptions or replace that review.
 
 ## Data and security
 
