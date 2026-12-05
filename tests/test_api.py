@@ -4,6 +4,7 @@ import hashlib
 import json
 import threading
 from pathlib import Path
+from typing import Any
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -917,6 +918,98 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_jarvis_runtime_selects_custom_command_and_injects_only_the_selected_recipe(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "command-runtime-corpus.txt"
+    corpus.write_text(
+        "<|user|> Привет, Jarvis.\n<|assistant|> Здравствуйте.\n",
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(
+        corpus,
+        tmp_path / "command-runtime-tokenizer",
+        vocab_size=512,
+    )
+    tokenizer_path = tmp_path / "command-runtime-tokenizer.model"
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=64,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config)
+    checkpoint_path = tmp_path / "command-runtime.pt"
+    import torch
+
+    torch.save(
+        {
+            "format_version": 2,
+            "config": config.to_dict(),
+            "model_state": model.state_dict(),
+            "tokenizer_sha256": hashlib.sha256(tokenizer_path.read_bytes()).hexdigest(),
+        },
+        checkpoint_path,
+    )
+
+    runtime = JarvisRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+        commands_db_path=tmp_path / "commands.sqlite",
+    )
+    command = runtime.command_store.save(
+        name="Проверка проекта",
+        description="Изучить ошибки сборки и объяснить причину.",
+        instructions="Сначала составь краткий план, затем объясни найденные ошибки.",
+        examples=["проверь проект", "разберись со сбоями сборки"],
+        confirmed=True,
+    )
+    complete_calls: list[list[dict[str, Any]]] = []
+
+    def fake_complete(messages, **options):
+        complete_calls.append(messages)
+        latest_user = next(
+            item["content"] for item in reversed(messages)
+            if item.get("role") == "user"
+        )
+        if "JARVIS_CUSTOM_COMMAND_SELECTION" in latest_user:
+            return json.dumps({"command_id": command["id"]}), 12, 4
+        return "Ответ обработан с пользовательской командой.", 14, 6
+
+    runtime.complete = fake_complete
+    result = runtime.route_question(
+        "Could you investigate why this application fails?",
+        max_tokens=16,
+    )
+
+    assert result["custom_command"] == {
+        "id": command["id"],
+        "name": "Проверка проекта",
+        "selection_mode": "local_model_semantic_review",
+    }
+    assert result["answer"] == "Ответ обработан с пользовательской командой."
+    assert len(complete_calls) == 2
+    final_messages = complete_calls[-1]
+    command_contexts = [
+        item for item in final_messages
+        if item.get("role") == "system"
+        and "Сначала составь краткий план" in item.get("content", "")
+    ]
+    assert len(command_contexts) == 1
+
+    # Deterministic tools run before semantic command selection and do not
+    # trigger an unnecessary second model pass.
+    complete_calls.clear()
+    calculation = runtime.route_question("Сколько секунд в трех минутах?")
+    assert calculation["engine"] == "local_unit_converter"
+    assert calculation["custom_command"] is None
+    assert complete_calls == []
 
 
 def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
