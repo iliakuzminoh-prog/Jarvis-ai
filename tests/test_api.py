@@ -320,14 +320,47 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         assert "Берлин" in answer["message"]["content"]
         assert answer["sources"][0]["source_url"] == "https://example.org/germany-capital"
 
+        _, calculated = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Ответь только числом: 19 + 23.", "max_tokens": 8},
+        )
+        assert calculated["engine"] == "local_calculator"
+        assert calculated["message"]["content"] == "42"
+
         _, unknown = _request(
             base_url + "/api/v1/ask",
             method="POST",
             payload={"question": "Кто выиграет футбольный матч завтра?", "max_tokens": 2},
         )
         assert unknown["knowledge_found"] is False
-        assert unknown["engine"] == "transformer"
+        assert unknown["knowledge_available"] is True
+        assert unknown["engine"] == "local_retrieval"
+        assert "не найдено достаточно подтверждений" in unknown["message"]["content"].lower()
         assert unknown["sources"] == []
+
+        _, explicit_fallback = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Кто выиграет футбольный матч завтра?",
+                "max_tokens": 2,
+                "allow_transformer_fallback": True,
+            },
+        )
+        assert explicit_fallback["knowledge_found"] is False
+        assert explicit_fallback["engine"] == "transformer"
+
+        with pytest.raises(HTTPError) as invalid_fallback:
+            _request(
+                base_url + "/api/v1/ask",
+                method="POST",
+                payload={
+                    "question": "Кто выиграет футбольный матч завтра?",
+                    "allow_transformer_fallback": "yes",
+                },
+            )
+        assert invalid_fallback.value.code == 400
     finally:
         server.shutdown()
         server.server_close()
