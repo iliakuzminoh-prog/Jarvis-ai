@@ -250,6 +250,9 @@ def evaluate_checkpoint(
     by_category: dict[str, dict[str, int]] = defaultdict(
         lambda: {"total": 0, "passed": 0}
     )
+    by_engine: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "passed": 0}
+    )
     runtime = JarvisRuntime(checkpoint, tokenizer)
 
     try:
@@ -276,6 +279,7 @@ def evaluate_checkpoint(
                     top_k=1,
                 )
                 result = check_answer(item["check"], prediction)
+                engine = getattr(runtime, "completion_engine", "transformer")
                 category = item.get("category", "uncategorized")
                 result_record = {
                     "id": item["id"],
@@ -285,6 +289,7 @@ def evaluate_checkpoint(
                     "jarvis_answer": prediction,
                     "check": result,
                     "passed": result["passed"],
+                    "engine": engine,
                     "source": item["source"],
                     "license": item["license"],
                     "checkpoint_sha256": checkpoint_hash,
@@ -298,6 +303,8 @@ def evaluate_checkpoint(
                 total_passed += int(result["passed"])
                 by_category[category]["total"] += 1
                 by_category[category]["passed"] += int(result["passed"])
+                by_engine[engine]["total"] += 1
+                by_engine[engine]["passed"] += int(result["passed"])
             destination.flush()
             os.fsync(destination.fileno())
         os.replace(temporary_path, output)
@@ -313,6 +320,13 @@ def evaluate_checkpoint(
         }
         for category, counts in sorted(by_category.items())
     }
+    engines = {
+        engine: {
+            **counts,
+            "accuracy": counts["passed"] / counts["total"],
+        }
+        for engine, counts in sorted(by_engine.items())
+    }
     summary = {
         "benchmark_version": "jarvis-core-v1",
         "items_in_suite": len(items),
@@ -321,6 +335,7 @@ def evaluate_checkpoint(
         "failed": len(selected_items) - total_passed,
         "accuracy": total_passed / len(selected_items),
         "by_category": categories,
+        "by_engine": engines,
         "checkpoint": str(checkpoint),
         "checkpoint_sha256": checkpoint_hash,
         "tokenizer": str(tokenizer),
@@ -330,8 +345,10 @@ def evaluate_checkpoint(
         "max_tokens": max_tokens,
         "scoring": "local deterministic checks; no hosted model or external judge",
         "limitations": (
-            "This suite measures a small set of exact/keyword/JSON tasks. "
-            "It is not a comprehensive language, reasoning, safety, or AGI evaluation."
+            "This suite measures a small set of exact/keyword/JSON tasks. Each prediction "
+            "records its engine, so deterministic local-tool answers are not mistaken for "
+            "Transformer language ability. It is not a comprehensive language, reasoning, "
+            "safety, or AGI evaluation."
         ),
     }
     _atomic_json_write(summary_path, summary)
