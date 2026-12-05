@@ -163,11 +163,15 @@ Start Jarvis with the optional knowledge index:
 
 The API exposes `POST /api/v1/knowledge/search` for ranked passages, `POST /api/v1/knowledge/answer` for extractive evidence-only answers, and `POST /api/v1/ask` to route a question through deterministic tools, local evidence, then the own Transformer. `/api/v1/ask` accepts either a single `question` or the full `messages` history. The Python console uses this route and preserves conversation context. The Android `/v1/chat/completions` compatibility adapter also uses the shared router, attaches source metadata, and keeps Transformer fallback enabled by default for legacy conversational behavior; pass `allow_transformer_fallback: false` to make it abstain when no evidence is found. The default evidence threshold is 0.62, and this score is based on lexical overlap, not factual certainty. When an index is configured but does not contain enough evidence, `/api/v1/ask` abstains rather than inventing an answer; set `allow_transformer_fallback: true` only when you explicitly want an ungrounded model generation. `GET /api/v1/health` reports whether a knowledge index is loaded. These capabilities work offline once the input files, dependencies, tokenizer and checkpoint are on disk.
 
-In another terminal, ask the local API:
+In another terminal, ask the local API from the interactive Python console:
 
     python -m brain.console --url http://127.0.0.1:8765
 
-GET /health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
+Or open the desktop chat window:
+
+    python -m brain.desktop --url http://127.0.0.1:8765
+
+The desktop UI is built on Python's standard Tkinter library. It is designed for a normal Windows Python installation with Tcl/Tk enabled. It keeps chat context in memory, shows the producing engine, displays source references and only opens HTTPS links. Its free-generation switch is off by default. Both clients connect only to loopback; the API itself runs from the checkpoint and optional local knowledge index. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
