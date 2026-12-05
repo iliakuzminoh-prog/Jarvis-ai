@@ -270,3 +270,19 @@ def test_end_to_end_tiny_training_inference_and_resume(tmp_path: Path) -> None:
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
     )
     assert resumed_summary["steps_completed"] == 3
+
+
+
+def test_format_training_text_preserves_system_prompt_for_local_tool_use():
+    text = format_training_text(
+        {
+            "system_prompt": "You are Jarvis. Use only the registered local tools.",
+            "prompt": "List files in the local workspace.",
+            "answer": '{"action":"tool_call","tool":"workspace_list_files","arguments":{"directory":"."}}',
+        }
+    )
+    assert text.startswith(
+        "<|system|>\nYou are Jarvis. Use only the registered local tools.\n<|user|>"
+    )
+    assert "<|assistant|>\n{\"action\":\"tool_call\"" in text
+    assert text.endswith("<|end|>")
