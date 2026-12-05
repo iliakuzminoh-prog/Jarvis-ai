@@ -9,7 +9,7 @@ The HTTP API is only a transport for the Android application. It forwards reques
 - Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, SwiGLU, tied embeddings and causal attention.
 - SentencePiece BPE tokenizer with byte fallback and explicit chat markers.
 - License-aware JSONL curation, deduplication, train/validation partitioning and streaming tokenization.
-- Offline procedural curriculum with eight task families, five difficulty levels, Russian/English wording and up to one billion deterministic task indexes.
+- Offline procedural curriculum with nine task families, five difficulty levels, Russian/English wording and up to one billion deterministic task indexes.
 - Local checkpoint training with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, validation, early stopping and resumable checkpoints.
 - Local checkpoint inference and a local tool-call adapter. The model can ask for only registered tools using a strict JSON action protocol; the host validates tool names and arguments before execution.
 - Workspace-only file operations, native XLSX/DOCX/PDF generation and opt-in isolated EXE/APK build/test recipes.
@@ -59,9 +59,10 @@ The generator supports these families:
 - proportions;
 - code tracing;
 - modular arithmetic;
-- combinatorics.
+- combinatorics;
+- local tool selection and JSON action formatting.
 
-Each record has a deterministic ID, question, reference answer, source, CC0 metadata, category, difficulty, language and a verifier type. Its expected answer is calculated by the task generator, not invented by Jarvis. The approved=true flag means the procedural answer key was created by deterministic code; it does not mean the curriculum covers all knowledge.
+Each record has a deterministic ID, question, reference answer, source, CC0 metadata, category, difficulty, language and a verifier type. Tool-selection examples carry the same system prompt and local tool definitions used by the agent at inference time. Its expected answer is calculated by the task generator, not invented by Jarvis. The approved=true flag means the procedural answer key was created by deterministic code; it does not mean the curriculum covers all knowledge.
 
 To resume after stopping, repeat the same arguments and add --resume:
 
@@ -113,7 +114,7 @@ It writes:
 - a state file with the exact checkpoint/tokenizer hashes, seed, progress and per-category metrics;
 - a summary JSON with correct, incorrect, accuracy, token counts, elapsed time and scores by task family, difficulty and language.
 
-The evaluator uses deterministic decoding and exact checks. It is deliberately strict: an explanation around a number is not accepted as a clean numeric answer. This is a reproducible skills benchmark, not a general intelligence score.
+The evaluator uses deterministic decoding and exact checks. For tool-use tasks it supplies the same system-level protocol used by the local agent, then compares the returned JSON action structurally. It is deliberately strict: an explanation around a number is not accepted as a clean numeric answer. This is a reproducible skills benchmark, not a general intelligence score.
 
 Resume with the same checkpoint, tokenizer, count, seed, families, batch size and token limit plus --resume. If the checkpoint changes, the evaluator refuses to mix results.
 
