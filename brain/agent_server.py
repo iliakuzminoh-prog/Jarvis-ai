@@ -23,6 +23,7 @@ from .local_api_provider import LocalAPIProvider, LocalAPIProviderError
 from .server import JarvisRuntime
 from .workspace import WorkspaceTools
 from .artifacts import SpreadsheetTools
+from .memory import MemoryStore
 
 
 class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
@@ -184,6 +185,7 @@ def build_agent(
     SpreadsheetTools(workspace_tools).register(registry)
     DocumentTools(workspace_tools).register(registry)
     ContainerBuildTools(workspace_tools).register(registry)
+    MemoryStore(workspace_tools.root).register(registry)
     return Agent(
         provider,
         registry,

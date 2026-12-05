@@ -108,6 +108,9 @@ def test_build_agent_registers_only_local_workspace_and_artifact_tools(tmp_path)
         "create_xlsx_workbook",
         "create_docx_document",
         "create_pdf_document",
+        "jarvis_memory_search",
+        "jarvis_memory_save",
+        "jarvis_memory_forget",
     }
     assert "web_search" not in agent.registry.names()
     assert "generate_image" not in agent.registry.names()
