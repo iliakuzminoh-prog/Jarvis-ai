@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from brain.data import prepare_corpus
 from brain.import_wikimedia import (
     WIKIMEDIA_LICENSE,
     clean_wikitext,
@@ -261,3 +262,52 @@ def test_malformed_xml_does_not_leave_partial_output(tmp_path: Path) -> None:
 
     assert not output.exists()
     assert not list(tmp_path.glob(".broken.jsonl.*.tmp"))
+
+def test_wikimedia_dump_flows_into_training_corpus_with_provenance(
+    tmp_path: Path,
+) -> None:
+    pages = [
+        _article_page(
+            title=f"Science topic {index}",
+            page_id=500 + index,
+            revision_id=600 + index,
+            text=(
+                f"This is a substantial encyclopedia article about topic {index}. "
+                "It contains enough carefully written explanatory text to pass the "
+                "corpus minimum length and exercise the source metadata pipeline."
+            ),
+        )
+        for index in range(3)
+    ]
+    dump = _write_dump(tmp_path / "enwiki-20261130", pages, "bz2")
+    imported = tmp_path / "imported-wikipedia.jsonl"
+
+    import_summary = import_wikimedia_dump(
+        dump,
+        imported,
+        language="en",
+        dump_date="20261130",
+        minimum_article_chars=50,
+        approve_for_training=True,
+    )
+    prepared = tmp_path / "prepared"
+    corpus_summary = prepare_corpus([imported], prepared)
+
+    provenance = [
+        json.loads(line)
+        for line in (prepared / "provenance.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert import_summary["counts"]["articles_exported"] == 3
+    assert corpus_summary["counts"]["records_accepted"] == 3
+    assert (prepared / "train.txt").stat().st_size > 0
+    assert (prepared / "validation.txt").stat().st_size > 0
+    assert len(provenance) == 3
+    assert all(item["included_in_training"] is True for item in provenance)
+    assert all(item["license"] == WIKIMEDIA_LICENSE for item in provenance)
+    assert all(item["source_url"].startswith("https://en.wikipedia.org/") for item in provenance)
+    assert {item["source_id"] for item in provenance} == {
+        "500:600",
+        "501:601",
+        "502:602",
+    }
+
