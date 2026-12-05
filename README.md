@@ -36,6 +36,18 @@ The corpus pipeline can import Russian and English Wikimedia `pages-articles` XM
 - The Android application does not modify Android system files or device settings.
 
 
+
+## Windows portable EXE
+
+The Windows x64 portable build is produced by .github/workflows/windows-exe.yml.
+The downloadable GitHub Actions artifact is named Jarvis-Windows-x64.zip. Extract
+the complete folder and run Jarvis.exe. The package includes the desktop runtime
+and CPU PyTorch dependencies, but not model weights or tokenizer files. By
+default, it connects to a local API at 127.0.0.1:8765. To start its own local API,
+pass --checkpoint and --tokenizer paths to Jarvis.exe. See
+docs/WINDOWS_PORTABLE_BUILD.md for details.
+
+
 ## Run Jarvis locally
 
 Generate the local curriculum and audit the files before using them:
