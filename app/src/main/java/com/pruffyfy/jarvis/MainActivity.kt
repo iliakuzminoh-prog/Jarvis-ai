@@ -385,8 +385,12 @@ class MainActivity : Activity() {
     private lateinit var scrollView: ScrollView
     private lateinit var sendButton: Button
     private lateinit var voiceButton: Button
+    private lateinit var autoSpeakButton: Button
     private lateinit var settingsButton: Button
     private lateinit var newChatButton: Button
+    private var speechOutput: AssistantSpeechOutput? = null
+    private var activeSpeakButton: Button? = null
+    private var autoSpeakReplies = false
 
     private val preferences by lazy {
         getSharedPreferences("jarvis", MODE_PRIVATE)
@@ -406,7 +410,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        autoSpeakReplies = preferences.getBoolean(AUTO_SPEAK_KEY, false)
         buildUi()
+        initializeSpeechOutput()
         val migrationStatus = migrateLegacyApiKey()
         restoreConversation()
         migrationStatus?.let { status.text = it }
@@ -469,6 +475,19 @@ class MainActivity : Activity() {
                 letterSpacing = 0.08f
             },
             LinearLayout.LayoutParams(0, 52, 1f)
+        )
+
+        autoSpeakButton = Button(this).apply {
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(34, 38, 49), 18)
+            contentDescription = "Автоозвучивание ответов"
+            setOnClickListener { toggleAutoSpeakReplies() }
+        }
+        updateAutoSpeakButton()
+        header.addView(
+            autoSpeakButton,
+            LinearLayout.LayoutParams(46, 44).apply { rightMargin = 7 }
         )
 
         newChatButton = Button(this).apply {
@@ -793,6 +812,7 @@ class MainActivity : Activity() {
         if (speechActive) {
             cancelVoiceRecognition("Голосовой ввод остановлен: Jarvis ушёл в фон.")
         }
+        speechOutput?.stop()
         super.onPause()
     }
 
@@ -851,7 +871,7 @@ class MainActivity : Activity() {
                     is EngineResult.Success -> {
                         try {
                             conversationMemory.append(ChatMessage("assistant", result.text))
-                            addMessage("assistant", result.text)
+                            addMessage("assistant", result.text, speakAutomatically = true)
                             status.text = "Готов • история сохранена"
                         } catch (error: Exception) {
                             addMessage(
@@ -890,7 +910,7 @@ class MainActivity : Activity() {
 
         return try {
             conversationMemory.append(ChatMessage("assistant", response))
-            addMessage("assistant", response)
+            addMessage("assistant", response, speakAutomatically = true)
             status.text = "Ответ Android-команды сформирован локально"
             true
         } catch (error: Exception) {
@@ -1003,8 +1023,16 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun addMessage(role: String, text: String) {
+    private fun addMessage(
+        role: String,
+        text: String,
+        speakAutomatically: Boolean = false
+    ) {
         val isUser = role == "user"
+        val messageColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+        }
         val bubble = TextView(this).apply {
             this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + text
             textSize = 14.5f
@@ -1017,6 +1045,45 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
             gravity = Gravity.START
         }
+        messageColumn.addView(
+            bubble,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        var messageSpeakButton: Button? = null
+        if (!isUser) {
+            messageSpeakButton = Button(this).apply {
+                text = "▶ Озвучить"
+                textSize = 11f
+                setTextColor(Color.rgb(190, 202, 224))
+                background = rounded(Color.rgb(24, 28, 37), 14)
+                contentDescription = "Озвучить ответ Jarvis"
+                setOnClickListener {
+                    val output = speechOutput
+                    if (output?.isSpeaking == true && activeSpeakButton === this) {
+                        output.stop()
+                    } else {
+                        output?.stop()
+                        activeSpeakButton = this
+                        this.text = "…"
+                        if (output?.speak(text) != true) {
+                            this.text = "▶ Озвучить"
+                            activeSpeakButton = null
+                        }
+                    }
+                }
+            }
+            messageColumn.addView(
+                messageSpeakButton,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    40
+                ).apply { topMargin = 3 }
+            )
+        }
 
         val params = LinearLayout.LayoutParams(
             if (isUser) (resources.displayMetrics.widthPixels * 0.82f).toInt()
@@ -1026,18 +1093,86 @@ class MainActivity : Activity() {
             bottomMargin = 10
             gravity = if (isUser) Gravity.END else Gravity.START
         }
-        messages.addView(bubble, params)
+        messages.addView(messageColumn, params)
+
+        if (!isUser && speakAutomatically && autoSpeakReplies && messageSpeakButton != null) {
+            activeSpeakButton?.text = "▶ Озвучить"
+            activeSpeakButton = messageSpeakButton
+            messageSpeakButton.text = "…"
+            if (speechOutput?.speak(text) != true) {
+                messageSpeakButton.text = "▶ Озвучить"
+                activeSpeakButton = null
+            }
+        }
         scrollToBottom()
+    }
+
+    private fun initializeSpeechOutput() {
+        speechOutput = AssistantSpeechOutput(
+            context = applicationContext,
+            onReadyChanged = { ready ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    autoSpeakButton.isEnabled = ready
+                    autoSpeakButton.alpha = if (ready) 1f else 0.5f
+                    if (!ready) {
+                        status.text = "Системное озвучивание недоступно на устройстве."
+                    }
+                }
+            },
+            onSpeakingChanged = { speaking ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val button = activeSpeakButton
+                    if (button != null) {
+                        button.text = if (speaking) "■ Стоп" else "▶ Озвучить"
+                    }
+                    if (!speaking) activeSpeakButton = null
+                }
+            },
+            onError = { message ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    activeSpeakButton?.text = "▶ Озвучить"
+                    activeSpeakButton = null
+                    status.text = message
+                }
+            }
+        )
+    }
+
+    private fun toggleAutoSpeakReplies() {
+        autoSpeakReplies = !autoSpeakReplies
+        preferences.edit().putBoolean(AUTO_SPEAK_KEY, autoSpeakReplies).apply()
+        updateAutoSpeakButton()
+        if (!autoSpeakReplies) {
+            speechOutput?.stop()
+            status.text = "Автоозвучивание выключено."
+        } else {
+            status.text = "Новые ответы будут озвучиваться автоматически."
+        }
+    }
+
+    private fun updateAutoSpeakButton() {
+        if (!::autoSpeakButton.isInitialized) return
+        autoSpeakButton.text = if (autoSpeakReplies) "🔊" else "🔈"
+        autoSpeakButton.contentDescription = if (autoSpeakReplies) {
+            "Автоозвучивание включено"
+        } else {
+            "Автоозвучивание выключено"
+        }
     }
 
     private fun setControlsEnabled(enabled: Boolean) {
         input.isEnabled = enabled
         sendButton.isEnabled = enabled && !speechActive
         voiceButton.isEnabled = enabled
+        autoSpeakButton.isEnabled = enabled && (speechOutput?.isReady == true)
         settingsButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
         sendButton.alpha = if (enabled && !speechActive) 1f else 0.55f
         voiceButton.alpha = if (enabled) 1f else 0.55f
+        autoSpeakButton.alpha = if (autoSpeakButton.isEnabled) 1f else 0.55f
     }
 
     private fun scrollToBottom() {
@@ -1063,12 +1198,15 @@ class MainActivity : Activity() {
         }
         speechRecognizer?.destroy()
         speechRecognizer = null
+        speechOutput?.shutdown()
+        speechOutput = null
         executor.shutdownNow()
         super.onDestroy()
     }
 
     private companion object {
         const val API_KEY_NAME = "provider.api_key.v1"
+        const val AUTO_SPEAK_KEY = "auto_speak_replies.v1"
         const val REQUEST_AUDIO_PERMISSION = 8102
     }
 }
