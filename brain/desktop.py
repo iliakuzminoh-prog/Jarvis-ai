@@ -254,7 +254,8 @@ class JarvisDesktop:
         self.root = tk.Tk()
         self.last_engine_var = tk.StringVar(master=self.root, value=self.last_engine)
         self.overview_api_var = tk.StringVar(master=self.root, value="Проверяется…")
-        self.overview_engine_var = tk.StringVar(master=self.root, value="Из запуска")
+        self.overview_engine_var = tk.StringVar(master=self.root, value="Ожидает проверки")
+        self.overview_knowledge_var = tk.StringVar(master=self.root, value="Проверяется…")
         self.overview_history_var = tk.StringVar(master=self.root, value="В памяти окна")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -671,8 +672,8 @@ class JarvisDesktop:
             fg=COLORS["subtle"],
             font=self._font(8, "bold"),
         ).pack(anchor="w")
-        self._readiness_line(readiness, "Диалог с локальной моделью", "Подключается к API", COLORS["green"])
-        self._readiness_line(readiness, "Проверенные источники", "Через индекс знаний", COLORS["green"])
+        self._readiness_line(readiness, "Диалог с локальной моделью", "Ожидает ответа API", COLORS["amber"])
+        self._readiness_line(readiness, "Проверенная база знаний", self.overview_knowledge_var, COLORS["amber"])
         self._readiness_line(readiness, "Постоянная память", "Не подключена", COLORS["amber"])
         self._readiness_line(readiness, "Управление Windows", "Не подключено", COLORS["amber"])
 
@@ -705,7 +706,7 @@ class JarvisDesktop:
         )
 
     def _overview_stat(
-        self, parent: Any, column: int, title: str, value: str, note: str
+        self, parent: Any, column: int, title: str, value: Any, note: str
     ) -> None:
         tk = self.tk
         card = self._card(parent, padding=16)
@@ -753,7 +754,7 @@ class JarvisDesktop:
             font=self._font(8), wraplength=420, justify="left",
         ).pack(anchor="w", pady=(3, 0))
 
-    def _readiness_line(self, parent: Any, title: str, state: str, color: str) -> None:
+    def _readiness_line(self, parent: Any, title: str, state: Any, color: str) -> None:
         tk = self.tk
         row = tk.Frame(parent, bg=COLORS["surface"])
         row.pack(fill="x", pady=(13, 0))
@@ -766,10 +767,16 @@ class JarvisDesktop:
             labels, text=title, bg=COLORS["surface"], fg=COLORS["text"],
             font=self._font(9, "bold"),
         ).pack(anchor="w")
-        tk.Label(
-            labels, text=state, bg=COLORS["surface"], fg=COLORS["muted"],
-            font=self._font(8),
-        ).pack(anchor="w", pady=(1, 0))
+        if hasattr(state, "get"):
+            tk.Label(
+                labels, textvariable=state, bg=COLORS["surface"], fg=COLORS["muted"],
+                font=self._font(8),
+            ).pack(anchor="w", pady=(1, 0))
+        else:
+            tk.Label(
+                labels, text=state, bg=COLORS["surface"], fg=COLORS["muted"],
+                font=self._font(8),
+            ).pack(anchor="w", pady=(1, 0))
 
     def _build_chat_page(self, parent: Any) -> None:
         tk = self.tk
@@ -1242,6 +1249,20 @@ class JarvisDesktop:
                     color = COLORS["amber"]
                 self.sidebar_api_var.set(state + "\n" + self.api_url)
                 self.overview_api_var.set(state)
+                health_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+                if self.api_connected:
+                    model_name = str(health_data.get("model") or "Модель загружена")
+                    self.overview_engine_var.set(model_name[:80])
+                    if bool(health_data.get("knowledge_available")):
+                        document_count = health_data.get("knowledge_documents", 0)
+                        self.overview_knowledge_var.set(
+                            "Индекс доступен · документов: " + str(document_count)
+                        )
+                    else:
+                        self.overview_knowledge_var.set("Индекс знаний не подключён")
+                else:
+                    self.overview_engine_var.set("Нет данных API")
+                    self.overview_knowledge_var.set("Нет данных API")
                 self.global_status_var.set(status)
                 self.status_dot.delete("all")
                 self.status_dot.create_oval(2, 2, 10, 10, fill=color, outline="")
@@ -1274,7 +1295,6 @@ class JarvisDesktop:
             engine = str(result.get("engine") or "unknown")
             self.last_engine = engine
             self.last_engine_var.set(engine)
-            self.overview_engine_var.set(engine)
             knowledge_found = result.get("knowledge_found")
             sources = result.get("sources")
             if not isinstance(sources, list):
