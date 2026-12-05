@@ -16,6 +16,7 @@ from brain.research import ResearchService, SearchResult
 from brain.memory import PersistentMemoryStore
 from brain.library import DocumentLibrary
 from brain.workspace import WorkspaceAgent
+from brain.coding_agent import CodingAgent
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -76,6 +77,19 @@ def local_api_with_capabilities(tmp_path: Path):
         import_root=tmp_path / "document-imports",
     )
     runtime.workspace_agent = WorkspaceAgent(tmp_path / "workspace")
+
+    class ApiFakeCodingGenerator:
+        def __call__(self, prompt: str, max_tokens: int) -> str:
+            if "JARVIS_CODING_PLAN" in prompt:
+                return (
+                    '{"summary":"Set the sample value to 42","steps":["Inspect main.py","Update the value"],'
+                    '"files":["main.py"],"checks":["python-compileall"]}'
+                )
+            if "JARVIS_CODING_PATCH" in prompt:
+                return '{"changes":[{"path":"main.py","summary":"Update the value","content":"value = 42\\n"}]}'
+            raise AssertionError("Unexpected coding-agent prompt")
+
+    runtime.coding_agent = CodingAgent(runtime.workspace_agent, ApiFakeCodingGenerator())
     server = create_server(runtime, host="127.0.0.1", port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -99,6 +113,81 @@ def _request(url: str, *, method: str = "GET", payload: dict | None = None, key:
     request = Request(url, data=data, headers=headers, method=method)
     with urlopen(request, timeout=5) as response:
         return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def test_coding_agent_api_plan_propose_review_and_apply_requires_confirmation(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    _, listed = _request(
+        base + "/api/v1/workspace/list",
+        method="POST",
+        payload={"limit": 20},
+    )
+    assert listed["count"] == 0
+    _, created = _request(
+        base + "/api/v1/workspace/write",
+        method="POST",
+        payload={
+            "path": "main.py",
+            "content": "value = 1\n",
+            "confirmed": True,
+        },
+    )
+    assert created["written"] is True
+
+    _, plan = _request(
+        base + "/api/v1/coding/plan",
+        method="POST",
+        payload={"task": "Set the sample value to 42."},
+    )
+    assert plan["status"] == "planned"
+    session_id = plan["session_id"]
+
+    _, proposal = _request(
+        base + "/api/v1/coding/propose",
+        method="POST",
+        payload={"session_id": session_id},
+    )
+    assert proposal["status"] == "proposed"
+    assert proposal["count"] == 1
+
+    with pytest.raises(HTTPError) as not_reviewed:
+        _request(
+            base + "/api/v1/coding/apply",
+            method="POST",
+            payload={"session_id": session_id, "confirmed": True},
+        )
+    assert not_reviewed.value.code == 422
+
+    _, review = _request(
+        base + "/api/v1/coding/review",
+        method="POST",
+        payload={"session_id": session_id},
+    )
+    assert review["apply_allowed"] is True
+    assert review["files"][0]["syntax_checked"] is True
+
+    with pytest.raises(HTTPError) as denied:
+        _request(
+            base + "/api/v1/coding/apply",
+            method="POST",
+            payload={"session_id": session_id, "confirmed": False},
+        )
+    assert denied.value.code == 403
+
+    _, applied = _request(
+        base + "/api/v1/coding/apply",
+        method="POST",
+        payload={"session_id": session_id, "confirmed": True},
+    )
+    assert applied["status"] == "applied"
+    _, file = _request(
+        base + "/api/v1/workspace/read",
+        method="POST",
+        payload={"path": "main.py"},
+    )
+    assert file["content"] == "value = 42\n"
 
 
 def test_memory_api_requires_confirmation_persists_recalls_and_deletes(
@@ -259,6 +348,10 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     status, spec = _request(local_api + "/api/v1/openapi.json")
     assert status == 200
     assert spec["info"]["title"] == "Jarvis Local API"
+    assert "/api/v1/coding/plan" in spec["paths"]
+    assert "/api/v1/coding/propose" in spec["paths"]
+    assert "/api/v1/coding/review" in spec["paths"]
+    assert "/api/v1/coding/apply" in spec["paths"]
     assert "use_web_research" in spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]

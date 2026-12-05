@@ -104,7 +104,30 @@ def test_workspace_blocks_environment_and_private_key_files(tmp_path: Path) -> N
         agent.preview_write("secrets/id_rsa", "not a key")
 
 
-def test_workspace_requires_explicit_confirmation_to_run_code(tmp_path: Path) -> None:
+def test_workspace_delete_requires_confirmation_and_matching_hash(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    target = root / "main.py"
+    target.write_text("value = 42\n", encoding="utf-8")
+    agent = WorkspaceAgent(root)
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+
+    with pytest.raises(PermissionError, match="explicit"):
+        agent.delete_file("main.py", expected_sha256=digest, confirmed=False)
+    with pytest.raises(RuntimeError, match="changed since preview"):
+        agent.delete_file("main.py", expected_sha256="0" * 64, confirmed=True)
+    result = agent.delete_file("main.py", expected_sha256=digest, confirmed=True)
+    assert result["deleted"] is True
+    assert target.exists() is False
+
+
+def test_workspace_write_rejects_nul_bytes(tmp_path: Path) -> None:
+    agent = WorkspaceAgent(tmp_path / "project")
+    with pytest.raises(ValueError, match="NUL"):
+        agent.preview_write("main.py", "print('x')\x00")
+
+
+def test_workspace_requires_explicit_confirmation_to_run_code(tmp_path: Path) -> None
     root = tmp_path / "project"
     root.mkdir()
     agent = WorkspaceAgent(root)

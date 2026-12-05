@@ -248,6 +248,10 @@ class JarvisDesktop:
         self.memory_available = False
         self.library_available = False
         self.workspace_available = False
+        self.coding_agent_available = False
+        self.coding_session_id: str | None = None
+        self.coding_proposal: dict[str, Any] | None = None
+        self.coding_review_passed = False
         self.tool_action_in_progress = False
         self.memory_entries: list[dict[str, Any]] = []
         self.library_documents: list[dict[str, Any]] = []
@@ -1463,26 +1467,183 @@ class JarvisDesktop:
         outer.pack(fill="both",expand=True,padx=30,pady=(14,24))
         self._page_heading(
             outer,
-            "Проверка проектов",
-            "Jarvis может проверить синтаксис Python или запустить pytest только внутри выделенной рабочей папки.",
+            "Агент программирования",
+            "Планирование задачи, предложение патча, ревью и применение только после твоего подтверждения.",
         )
-        panel=self._card(outer,padding=22)
-        panel.pack(fill="x",pady=(14,0))
-        tk.Label(panel,text="ПЕРЕД ЗАПУСКОМ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+
+        agent_panel=self._card(outer,padding=18)
+        agent_panel.pack(fill="both",expand=True,pady=(14,0))
+        tk.Label(
+            agent_panel,
+            text="ЛОКАЛЬНЫЙ АГЕНТ · БЕЗ ВНЕШНЕЙ МОДЕЛИ",
+            bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")
+        ).pack(anchor="w")
+        tk.Label(
+            agent_panel,
+            text=(
+                "Текущая модель может не справиться с большой задачей или вернуть "
+                "неверный формат. В таком случае патч будет отклонён. Сейчас агент "
+                "работает с небольшими файлами и не запускает код сам."
+            ),
+            bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9),
+            wraplength=950,justify="left",
+        ).pack(anchor="w",pady=(7,9))
+        self.coding_task=tk.Text(
+            agent_panel,height=3,wrap="word",bg=COLORS["surface_alt"],
+            fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",
+            padx=10,pady=8,font=self._font(9),
+        )
+        self.coding_task.pack(fill="x")
+        coding_actions=tk.Frame(agent_panel,bg=COLORS["surface"])
+        coding_actions.pack(anchor="w",pady=(8,0))
+        self._action_button(
+            coding_actions,"1 · Составить план",self._coding_plan,primary=True
+        ).pack(side="left")
+        self._action_button(
+            coding_actions,"2 · Предложить патч",self._coding_propose
+        ).pack(side="left",padx=(7,0))
+        self._action_button(
+            coding_actions,"3 · Проверить патч",self._coding_review
+        ).pack(side="left",padx=(7,0))
+        self._action_button(
+            coding_actions,"4 · Применить с подтверждением",self._coding_apply
+        ).pack(side="left",padx=(7,0))
+        self.coding_status_var=tk.StringVar(value="Сначала опиши небольшую задачу")
+        tk.Label(
+            agent_panel,textvariable=self.coding_status_var,bg=COLORS["surface"],
+            fg=COLORS["muted"],font=self._font(9),wraplength=950,justify="left"
+        ).pack(anchor="w",pady=(8,0))
+        self.coding_output=tk.Text(
+            agent_panel,height=11,wrap="word",state="disabled",
+            bg="#0A111C",fg=COLORS["text"],relief="flat",
+            padx=10,pady=8,font=("Consolas",8),
+        )
+        self.coding_output.pack(fill="both",expand=True,pady=(8,0))
+
+        divider=tk.Frame(outer,bg=COLORS["border"],height=1)
+        divider.pack(fill="x",pady=(14,10))
+        tk.Label(
+            outer,text="РУЧНЫЕ ПРОВЕРКИ ПРОЕКТА",
+            bg=COLORS["background"],fg=COLORS["subtle"],font=self._font(8,"bold")
+        ).pack(anchor="w")
+        panel=self._card(outer,padding=18)
+        panel.pack(fill="x",pady=(8,0))
+        tk.Label(
+            panel,text="ПЕРЕД ЗАПУСКОМ",bg=COLORS["surface"],fg=COLORS["subtle"],
+            font=self._font(8,"bold")
+        ).pack(anchor="w")
         tk.Label(
             panel,
-            text="Компиляция проверяет синтаксис. Pytest выполняет код проекта с правами текущего пользователя Windows. Это не изолированная песочница. Не запускайте неизвестные проекты.",
-            bg=COLORS["surface"],fg=COLORS["text"],font=self._font(10),
-            wraplength=900,justify="left",
-        ).pack(anchor="w",pady=(8,12))
+            text=(
+                "Компиляция проверяет синтаксис. Pytest выполняет код проекта с "
+                "правами текущего пользователя Windows. Это не изолированная "
+                "песочница. Не запускай неизвестные проекты."
+            ),
+            bg=COLORS["surface"],fg=COLORS["text"],font=self._font(9),
+            wraplength=950,justify="left",
+        ).pack(anchor="w",pady=(7,10))
         actions=tk.Frame(panel,bg=COLORS["surface"])
         actions.pack(anchor="w")
-        self._action_button(actions,"Проверить синтаксис Python",lambda:self._run_workspace_check("python-compileall"),primary=True).pack(side="left")
-        self._action_button(actions,"Запустить pytest",lambda:self._run_workspace_check("python-pytest")).pack(side="left",padx=(8,0))
+        self._action_button(
+            actions,"Проверить синтаксис Python",
+            lambda:self._run_workspace_check("python-compileall"),primary=True
+        ).pack(side="left")
+        self._action_button(
+            actions,"Запустить pytest",
+            lambda:self._run_workspace_check("python-pytest")
+        ).pack(side="left",padx=(8,0))
         self.pc_status_var=tk.StringVar(value="Ожидает команды пользователя")
-        tk.Label(panel,textvariable=self.pc_status_var,bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(13,0))
-        self.pc_output=tk.Text(outer,height=22,wrap="word",state="disabled",bg="#0A111C",fg=COLORS["text"],relief="flat",padx=12,pady=10,font=("Consolas",9))
-        self.pc_output.pack(fill="both",expand=True,pady=(13,0))
+        tk.Label(
+            panel,textvariable=self.pc_status_var,bg=COLORS["surface"],
+            fg=COLORS["muted"],font=self._font(9)
+        ).pack(anchor="w",pady=(10,0))
+        self.pc_output=tk.Text(
+            outer,height=9,wrap="word",state="disabled",
+            bg="#0A111C",fg=COLORS["text"],relief="flat",
+            padx=12,pady=10,font=("Consolas",9),
+        )
+        self.pc_output.pack(fill="both",expand=True,pady=(10,0))
+
+    def _set_coding_output(self, value: str) -> None:
+        self.coding_output.configure(state="normal")
+        self.coding_output.delete("1.0", "end")
+        self.coding_output.insert("end", value[:16_000])
+        self.coding_output.configure(state="disabled")
+
+    def _coding_plan(self) -> None:
+        task=self.coding_task.get("1.0","end").strip()
+        if not task:
+            self.coding_status_var.set("Опиши небольшую задачу для агента")
+            return
+        if not self.coding_agent_available:
+            self.coding_status_var.set("Агент кодирования не подключён к локальному API")
+            return
+        self.coding_session_id=None
+        self.coding_proposal=None
+        self.coding_review_passed=False
+        self._submit_api_action(
+            "Планирование задачи",
+            "/api/v1/coding/plan",
+            {"task":task},
+            timeout=180.0,
+        )
+
+    def _coding_propose(self) -> None:
+        if not self.coding_session_id:
+            self.coding_status_var.set("Сначала составь план")
+            return
+        self.coding_proposal=None
+        self.coding_review_passed=False
+        self._submit_api_action(
+            "Предложение патча",
+            "/api/v1/coding/propose",
+            {"session_id":self.coding_session_id},
+            timeout=180.0,
+        )
+
+    def _coding_review(self) -> None:
+        if not self.coding_session_id or self.coding_proposal is None:
+            self.coding_status_var.set("Сначала запроси предложение патча")
+            return
+        self._submit_api_action(
+            "Проверка патча",
+            "/api/v1/coding/review",
+            {"session_id":self.coding_session_id},
+            timeout=90.0,
+        )
+
+    def _coding_apply(self) -> None:
+        if not self.coding_session_id or self.coding_proposal is None:
+            self.coding_status_var.set("Нет подготовленного патча")
+            return
+        if not self.coding_review_passed:
+            self.coding_status_var.set("Сначала выполни успешное ревью патча")
+            return
+        from tkinter import messagebox
+        diff_blocks=[]
+        for item in self.coding_proposal.get("changes",[]):
+            diff_blocks.append(
+                "ФАЙЛ: "+str(item.get("path"))+"\n"+str(item.get("diff") or "")
+            )
+        full_diff="\n\n"+"="*50+"\n\n".join(diff_blocks)
+        if len(full_diff)>8_000:
+            full_diff=full_diff[:8_000]+"\n… diff обрезан в окне подтверждения"
+        if not messagebox.askyesno(
+            "Подтвердить изменение проекта",
+            "Применить этот проверенный набор изменений?\n\n"
+            + full_diff + "\n\n"
+            + "Проверка синтаксиса не гарантирует правильную работу программы. "
+            + "После применения запусти проверку проекта.",
+            parent=self.root,
+        ):
+            self.coding_status_var.set("Применение патча отменено")
+            return
+        self._submit_api_action(
+            "Применение патча",
+            "/api/v1/coding/apply",
+            {"session_id":self.coding_session_id,"confirmed":True},
+            timeout=90.0,
+        )
 
     def _run_workspace_check(self, profile: str) -> None:
         if not self.workspace_available:
@@ -1585,6 +1746,71 @@ class JarvisDesktop:
         elif action=="Запись файла проекта":
             self.workspace_status_var.set("Файл записан. SHA-256: "+str(data.get("sha256") or ""))
             self._refresh_workspace()
+        elif action=="Планирование задачи":
+            self.coding_session_id=str(data.get("session_id") or "")
+            lines=[
+                "ПЛАН: "+str(data.get("summary") or ""),
+                "",
+                "ШАГИ:",
+            ]
+            lines.extend(
+                str(index)+". "+str(step)
+                for index,step in enumerate(data.get("steps",[]),start=1)
+            )
+            lines.extend([
+                "",
+                "ФАЙЛЫ:",
+                *["• "+str(path) for path in data.get("files",[])],
+                "",
+                "ПРОВЕРКИ:",
+                *["• "+str(item) for item in data.get("checks",[])],
+                "",
+                "Следующий шаг: «Предложить патч».",
+            ])
+            self._set_coding_output("\n".join(lines))
+            self.coding_status_var.set("План создан. Файлы пока не изменены.")
+        elif action=="Предложение патча":
+            self.coding_proposal=data
+            changes=data.get("changes",[])
+            blocks=[]
+            for item in changes:
+                blocks.append(
+                    "ФАЙЛ: "+str(item.get("path"))+
+                    "\nОПИСАНИЕ: "+str(item.get("summary") or "")+
+                    "\n\n"+str(item.get("diff") or "(diff пуст)")
+                )
+            self._set_coding_output(("\n\n"+"="*50+"\n\n").join(blocks))
+            self.coding_status_var.set("Патч подготовлен. Следующий шаг: ревью.")
+        elif action=="Проверка патча":
+            self.coding_review_passed=bool(data.get("apply_allowed"))
+            files=data.get("files",[])
+            blocks=[]
+            for item in files:
+                state="OK" if not item.get("issues") else "ОШИБКА"
+                issues="\n".join(str(issue) for issue in item.get("issues",[]))
+                blocks.append(
+                    state+" · "+str(item.get("path"))+
+                    "\n"+str(item.get("summary") or "")+
+                    ("\n"+issues if issues else "\nСинтаксис проверен.")+
+                    "\n\n"+str(item.get("diff") or "")
+                )
+            self._set_coding_output("\n\n".join(blocks))
+            self.coding_status_var.set(
+                "Патч готов к подтверждению" if data.get("apply_allowed")
+                else "Патч отклонён. Изменения не применены."
+            )
+        elif action=="Применение патча":
+            self._set_coding_output(
+                "ПАТЧ ПРИМЕНЁН\n\n"+
+                "\n".join(
+                    str(item.get("path"))+" · SHA-256 "+str(item.get("sha256"))
+                    for item in data.get("applied",[])
+                )+
+                "\n\nСледующий шаг: открыть «Файлы и проекты» и запустить проверку проекта."
+            )
+            self.coding_status_var.set("Патч применён после подтверждения пользователя")
+            self.coding_proposal=None
+            self.coding_review_passed=False
         elif action=="Проверка проекта":
             self.pc_status_var.set(
                 "ПРОЙДЕНО" if data.get("passed") else
@@ -1605,7 +1831,7 @@ class JarvisDesktop:
 
     def _handle_tool_failure(self, payload: dict[str, Any]) -> None:
         error=str(payload.get("error") or "Неизвестная ошибка")
-        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var"):
+        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var"):
             value=getattr(self,key,None)
             if value is not None:
                 value.set(error[:450])
@@ -1922,6 +2148,7 @@ class JarvisDesktop:
                     self.memory_available = bool(health_data.get("persistent_memory_enabled", False))
                     self.library_available = bool(health_data.get("document_library_enabled", False))
                     self.workspace_available = bool(health_data.get("workspace_enabled", False))
+                    self.coding_agent_available = bool(health_data.get("coding_agent_enabled", False))
                     self.overview_history_var.set(
                         "Записей в памяти: " + str(health_data.get("memory_entries", 0))
                         if self.memory_available else "Память недоступна"
@@ -1951,6 +2178,7 @@ class JarvisDesktop:
                     self.memory_available = False
                     self.library_available = False
                     self.workspace_available = False
+                    self.coding_agent_available = False
                     self.overview_engine_var.set("Нет данных API")
                     self.overview_knowledge_var.set("Нет данных API")
                     self.overview_memory_var.set("Нет данных API")

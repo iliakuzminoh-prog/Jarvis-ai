@@ -161,6 +161,8 @@ class WorkspaceAgent:
     def preview_write(self, relative_path: str, content: str) -> dict[str, Any]:
         if not isinstance(content, str):
             raise ValueError("content must be text")
+        if "\x00" in content:
+            raise ValueError("binary-like text with NUL characters is not supported")
         encoded = content.encode("utf-8")
         if len(encoded) > _MAX_TEXT_BYTES:
             raise ValueError("new file content exceeds the 2 MiB limit")
@@ -243,6 +245,30 @@ class WorkspaceAgent:
             "size_bytes": len(raw),
             "sha256": _sha256_bytes(raw),
             "previous_sha256": preview["current_sha256"],
+        }
+
+    def delete_file(
+        self,
+        relative_path: str,
+        *,
+        expected_sha256: str,
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """Delete one regular workspace file after confirmation and hash verification."""
+        if confirmed is not True:
+            raise PermissionError("Workspace deletion requires explicit user confirmation")
+        if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
+            raise ValueError("expected_sha256 must be a SHA-256 hex digest")
+        path = self._resolve(relative_path, must_exist=True)
+        raw = self._read_bytes(path)
+        current_hash = _sha256_bytes(raw)
+        if current_hash != expected_sha256:
+            raise RuntimeError("file changed since preview; refresh before deleting")
+        path.unlink()
+        return {
+            "path": path.relative_to(self.root).as_posix(),
+            "deleted": True,
+            "previous_sha256": current_hash,
         }
 
     def run_check(

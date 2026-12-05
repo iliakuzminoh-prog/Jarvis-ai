@@ -50,7 +50,7 @@ The next tracks build on this evidence layer, not bypass it. Image/video generat
 must be selected by measured hardware fit and model licence rather than by claims
 that a model is "free".
 
-## Current stage: durable context, private documents, and guarded coding workspace
+## Current stage: durable context, private documents, and bounded coding-agent workflow
 
 The capability branch adds three separate local services:
 
@@ -67,11 +67,16 @@ The capability branch adds three separate local services:
   The runner is not an OS sandbox; pytest executes project code with the current
   user's permissions.
 
-The local API exposes separate memory, library, and workspace endpoints. The
-Tkinter Windows UI now exposes user-confirmed memory management, private document
+The local API exposes separate memory, library, workspace and coding-agent endpoints. The
+Tkinter Windows UI exposes user-confirmed memory management, private document
 add/import/search/delete, workspace browsing/editing with diff preview and
-confirmation, and explicit project-check actions. It remains a controlled
-workspace tool rather than an autonomous coding agent.
+confirmation, plus a local-model workflow: plan, propose, review and apply.
+Each stage is separate; malformed JSON is rejected, and the Python patch validator
+uses AST syntax checks. Applying requires a prior successful review and explicit
+user confirmation. The current model budget is deliberately narrow: up to three
+files, existing files no larger than about 1.2 KiB, and 512 output tokens per stage.
+Sessions remain in process memory and expire after 30 minutes. This is a bounded
+first coding-agent workflow, not an autonomous repair loop or IDE replacement.
 
 Acceptance evidence for this stage:
 - restart persistence, explicit-confirmation, expiry, export, and deletion tests;
@@ -79,7 +84,8 @@ Acceptance evidence for this stage:
 - workspace diff/hash checks and fixed command-profile tests;
 - API tests through a loopback HTTP server, plus the full CI suite.
 
-Subsequent stages: implement a genuine model-driven coding plan/patch/review loop
-with structured build diagnostics; add a provider abstraction and measured hardware
-checks for local image/video models; then integrate reproducible EXE/APK build
-pipelines with signing kept under the user's control.
+Subsequent stages: expand the coding agent with a stronger local coder model,
+structured build/test diagnostics, iterative failure repair and rollback tests;
+add a provider abstraction and measured hardware checks for local image/video
+models; then integrate reproducible EXE/APK build pipelines with signing kept
+under the user's control.

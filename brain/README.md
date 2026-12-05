@@ -40,10 +40,11 @@ Useful local endpoints:
 - POST /api/v1/memory/remember, /list, /recall, /forget, /export
 - POST /api/v1/library/add, /import, /list, /search, /get, /delete
 - POST /api/v1/workspace/list, /read, /preview-write, /write, /check
+- POST /api/v1/coding/plan, /propose, /review, /apply
 
 A document import or memory write is not a training operation. The services are
 separate from the model checkpoint, and all stored information remains local.
-The Windows desktop exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and explicit project-check actions. These are controlled local tools, not an autonomous coding agent: proposed edits must be reviewed. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
+The Windows desktop exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and a model-assisted coding panel with plan/propose/review/apply stages. The current coding model is deliberately bounded: at most three files per plan, existing source files up to about 1.2 KiB each, and 512 generated tokens per stage. It rejects malformed JSON, validates workspace paths, checks Python syntax, and requires a separate user confirmation to apply. Static review is not behavioral verification, and the coding workflow is not yet a multi-file repair loop or IDE-grade system. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
 
 ## Live web research (opt-in)
 
@@ -277,7 +278,7 @@ Or start the local API and desktop window together in one command:
 
     python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --device auto
 
-The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The Windows desktop workspace is built on Python's standard Tkinter library and requires a Python installation with Tcl/Tk enabled. It draws its own abstract vector identity at runtime and adds no third-party UI package or bundled image/font/audio asset. The shell includes Overview, Chat, Brain, Memory, Files and Projects, PC Control, and Settings. Chat keeps bounded context in memory, displays the producing engine, shows source references, and opens HTTPS links only. The free-generation switch is off by default. Both desktop modes connect only to loopback. Several navigation pages are intentionally marked as not connected until their real backends exist. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
+The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The Windows desktop workspace is built on Python's standard Tkinter library and requires a Python installation with Tcl/Tk enabled. It draws its own abstract vector identity at runtime and adds no third-party UI package or bundled image/font/audio asset. The shell includes Overview, Chat, Brain, Memory, Files and Projects, Coding Agent / Project Checks, and Settings. Chat keeps bounded context in memory, displays the producing engine, shows source references, and opens HTTPS links only. The free-generation and web-search switches are explicit. Both desktop modes connect only to loopback. Memory, document library, workspace and bounded coding-agent stages are connected; Brain and Settings remain informational pages. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
