@@ -34,7 +34,7 @@ repeatable tests before it is marked complete.
 | Voice | Local speech-to-text and text-to-speech providers with push-to-talk and visible microphone state | Noise/latency tests, no hidden recording, cancel/stop controls |
 | Windows control | Narrow permission-scoped actions, dry-run preview, confirmation for destructive changes, audit journal | VM-based Windows tests and recovery/rollback scenarios |
 
-## Current stage: live research foundation
+## Completed foundation: live research
 
 Implemented in brain/research.py:
 
@@ -46,6 +46,37 @@ Implemented in brain/research.py:
 - Provider errors are isolated so one failed source does not erase other results.
 - Source text is treated as untrusted evidence before it reaches the local model.
 
-The next tracks should build on this evidence layer, not bypass it. In particular,
-image/video generators must be selected by measured hardware fit and model
-licence rather than by a claim that a model is "free".
+The next tracks build on this evidence layer, not bypass it. Image/video generators
+must be selected by measured hardware fit and model licence rather than by claims
+that a model is "free".
+
+## Current stage: durable context, private documents, and guarded coding workspace
+
+The capability branch adds three separate local services:
+
+- Persistent memory stores only facts/preferences that the user explicitly confirms.
+  It is searchable, exportable, expiring, and individually deletable. It is not
+  automatically trained into model weights and is stored in local SQLite plaintext.
+- The private document library imports approved UTF-8 text formats from one
+  configured folder. Each record keeps its source, rights basis, optional licence,
+  attribution, tags, and content hash. It is retrieval-only and never enters the
+  training corpus. PDF/Office extraction is not yet included.
+- The coding workspace is confined to a dedicated root folder. It can list/read,
+  preview diffs, atomically write approved files with SHA-256 conflict checks,
+  and run only fixed Python compile/test profiles after explicit confirmation.
+  The runner is not an OS sandbox; pytest executes project code with the current
+  user's permissions.
+
+The local API exposes separate memory, library, and workspace endpoints. The
+Windows UI still needs controls for managing these services; backend endpoints
+are not a substitute for a finished desktop workflow.
+
+Acceptance evidence for this stage:
+- restart persistence, explicit-confirmation, expiry, export, and deletion tests;
+- path traversal, symlink, file-size, and document approval tests;
+- workspace diff/hash checks and fixed command-profile tests;
+- API tests through a loopback HTTP server, plus the full CI suite.
+
+Subsequent stages: connect memory/library/workspace controls to the Windows UI,
+add a genuine coding plan/patch/review loop, and only then integrate image/video
+backends and deterministic EXE/APK build pipelines.

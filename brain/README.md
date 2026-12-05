@@ -16,6 +16,36 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Fixed benchmark runner that records Jarvis answers, including the engine responsible for each answer.
 - Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
 
+## Persistent memory, document library, and coding workspace
+
+The local API starts with per-user stores by default:
+
+- Memory: %LOCALAPPDATA%/Jarvis/memory.sqlite on Windows. The store is opt-in per
+  entry: a confirmed=true flag is required for writes. Nothing from a conversation
+  is automatically remembered. Entries can be searched, exported, expired, or
+  deleted. The database is local SQLite plaintext, not encrypted.
+- Document library: %LOCALAPPDATA%/Jarvis/documents.sqlite. Text files are imported
+  only from the configured document import root (default: the user's Documents
+  folder), with explicit retrieval approval and rights-basis metadata. Supported
+  UTF-8 formats: TXT, Markdown, RST, JSONL, CSV, LOG, YAML, TOML and INI. PDF and
+  Office parsing is not included in this stage. Indexed documents are private
+  retrieval context and never become training data.
+- Coding workspace: %USERPROFILE%/JarvisWorkspace. File writes require an explicit
+  confirmation and a matching current SHA-256 for replacements. The API can preview
+  diffs, read/list files and run only fixed Python compileall/pytest profiles. Every
+  test run requires confirmation. The runner is not a security sandbox: pytest
+  executes project code with the current Windows user's permissions.
+
+Useful local endpoints:
+- POST /api/v1/memory/remember, /list, /recall, /forget, /export
+- POST /api/v1/library/add, /import, /list, /search, /get, /delete
+- POST /api/v1/workspace/list, /read, /preview-write, /write, /check
+
+A document import or memory write is not a training operation. The services are
+separate from the model checkpoint, and all stored information remains local.
+The desktop pages still need their full management controls; the API backends are
+available independently and do not imply that every GUI workflow is finished.
+
 ## Live web research (opt-in)
 
 Jarvis can search public sources while keeping text generation on the local model.

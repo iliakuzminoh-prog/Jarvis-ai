@@ -13,6 +13,9 @@ import pytest
 from brain.console import send_chat, validate_local_api_url
 from brain.knowledge import build_index
 from brain.research import ResearchService, SearchResult
+from brain.memory import PersistentMemoryStore
+from brain.library import DocumentLibrary
+from brain.workspace import WorkspaceAgent
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -64,6 +67,27 @@ def local_api():
         thread.join(timeout=3)
 
 
+@pytest.fixture
+def local_api_with_capabilities(tmp_path: Path):
+    runtime = FakeRuntime()
+    runtime.memory_store = PersistentMemoryStore(tmp_path / "memory.sqlite")
+    runtime.document_library = DocumentLibrary(
+        tmp_path / "library.sqlite",
+        import_root=tmp_path / "document-imports",
+    )
+    runtime.workspace_agent = WorkspaceAgent(tmp_path / "workspace")
+    server = create_server(runtime, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base_url
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def _request(url: str, *, method: str = "GET", payload: dict | None = None, key: str | None = None):
     headers = {}
     data = None
@@ -75,6 +99,146 @@ def _request(url: str, *, method: str = "GET", payload: dict | None = None, key:
     request = Request(url, data=data, headers=headers, method=method)
     with urlopen(request, timeout=5) as response:
         return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def test_memory_api_requires_confirmation_persists_recalls_and_deletes(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    with pytest.raises(HTTPError) as denied:
+        _request(
+            base + "/api/v1/memory/remember",
+            method="POST",
+            payload={"content": "User prefers Russian interface.", "confirmed": False},
+        )
+    assert denied.value.code == 403
+
+    status, stored = _request(
+        base + "/api/v1/memory/remember",
+        method="POST",
+        payload={
+            "content": "User prefers a Russian interface and concise answers.",
+            "category": "preferences",
+            "tags": ["language", "style"],
+            "confirmed": True,
+        },
+    )
+    assert status == 201
+    memory_id = stored["entry"]["id"]
+
+    _, recalled = _request(
+        base + "/api/v1/memory/recall",
+        method="POST",
+        payload={"query": "Russian interface", "limit": 3},
+    )
+    assert recalled["count"] == 1
+    assert recalled["entries"][0]["id"] == memory_id
+
+    _, deleted = _request(
+        base + "/api/v1/memory/forget",
+        method="POST",
+        payload={"memory_id": memory_id},
+    )
+    assert deleted["deleted"] is True
+
+
+def test_document_library_api_requires_approval_and_indexes_private_sources(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    payload = {
+        "title": "Project architecture",
+        "content": "Jarvis uses a local document library with SQLite full text search.",
+        "source_ref": "user:architecture-note",
+        "rights_basis": "user-created private note",
+        "tags": ["jarvis", "architecture"],
+    }
+    with pytest.raises(HTTPError) as denied:
+        _request(
+            base + "/api/v1/library/add",
+            method="POST",
+            payload={**payload, "approved_for_retrieval": False},
+        )
+    assert denied.value.code == 403
+
+    status, added = _request(
+        base + "/api/v1/library/add",
+        method="POST",
+        payload={**payload, "approved_for_retrieval": True},
+    )
+    assert status == 201
+    document_id = added["document"]["id"]
+
+    _, searched = _request(
+        base + "/api/v1/library/search",
+        method="POST",
+        payload={"query": "SQLite document library"},
+    )
+    assert searched["count"] == 1
+    assert searched["results"][0]["id"] == document_id
+
+    _, deleted = _request(
+        base + "/api/v1/library/delete",
+        method="POST",
+        payload={"document_id": document_id},
+    )
+    assert deleted["deleted"] is True
+
+
+def test_workspace_api_previews_writes_and_requires_confirmation_for_checks(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    code = "value = 42\n"
+    _, preview = _request(
+        base + "/api/v1/workspace/preview-write",
+        method="POST",
+        payload={"path": "src/main.py", "content": code},
+    )
+    assert preview["exists"] is False
+    assert preview["changed"] is True
+
+    with pytest.raises(HTTPError) as denied_write:
+        _request(
+            base + "/api/v1/workspace/write",
+            method="POST",
+            payload={"path": "src/main.py", "content": code, "confirmed": False},
+        )
+    assert denied_write.value.code == 403
+
+    _, written = _request(
+        base + "/api/v1/workspace/write",
+        method="POST",
+        payload={"path": "src/main.py", "content": code, "confirmed": True},
+    )
+    assert written["written"] is True
+
+    _, read = _request(
+        base + "/api/v1/workspace/read",
+        method="POST",
+        payload={"path": "src/main.py"},
+    )
+    assert read["content"] == code
+
+    with pytest.raises(HTTPError) as denied_check:
+        _request(
+            base + "/api/v1/workspace/check",
+            method="POST",
+            payload={"profile": "python-compileall", "confirmed": False},
+        )
+    assert denied_check.value.code == 403
+
+    _, checked = _request(
+        base + "/api/v1/workspace/check",
+        method="POST",
+        payload={
+            "profile": "python-compileall",
+            "confirmed": True,
+            "timeout_seconds": 30,
+        },
+    )
+    assert checked["passed"] is True
+    assert checked["shell_used"] is False
 
 
 def test_local_health_models_and_openapi(local_api: str) -> None:
