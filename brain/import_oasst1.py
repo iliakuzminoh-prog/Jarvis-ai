@@ -80,14 +80,18 @@ def iter_conversation_pairs(
     stats: Counter[str] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield clean direct prompter→assistant pairs, preserving message provenance."""
-    language_set = languages or {"en", "ru"}
+    language_set = {"en", "ru"} if languages is None else {
+        str(language).strip().lower() for language in languages if str(language).strip()
+    }
     if not language_set:
         raise ValueError("At least one language code must be selected")
     if max_pairs is not None and max_pairs < 1:
         raise ValueError("max_pairs must be positive")
 
+    # Retain row order as well as the parent lookup so one-shot iterators work.
+    messages = list(rows)
     messages_by_id: dict[str, dict[str, Any]] = {}
-    for message in rows:
+    for message in messages:
         message_id = message.get("message_id")
         if isinstance(message_id, str) and message_id:
             messages_by_id[message_id] = message
@@ -96,7 +100,7 @@ def iter_conversation_pairs(
     produced = 0
     seen_pairs: set[str] = set()
 
-    for answer in rows:
+    for answer in messages:
         if max_pairs is not None and produced >= max_pairs:
             break
         counts["assistant_messages_seen"] += 1
@@ -137,7 +141,11 @@ def iter_conversation_pairs(
             counts["rejected_too_short"] += 1
             continue
 
-        message_id = str(answer["message_id"])
+        answer_message_id = answer.get("message_id")
+        if not isinstance(answer_message_id, str) or not answer_message_id:
+            counts["rejected_missing_message_id"] += 1
+            continue
+        message_id = answer_message_id
         if message_id in seen_pairs:
             counts["duplicate_message_id"] += 1
             continue
@@ -149,9 +157,11 @@ def iter_conversation_pairs(
             "prompt": prompt,
             "answer": response,
             "source": DATASET_ID,
+            "source_url": "https://huggingface.co/datasets/OpenAssistant/oasst1",
             "source_id": message_id,
             "parent_source_id": str(parent.get("message_id", "")),
             "license": DATASET_LICENSE,
+            "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
             "approved": True,
             "language": language,
             "dataset_revision": DATASET_REVISION,
@@ -224,7 +234,7 @@ def import_oasst1(
         "dataset": DATASET_ID,
         "revision": revision,
         "license": DATASET_LICENSE,
-        "languages": sorted(languages or {"en", "ru"}),
+        "languages": sorted({"en", "ru"} if languages is None else languages),
         "counts": dict(counts),
         "output": str(output),
     }
