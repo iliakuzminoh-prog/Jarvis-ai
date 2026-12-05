@@ -389,3 +389,18 @@ def test_agent_config_rejects_invalid_per_tool_call_limits():
         AgentConfig(max_calls_per_tool={"bounded_lookup": 0}).validate()
     with pytest.raises(ValueError, match="invalid tool name"):
         AgentConfig(max_calls_per_tool={"Shell.exec": 2}).validate()
+
+
+
+def test_default_agent_config_bounds_repeated_local_file_and_artifact_operations():
+    config = AgentConfig()
+    assert config.max_calls_per_tool["workspace_read_file"] == 8
+    assert config.max_calls_per_tool["workspace_write_file"] == 6
+    assert config.max_calls_per_tool["create_xlsx_workbook"] == 2
+    assert config.max_calls_per_tool["create_docx_document"] == 2
+    assert config.max_calls_per_tool["create_pdf_document"] == 2
+    assert config.max_calls_per_tool["build_dotnet_windows_exe"] == 2
+    assert config.max_calls_per_tool["build_android_debug_apk"] == 2
+    assert config.max_calls_per_tool["run_dotnet_tests"] == 3
+    assert config.max_calls_per_tool["run_android_unit_tests"] == 3
+    config.validate()
