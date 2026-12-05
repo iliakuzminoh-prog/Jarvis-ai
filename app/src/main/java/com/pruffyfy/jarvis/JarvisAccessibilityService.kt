@@ -1,17 +1,17 @@
 package com.pruffyfy.jarvis
 
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.os.Build
+import android.view.accessibility.AccessibilityEvent
+import java.lang.ref.WeakReference
+
 internal enum class DeviceActionStatus {
     PERFORMED,
     SERVICE_DISABLED,
     UNSUPPORTED,
     FAILED
 }
-
-import android.accessibilityservice.AccessibilityService
-import android.content.Intent
-import android.os.Build
-import android.view.accessibility.AccessibilityEvent
-import java.lang.ref.WeakReference
 
 /**
  * A deliberately narrow Android accessibility bridge.
