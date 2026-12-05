@@ -12,6 +12,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0,<10.0"]
 data-import = ["datasets>=3.0,<5.0"]
+wiki-import = ["mwparserfromhell>=0.6.6,<1.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

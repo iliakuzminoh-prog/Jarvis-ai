@@ -60,6 +60,50 @@ def _iter_jsonl(path: Path) -> Iterator[dict]:
                 yield value
 
 
+_PROVENANCE_FIELDS = (
+    "source",
+    "source_id",
+    "source_dump",
+    "dataset_revision",
+    "language",
+    "title",
+    "page_id",
+    "revision_id",
+    "revision_timestamp",
+    "source_url",
+    "history_url",
+    "attribution",
+    "license",
+    "license_url",
+)
+
+
+def _provenance_entry(
+    record: dict,
+    *,
+    digest: str,
+    included: bool,
+    split: str | None,
+    reason: str | None = None,
+) -> dict:
+    """Retain source and licensing details for each unique or duplicate sample."""
+    entry = {
+        key: record[key]
+        for key in _PROVENANCE_FIELDS
+        if key in record and record[key] is not None
+    }
+    entry.update(
+        {
+            "content_sha256": digest,
+            "approved": record.get("approved") is True,
+            "included_in_training": included,
+            "split": split,
+            "exclusion_reason": reason,
+        }
+    )
+    return entry
+
+
 def prepare_corpus(
     input_paths: list[str | Path],
     output_dir: str | Path,
@@ -81,9 +125,11 @@ def prepare_corpus(
     output.mkdir(parents=True, exist_ok=True)
     train_path = output / "train.txt"
     valid_path = output / "validation.txt"
+    provenance_path = output / "provenance.jsonl"
     work_dir = Path(tempfile.mkdtemp(prefix=".jarvis-corpus-", dir=output))
     temporary_train = work_dir / "train.txt"
     temporary_valid = work_dir / "validation.txt"
+    temporary_provenance = work_dir / "provenance.jsonl"
     dedupe_path = work_dir / "dedupe.sqlite"
 
     counts: Counter[str] = Counter()
@@ -93,6 +139,7 @@ def prepare_corpus(
             sqlite3.connect(dedupe_path) as db,
             temporary_train.open("w", encoding="utf-8") as train_file,
             temporary_valid.open("w", encoding="utf-8") as valid_file,
+            temporary_provenance.open("w", encoding="utf-8") as provenance_file,
         ):
             db.execute("CREATE TABLE seen (digest TEXT PRIMARY KEY)")
             for raw_path in input_paths:
@@ -123,19 +170,51 @@ def prepare_corpus(
                         db.execute("INSERT INTO seen(digest) VALUES (?)", (digest,))
                     except sqlite3.IntegrityError:
                         counts["records_duplicate"] += 1
+                        provenance_file.write(
+                            json.dumps(
+                                _provenance_entry(
+                                    record,
+                                    digest=digest,
+                                    included=False,
+                                    split=None,
+                                    reason="duplicate_content",
+                                ),
+                                ensure_ascii=False,
+                            )
+                            + "\n"
+                        )
+                        counts["provenance_records"] += 1
                         continue
 
                     accepted_before = counts["records_accepted"]
                     if accepted_before == 0:
                         destination = valid_file
+                        split = "validation"
                     elif accepted_before == 1:
                         destination = train_file
+                        split = "train"
                     else:
                         bucket = int(digest[:8], 16) % 100
-                        destination = (
-                            valid_file if bucket < validation_percent else train_file
-                        )
+                        if bucket < validation_percent:
+                            destination = valid_file
+                            split = "validation"
+                        else:
+                            destination = train_file
+                            split = "train"
                     destination.write(sample.replace("\n", " ") + "\n")
+                    provenance_file.write(
+                        json.dumps(
+                            _provenance_entry(
+                                record,
+                                digest=digest,
+                                included=True,
+                                split=split,
+                            ),
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+                    counts["provenance_records"] += 1
                     counts["records_accepted"] += 1
                     license_counts[license_name] += 1
             db.commit()
@@ -149,13 +228,18 @@ def prepare_corpus(
             raise ValueError("Prepared train and validation partitions must both be non-empty")
 
         manifest = {
-            "format_version": 1,
+            "format_version": 2,
             "validation_percent": validation_percent,
             "counts": dict(counts),
             "license_counts": dict(license_counts),
             "input_files": [str(Path(path)) for path in input_paths],
             "training_file": train_path.name,
             "validation_file": valid_path.name,
+            "provenance_file": provenance_path.name,
+            "provenance_notice": (
+                "Source URLs, attribution and licenses for included and duplicate "
+                "records are retained in provenance.jsonl."
+            ),
         }
         temporary_manifest = work_dir / "corpus_manifest.json"
         temporary_manifest.write_text(
@@ -164,6 +248,7 @@ def prepare_corpus(
 
         os.replace(temporary_train, train_path)
         os.replace(temporary_valid, valid_path)
+        os.replace(temporary_provenance, provenance_path)
         os.replace(temporary_manifest, output / "corpus_manifest.json")
         return manifest
     finally:

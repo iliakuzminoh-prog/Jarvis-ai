@@ -78,13 +78,30 @@ The importer excludes deleted, unreviewed, synthetic, language-mismatched and sa
 
 This dataset is small and dates from 2023. It cannot provide billions of tokens or current encyclopedic knowledge. It should be mixed with a much larger, separately rights-reviewed pretraining corpus and evaluated independently.
 
-## 2. Curate, tokenize and split
+## 3. Import a large Russian/English encyclopedia corpus (optional)
+
+Jarvis now has a streaming importer for official Wikimedia `pages-articles` XML dumps. Wikimedia publishes these as compressed XML files with page content and revision metadata; the `pages-articles` variant contains article pages rather than talk pages. See the [official dump catalogue](https://meta.wikimedia.org/wiki/Data_dumps/What%27s_available_for_download/en) for current snapshot filenames and formats.
+
+Download a local Russian or English `pages-articles` dump and run:
+
+    python -m pip install "mwparserfromhell>=0.6.6,<1.0"
+    python -m brain.import_wikimedia --dump datasets/raw/ruwiki-YYYYMMDD-pages-articles.xml.bz2 --language ru --dump-date YYYYMMDD --output datasets/generated/ruwiki.jsonl --max-articles 100000
+
+Use the actual snapshot date in place of `YYYYMMDD`. The importer streams the compressed XML instead of loading the dump into memory, keeps only main-namespace pages, skips redirects and deleted/oversized/short content, and strips wiki markup.
+
+Every exported row retains the page title, page/revision IDs, revision timestamp, a stable old-revision URL, a page-history URL, language, dump identifier, attribution, and license. These fields are kept in `provenance.jsonl` when the records are prepared for training, including for duplicate text that is excluded from the final token stream.
+
+**Training approval is off by default.** Imported rows have `approved=false`, so `brain.prepare` will ignore them. Use `--approve-for-training` only after you have reviewed the selected material and its reuse conditions. Wikimedia text is generally offered under CC BY-SA 4.0 and GFDL, but the terms also describe fair-use exceptions and imported material with additional attribution requirements. A dump importer cannot identify every such exception automatically. Preserve attribution and follow the [Wikimedia Terms of Use](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use) and the [CC BY-SA 4.0 license](https://creativecommons.org/licenses/by-sa/4.0/). This project does not treat an `approved=true` flag as legal advice.
+
+This adds a sizeable factual-text source, not reasoning ability by itself. Encyclopedia text is not a substitute for reviewed instruction data, mathematical/code reasoning examples, current verified sources, or a held-out capability benchmark. It also does not mean that Jarvis has downloaded or trained on any dump: the user must supply the local input file and run the importer.
+
+## 4. Curate, tokenize and split
 
     python -m brain.prepare --data datasets/generated/teacher-examples.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
 
 The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically.
 
-## 3. Train Jarvis weights
+## 5. Train Jarvis weights
 
     python -m brain.train --train-tokens datasets/processed/train.bin --validation-tokens datasets/processed/validation.bin --tokenizer datasets/processed/tokenizer.model --output runs/jarvis-experiment-01 --steps 1000 --sequence-length 1024 --d-model 512 --layers 8 --heads 8 --kv-heads 4 --batch-size 2 --gradient-accumulation 8
 
@@ -96,7 +113,7 @@ Outputs:
 
 A fresh run refuses to overwrite an existing output directory containing run artifacts. Resume explicitly with --resume runs/jarvis-experiment-01/jarvis-last.pt and increase --steps. Checkpoint presence is not proof of quality; use the benchmark and inspect metrics.
 
-## 4. Evaluate
+## 6. Evaluate
 
 Create a benchmark JSONL with id, question, reference_answer, source, license, approved, and optionally category:
 
@@ -108,7 +125,7 @@ Run Jarvis-generated predictions:
 
 For offline grading only, set GEMINI_API_KEY and pass --judge-model MODEL_ID. The benchmark should remain fixed between checkpoints.
 
-## 5. Run the Jarvis-owned inference server
+## 7. Run the Jarvis-owned inference server
 
 Local-only:
 
