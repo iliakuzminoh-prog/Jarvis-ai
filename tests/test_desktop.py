@@ -110,7 +110,7 @@ def test_engine_description_distinguishes_evidence_and_generation() -> None:
         "transformer", False
     )
     assert "локальный инструмент" in engine_description("local_calculator", None).casefold()
-    assert "библиотеки документов" in engine_description("document_library+transformer", True)
+    assert "библиотека документов" in engine_description("document_library+transformer", True)
 
 
 def test_desktop_shell_exposes_windows_workspace_sections() -> None:
