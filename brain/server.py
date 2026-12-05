@@ -315,6 +315,7 @@ def openapi_document() -> dict[str, Any]:
                                     "type": "object",
                                     "properties": {
                                         "question": {"type": "string", "minLength": 1, "maxLength": 1000},
+                                        "allow_transformer_fallback": {"type": "boolean", "default": false},
                                         "max_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
                                     },
                                     "required": ["question"],
@@ -569,7 +570,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
                 evidence = knowledge.answer(
                     query,
-                    min_confidence=payload.get("min_confidence", 0.45),
+                    min_confidence=payload.get("min_confidence", 0.62),
                 )
                 self.send_json(
                     200,
@@ -633,11 +634,28 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         )
                         completion_tokens = len(self.runtime.tokenizer.encode(answer))
                     else:
-                        answer, prompt_tokens, completion_tokens = self.runtime.complete(
-                            messages,
-                            **options,
-                        )
-                        engine = self.runtime.completion_engine
+                        allow_fallback = payload.get("allow_transformer_fallback", False)
+                        if not isinstance(allow_fallback, bool):
+                            raise ValueError("allow_transformer_fallback must be a boolean")
+                        if knowledge is not None and not allow_fallback:
+                            answer = (
+                                "В локальной базе знаний не найдено достаточно подтверждений. "
+                                "Я не буду придумывать ответ. Проверьте источники или дополните базу знаний."
+                            )
+                            engine = "local_retrieval"
+                            prompt_tokens = len(
+                                self.runtime.tokenizer.encode(
+                                    format_messages(messages),
+                                    add_bos=True,
+                                )
+                            )
+                            completion_tokens = len(self.runtime.tokenizer.encode(answer))
+                        else:
+                            answer, prompt_tokens, completion_tokens = self.runtime.complete(
+                                messages,
+                                **options,
+                            )
+                            engine = self.runtime.completion_engine
             else:
                 answer, prompt_tokens, completion_tokens = self.runtime.complete(
                     messages,
@@ -647,7 +665,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
             request_id = "jarvis-" + uuid.uuid4().hex
             finish_reason = (
-                "stop" if completion_tokens < options["max_tokens"] else "length"
+                "stop"
+                if (path == "/api/v1/ask" and engine != "transformer")
+                or completion_tokens < options["max_tokens"]
+                else "length"
             )
             usage = {
                 "prompt_tokens": prompt_tokens,
