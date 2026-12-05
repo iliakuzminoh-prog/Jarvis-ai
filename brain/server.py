@@ -762,13 +762,16 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             evidence_found = False
             evidence_confidence = 0.0
 
-            if path == "/api/v1/ask":
+            if path in {"/api/v1/ask", "/v1/chat/completions"}:
+                default_fallback = path == "/v1/chat/completions"
+                allow_fallback = payload.get(
+                    "allow_transformer_fallback",
+                    default_fallback,
+                )
                 routed = self.runtime.route_question(
-                    question,
+                    question if path == "/api/v1/ask" else messages[-1]["content"],
                     messages=messages,
-                    allow_transformer_fallback=payload.get(
-                        "allow_transformer_fallback", False
-                    ),
+                    allow_transformer_fallback=allow_fallback,
                     **options,
                 )
                 answer = routed["answer"]
@@ -804,6 +807,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "object": "chat.completion",
                     "created": int(time.time()),
                     "model": self.runtime.model_name,
+                    "engine": engine,
+                    "knowledge_found": evidence_found,
+                    "sources": sources,
                     "choices": [{
                         "index": 0,
                         "message": {"role": "assistant", "content": answer},
