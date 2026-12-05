@@ -34,7 +34,7 @@ repeatable tests before it is marked complete.
 | Voice | Local speech-to-text and text-to-speech providers with push-to-talk and visible microphone state | Noise/latency tests, no hidden recording, cancel/stop controls |
 | Windows control | Narrow permission-scoped actions, dry-run preview, confirmation for destructive changes, audit journal | VM-based Windows tests and recovery/rollback scenarios |
 
-## Current stage: live research foundation
+## Completed foundation: live research
 
 Implemented in brain/research.py:
 
@@ -46,6 +46,53 @@ Implemented in brain/research.py:
 - Provider errors are isolated so one failed source does not erase other results.
 - Source text is treated as untrusted evidence before it reaches the local model.
 
-The next tracks should build on this evidence layer, not bypass it. In particular,
-image/video generators must be selected by measured hardware fit and model
-licence rather than by a claim that a model is "free".
+The next tracks build on this evidence layer, not bypass it. Image/video generators
+must be selected by measured hardware fit and model licence rather than by claims
+that a model is "free".
+
+## Current stage: durable context, private documents, and bounded coding-agent workflow
+
+The capability branch adds three separate local services:
+
+- Persistent memory stores only facts/preferences that the user explicitly confirms.
+  It is searchable, exportable, expiring, and individually deletable. It is not
+  automatically trained into model weights and is stored in local SQLite plaintext.
+- The private document library imports approved UTF-8 text formats from one
+  configured folder. Each record keeps its source, rights basis, optional licence,
+  attribution, tags, and content hash. It is retrieval-only and never enters the
+  training corpus. PDF/Office extraction is not yet included.
+- The coding workspace is confined to a dedicated root folder. It can list/read,
+  preview diffs, atomically write approved files with SHA-256 conflict checks,
+  and run only fixed Python compile/test profiles after explicit confirmation.
+  The runner is not an OS sandbox; pytest executes project code with the current
+  user's permissions.
+
+The local API exposes separate memory, library, workspace and coding-agent endpoints. The
+Tkinter Windows UI exposes user-confirmed memory management, private document
+add/import/search/delete, workspace browsing/editing with diff preview and
+confirmation, plus a local-model workflow: plan, propose, review and apply.
+Each stage is separate; malformed JSON is rejected, and the Python patch validator
+uses AST syntax checks. Applying requires a prior successful review and explicit
+user confirmation. The current model budget is deliberately narrow: up to three
+files, existing files no larger than about 1.2 KiB, and 512 output tokens per stage.
+Sessions remain in process memory and expire after 30 minutes. The My Commands
+page stores up to 100 user-authored command recipes in a separate SQLite database.
+Each can include a short description, up to eight trigger examples and a bounded
+instruction. Recipes can be edited, disabled/enabled and deleted; disabled entries
+remain stored but are excluded from matching. Candidate retrieval uses lexical/fuzzy
+matching and provides a small fallback set for model-based semantic selection when
+there is no useful word overlap. Recipes are contextual user instructions only; they
+do not execute arbitrary OS commands. This is a bounded
+first coding-agent workflow, not an autonomous repair loop or IDE replacement.
+
+Acceptance evidence for this stage:
+- restart persistence, explicit-confirmation, expiry, export, and deletion tests;
+- path traversal, symlink, file-size, and document approval tests;
+- workspace diff/hash checks and fixed command-profile tests;
+- API tests through a loopback HTTP server, plus the full CI suite.
+
+Subsequent stages: expand the coding agent with a stronger local coder model,
+structured build/test diagnostics, iterative failure repair and rollback tests;
+add a provider abstraction and measured hardware checks for local image/video
+models; then integrate reproducible EXE/APK build pipelines with signing kept
+under the user's control.

@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -59,10 +60,10 @@ COLORS = {
 NAV_ITEMS = (
     ("overview", "Обзор", "⌂", "Главная панель"),
     ("chat", "Диалог", "◉", "Работа с локальной моделью"),
-    ("brain", "Мозг", "◇", "Модель и интеллект"),
+    ("brain", "Мои команды", "◇", "Команды и пользовательские сценарии"),
     ("memory", "Память", "◷", "История и заметки"),
     ("files", "Файлы и проекты", "▧", "Рабочие материалы"),
-    ("pc", "Управление ПК", "⌘", "Разрешённые действия"),
+    ("pc", "Проверка проектов", "⌘", "Сборка и тестирование кода"),
     ("settings", "Настройки", "⚙", "Параметры приложения"),
 )
 
@@ -108,6 +109,15 @@ SECTION_DETAILS = {
 def desktop_sections() -> tuple[str, ...]:
     """Return stable navigation keys for the desktop shell and its tests."""
     return tuple(item[0] for item in NAV_ITEMS)
+
+
+def normalize_local_api_urls(value: str) -> tuple[str, str]:
+    """Return (API base URL, chat endpoint URL) from a loopback-only input."""
+    chat_url = validate_local_api_url(value)
+    suffix = "/api/v1/ask"
+    if not chat_url.endswith(suffix):
+        raise ValueError("validated chat API URL has an unexpected endpoint path")
+    return chat_url[:-len(suffix)], chat_url
 
 
 def select_history_window(
@@ -196,6 +206,8 @@ def engine_description(engine: Any, knowledge_found: Any) -> str:
         )
     if name == "web_research+transformer":
         return "Интернет-источники + локальная языковая модель"
+    if name == "document_library+transformer":
+        return "Локальная библиотека документов + языковая модель"
     if name == "transformer":
         return (
             "Локальная языковая модель: ответ без подтверждённых локальных источников"
@@ -236,12 +248,28 @@ class JarvisDesktop:
 
         self.tk = tk
         self.font = font
-        self.api_url = validate_local_api_url(api_url)
+        self.api_base_url, self.api_url = normalize_local_api_urls(api_url)
         self.max_tokens = max_tokens
         self.api_key = api_key
         self.allow_transformer_fallback = False
         self.use_web_research = False
         self.web_research_available = False
+        self.memory_available = False
+        self.library_available = False
+        self.workspace_available = False
+        self.coding_agent_available = False
+        self.custom_commands_available = False
+        self.custom_commands: list[dict[str, Any]] = []
+        self.selected_command_id: str | None = None
+        self.coding_session_id: str | None = None
+        self.coding_proposal: dict[str, Any] | None = None
+        self.coding_review_passed = False
+        self.tool_action_in_progress = False
+        self.memory_entries: list[dict[str, Any]] = []
+        self.library_documents: list[dict[str, Any]] = []
+        self.library_results: list[dict[str, Any]] = []
+        self.workspace_files: list[dict[str, Any]] = []
+        self.pending_workspace_preview: dict[str, Any] | None = None
         self.api_connected = False
         self.current_page = "overview"
         self.last_engine = "Пока нет ответов"
@@ -260,7 +288,11 @@ class JarvisDesktop:
         self.overview_api_var = tk.StringVar(master=self.root, value="Проверяется…")
         self.overview_engine_var = tk.StringVar(master=self.root, value="Ожидает проверки")
         self.overview_knowledge_var = tk.StringVar(master=self.root, value="Проверяется…")
-        self.overview_history_var = tk.StringVar(master=self.root, value="В памяти окна")
+        self.overview_history_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_memory_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_library_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_commands_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_workspace_var = tk.StringVar(master=self.root, value="Проверяется…")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(80, self._poll_events)
@@ -315,8 +347,11 @@ class JarvisDesktop:
 
         self._build_overview_page(self.pages["overview"])
         self._build_chat_page(self.pages["chat"])
-        for page in ("brain", "memory", "files", "pc", "settings"):
-            self._build_info_page(self.pages[page], page)
+        self._build_memory_page(self.pages["memory"])
+        self._build_files_page(self.pages["files"])
+        self._build_pc_page(self.pages["pc"])
+        self._build_commands_page(self.pages["brain"])
+        self._build_info_page(self.pages["settings"], "settings")
 
         self.show_page("overview")
 
@@ -664,7 +699,7 @@ class JarvisDesktop:
             font=self._font(8, "bold"),
         ).pack(anchor="w")
         self._quick_link(activity, "Диалог", "Задать вопрос локальной модели", "chat")
-        self._quick_link(activity, "Файлы и проекты", "Рабочий раздел пока не подключён", "files")
+        self._quick_link(activity, "Файлы и проекты", "Личная библиотека и кодовая папка", "files")
         self._quick_link(activity, "Управление ПК", "Действия появятся после настройки разрешений", "pc")
 
         readiness = self._card(lower, padding=20)
@@ -678,8 +713,10 @@ class JarvisDesktop:
         ).pack(anchor="w")
         self._readiness_line(readiness, "Диалог с локальной моделью", "Ожидает ответа API", COLORS["amber"])
         self._readiness_line(readiness, "Проверенная база знаний", self.overview_knowledge_var, COLORS["amber"])
-        self._readiness_line(readiness, "Постоянная память", "Не подключена", COLORS["amber"])
-        self._readiness_line(readiness, "Управление Windows", "Не подключено", COLORS["amber"])
+        self._readiness_line(readiness, "Постоянная память", self.overview_memory_var, COLORS["amber"])
+        self._readiness_line(readiness, "Библиотека документов", self.overview_library_var, COLORS["amber"])
+        self._readiness_line(readiness, "Мои команды", self.overview_commands_var, COLORS["amber"])
+        self._readiness_line(readiness, "Кодовая рабочая папка", self.overview_workspace_var, COLORS["amber"])
 
     def _draw_orb(self, canvas: Any) -> None:
         """Draw original abstract network artwork without external image assets."""
@@ -876,7 +913,7 @@ class JarvisDesktop:
         ).pack(anchor="w")
         self.chat_api_state = tk.StringVar(value="Проверяем API…")
         self._context_value(context, "Подключение", self.chat_api_state)
-        self._context_value(context, "Адрес API", self.api_url)
+        self._context_value(context, "Адрес API", self.api_base_url)
         self._context_value(context, "Последний движок", self.last_engine_var)
         self._context_value(context, "История", "В памяти текущего окна")
 
@@ -1023,6 +1060,1017 @@ class JarvisDesktop:
                 wraplength=195, justify="left",
             ).pack(anchor="w", pady=(3, 0))
 
+    def _submit_api_action(
+        self,
+        action: str,
+        endpoint: str,
+        payload: dict[str, Any],
+        *,
+        timeout: float = 120.0,
+    ) -> None:
+        if self.closing:
+            return
+        if self.request_in_progress or self.tool_action_in_progress:
+            self.global_status_var.set("Сначала заверши текущую операцию Jarvis")
+            return
+        if not self.api_connected:
+            self.global_status_var.set("Локальный API недоступен")
+            return
+
+        self.tool_action_in_progress = True
+        self.global_status_var.set("Jarvis выполняет: " + action)
+
+        def execute() -> dict[str, Any]:
+            endpoint_url = self.api_base_url.rstrip("/") + endpoint
+            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = "Bearer " + self.api_key
+            request = urllib.request.Request(
+                endpoint_url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    raw = response.read(2_000_001)
+                    if len(raw) > 2_000_000:
+                        raise RuntimeError("Ответ API превышает допустимый размер")
+                    data = json.loads(raw.decode("utf-8"))
+            except urllib.error.HTTPError as error:
+                try:
+                    details = json.loads(error.read().decode("utf-8", errors="replace"))
+                    message = details.get("error", {}).get("message", "Ошибка локального API")
+                except (ValueError, AttributeError):
+                    message = "Локальный API вернул HTTP " + str(error.code)
+                raise RuntimeError(str(message)) from error
+            except urllib.error.URLError as error:
+                raise RuntimeError("Не удалось подключиться к локальному API: " + str(error.reason)) from error
+            if not isinstance(data, dict):
+                raise RuntimeError("Локальный API вернул некорректный ответ")
+            return {"action": action, "data": data}
+
+        future = self.executor.submit(execute)
+        future.add_done_callback(self._queue_tool_result)
+
+    def _queue_tool_result(self, future: Future[dict[str, Any]]) -> None:
+        try:
+            self.events.put(("tool_success", future.result()))
+        except Exception as error:
+            self.events.put(("tool_failure", {"error": str(error)[:700]}))
+
+    def _build_memory_page(self, parent: Any) -> None:
+        tk = self.tk
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(14, 24))
+        self._page_heading(
+            outer,
+            "Память Jarvis",
+            "Только подтверждённые записи. Диалоги не сохраняются автоматически, а каждую запись можно посмотреть, экспортировать или удалить.",
+        )
+
+        body = tk.Frame(outer, bg=COLORS["background"])
+        body.pack(fill="both", expand=True, pady=(14, 0))
+        body.grid_columnconfigure(0, weight=3)
+        body.grid_columnconfigure(1, weight=2)
+        body.grid_rowconfigure(0, weight=1)
+
+        editor = self._card(body, padding=18)
+        editor.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        tk.Label(
+            editor, text="НОВАЯ ЗАПИСЬ",
+            bg=COLORS["surface"], fg=COLORS["subtle"], font=self._font(8, "bold")
+        ).pack(anchor="w")
+        tk.Label(
+            editor, text="Что Jarvis должен помнить?",
+            bg=COLORS["surface"], fg=COLORS["text"], font=self._font(12, "bold")
+        ).pack(anchor="w", pady=(8, 5))
+        self.memory_content = tk.Text(
+            editor, height=8, wrap="word", bg=COLORS["surface_alt"],
+            fg=COLORS["text"], insertbackground=COLORS["text"],
+            relief="flat", padx=12, pady=10, font=self._font(10),
+            highlightthickness=1, highlightbackground=COLORS["border"],
+        )
+        self.memory_content.pack(fill="x")
+        fields = tk.Frame(editor, bg=COLORS["surface"])
+        fields.pack(fill="x", pady=(12, 0))
+        fields.grid_columnconfigure(1, weight=1)
+        tk.Label(fields, text="Категория", bg=COLORS["surface"], fg=COLORS["muted"], font=self._font(9)).grid(row=0,column=0,sticky="w",pady=4)
+        self.memory_category_entry = tk.Entry(fields,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.memory_category_entry.insert(0,"general")
+        self.memory_category_entry.grid(row=0,column=1,sticky="ew",padx=(10,0),ipady=6)
+        tk.Label(fields, text="Теги через запятую", bg=COLORS["surface"], fg=COLORS["muted"], font=self._font(9)).grid(row=1,column=0,sticky="w",pady=4)
+        self.memory_tags_entry = tk.Entry(fields,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.memory_tags_entry.grid(row=1,column=1,sticky="ew",padx=(10,0),ipady=6)
+        controls = tk.Frame(editor, bg=COLORS["surface"])
+        controls.pack(fill="x", pady=(14, 0))
+        self._action_button(controls,"Сохранить подтверждённую запись",self._save_memory,primary=True).pack(side="left")
+        self._action_button(controls,"Экспортировать JSON",lambda:self._submit_api_action("Экспорт памяти","/api/v1/memory/export",{})).pack(side="left",padx=(8,0))
+        self.memory_status_var = tk.StringVar(value="Ожидает подключения к API")
+        tk.Label(editor,textvariable=self.memory_status_var,bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9),wraplength=620,justify="left").pack(anchor="w",pady=(12,0))
+
+        listing = self._card(body, padding=16)
+        listing.grid(row=0, column=1, sticky="nsew")
+        tk.Label(listing,text="СОХРАНЁННЫЕ ЗАПИСИ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        bar = tk.Frame(listing,bg=COLORS["surface"])
+        bar.pack(fill="x",pady=(9,8))
+        self._action_button(bar,"Обновить",self._refresh_memory).pack(side="left")
+        self._action_button(bar,"Удалить выбранную",self._forget_selected_memory).pack(side="left",padx=(7,0))
+        list_frame=tk.Frame(listing,bg=COLORS["surface"])
+        list_frame.pack(fill="both",expand=True)
+        self.memory_listbox=tk.Listbox(
+            list_frame, bg=COLORS["surface_alt"], fg=COLORS["text"],
+            selectbackground=COLORS["accent_dark"], selectforeground="#FFFFFF",
+            relief="flat", highlightthickness=0, font=self._font(9),
+            activestyle="none",
+        )
+        scroll=tk.Scrollbar(list_frame,command=self.memory_listbox.yview)
+        self.memory_listbox.configure(yscrollcommand=scroll.set)
+        self.memory_listbox.pack(side="left",fill="both",expand=True)
+        scroll.pack(side="right",fill="y")
+        self.memory_detail=tk.Text(listing,height=6,wrap="word",state="disabled",bg=COLORS["surface_alt"],fg=COLORS["muted"],relief="flat",padx=9,pady=8,font=self._font(9))
+        self.memory_detail.pack(fill="x",pady=(10,0))
+        self.memory_listbox.bind("<<ListboxSelect>>",self._show_selected_memory)
+
+    def _refresh_memory(self) -> None:
+        if not self.memory_available:
+            self.memory_status_var.set("Память недоступна: проверь настройки локального API")
+            return
+        self._submit_api_action("Загрузка памяти","/api/v1/memory/list",{"limit":500})
+
+    def _save_memory(self) -> None:
+        content=self.memory_content.get("1.0","end").strip()
+        category=self.memory_category_entry.get().strip() or "general"
+        tags=[item.strip() for item in self.memory_tags_entry.get().split(",") if item.strip()]
+        if not content:
+            self.memory_status_var.set("Введите текст записи")
+            return
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+            "Подтвердить сохранение",
+            "Сохранить эту запись в постоянную память Jarvis?\n\n"
+            "Она останется на этом компьютере до истечения срока или удаления. "
+            "Не сохраняйте пароли, ключи и секреты.",
+            parent=self.root,
+        ):
+            return
+        self._submit_api_action(
+            "Сохранение памяти",
+            "/api/v1/memory/remember",
+            {"content":content,"category":category,"tags":tags,"confirmed":True},
+        )
+
+    def _show_selected_memory(self, _event: Any = None) -> None:
+        if not hasattr(self,"memory_listbox"):
+            return
+        selected=self.memory_listbox.curselection()
+        if not selected or selected[0]>=len(self.memory_entries):
+            return
+        item=self.memory_entries[selected[0]]
+        self.memory_detail.configure(state="normal")
+        self.memory_detail.delete("1.0","end")
+        self.memory_detail.insert("end",item["content"])
+        self.memory_detail.configure(state="disabled")
+
+    def _forget_selected_memory(self) -> None:
+        selected=self.memory_listbox.curselection()
+        if not selected or selected[0]>=len(self.memory_entries):
+            self.memory_status_var.set("Сначала выберите запись")
+            return
+        item=self.memory_entries[selected[0]]
+        from tkinter import messagebox
+        if not messagebox.askyesno("Удалить запись?","Удалить эту запись из постоянной памяти?",parent=self.root):
+            return
+        self._submit_api_action(
+            "Удаление записи памяти",
+            "/api/v1/memory/forget",
+            {"memory_id":item["id"]},
+        )
+
+    def _build_files_page(self, parent: Any) -> None:
+        tk=self.tk
+        outer=tk.Frame(parent,bg=COLORS["background"])
+        outer.pack(fill="both",expand=True,padx=30,pady=(14,24))
+        self._page_heading(
+            outer,
+            "Файлы и проекты",
+            "Личная библиотека документов и отдельная папка проектов Jarvis. Источники индексируются отдельно от обучения модели.",
+        )
+        body=tk.Frame(outer,bg=COLORS["background"])
+        body.pack(fill="both",expand=True,pady=(14,0))
+        body.grid_columnconfigure(0,weight=1)
+        body.grid_columnconfigure(1,weight=1)
+        body.grid_rowconfigure(0,weight=1)
+
+        library=self._card(body,padding=15)
+        library.grid(row=0,column=0,sticky="nsew",padx=(0,8))
+        tk.Label(library,text="БИБЛИОТЕКА ДОКУМЕНТОВ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        tk.Label(library,text="Добавить текстовый документ",bg=COLORS["surface"],fg=COLORS["text"],font=self._font(11,"bold")).pack(anchor="w",pady=(7,5))
+        tk.Label(library,text="Название · ссылка на источник · основание хранения · лицензия",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(8)).pack(anchor="w",pady=(0,5))
+        fields=tk.Frame(library,bg=COLORS["surface"])
+        fields.pack(fill="x")
+        for column in range(2):
+            fields.grid_columnconfigure(column,weight=1)
+        self.library_title_entry=tk.Entry(fields,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.library_title_entry.grid(row=0,column=0,sticky="ew",padx=(0,5),ipady=6)
+        self.library_source_entry=tk.Entry(fields,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.library_source_entry.grid(row=0,column=1,sticky="ew",padx=(5,0),ipady=6)
+        self.library_rights_entry=tk.Entry(fields,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.library_rights_entry.grid(row=1,column=0,sticky="ew",padx=(0,5),pady=(6,0),ipady=6)
+        self.library_license_entry=tk.Entry(fields,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.library_license_entry.grid(row=1,column=1,sticky="ew",padx=(5,0),pady=(6,0),ipady=6)
+        self.library_content=tk.Text(library,height=7,wrap="word",bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",padx=9,pady=8,font=self._font(9))
+        self.library_content.pack(fill="x",pady=(8,0))
+        library_controls=tk.Frame(library,bg=COLORS["surface"])
+        library_controls.pack(fill="x",pady=(8,0))
+        self._action_button(library_controls,"Добавить документ",self._add_library_document,primary=True).pack(side="left")
+        self._action_button(library_controls,"Обновить список",self._refresh_library).pack(side="left",padx=(7,0))
+        self._action_button(library_controls,"Удалить выбранный",self._delete_selected_library_document).pack(side="left",padx=(7,0))
+        tk.Label(library,text="Относительный путь в настроенной папке Documents",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(8)).pack(anchor="w",pady=(10,3))
+        self.library_import_entry=tk.Entry(library,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.library_import_entry.pack(fill="x",ipady=6)
+        self._action_button(library,"Импортировать UTF-8 файл из Documents",self._import_library_file).pack(anchor="w",pady=(6,0))
+        tk.Label(library,text="Поиск по личной библиотеке",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(8)).pack(anchor="w",pady=(10,3))
+        self.library_search_entry=tk.Entry(library,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.library_search_entry.pack(fill="x",ipady=6)
+        self._action_button(library,"Найти документы",self._search_library).pack(anchor="w",pady=(6,0))
+        self.library_listbox=tk.Listbox(library,bg=COLORS["surface_alt"],fg=COLORS["text"],selectbackground=COLORS["accent_dark"],selectforeground="#FFFFFF",relief="flat",highlightthickness=0,font=self._font(9),activestyle="none",height=6)
+        self.library_listbox.pack(fill="both",expand=True,pady=(8,0))
+        self.library_listbox.bind("<<ListboxSelect>>",self._show_selected_library_item)
+        self.library_status_var=tk.StringVar(value="Ожидает подключения к API")
+        tk.Label(library,textvariable=self.library_status_var,bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(8),wraplength=520,justify="left").pack(anchor="w",pady=(8,0))
+
+        workspace=self._card(body,padding=15)
+        workspace.grid(row=0,column=1,sticky="nsew",padx=(8,0))
+        tk.Label(workspace,text="РАБОЧАЯ ПАПКА ПРОЕКТОВ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        tk.Label(workspace,text="Только файлы внутри JarvisWorkspace",bg=COLORS["surface"],fg=COLORS["text"],font=self._font(11,"bold")).pack(anchor="w",pady=(7,5))
+        filebar=tk.Frame(workspace,bg=COLORS["surface"])
+        filebar.pack(fill="x")
+        self._action_button(filebar,"Обновить файлы",self._refresh_workspace).pack(side="left")
+        self._action_button(filebar,"Открыть путь",self._read_workspace_file).pack(side="left",padx=(7,0))
+        tk.Label(workspace,text="Относительный путь внутри JarvisWorkspace",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(8)).pack(anchor="w",pady=(8,3))
+        self.workspace_path_entry=tk.Entry(workspace,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=("Consolas",9))
+        self.workspace_path_entry.pack(fill="x",ipady=6)
+        self.workspace_file_list=tk.Listbox(workspace,bg=COLORS["surface_alt"],fg=COLORS["text"],selectbackground=COLORS["accent_dark"],selectforeground="#FFFFFF",relief="flat",highlightthickness=0,font=("Consolas",8),activestyle="none",height=6)
+        self.workspace_file_list.pack(fill="x",pady=(8,0))
+        self.workspace_file_list.bind("<<ListboxSelect>>",self._select_workspace_file)
+        self.workspace_editor=tk.Text(workspace,wrap="none",bg="#0A111C",fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",padx=10,pady=8,font=("Consolas",9),height=15)
+        self.workspace_editor.pack(fill="both",expand=True,pady=(8,0))
+        workspace_controls=tk.Frame(workspace,bg=COLORS["surface"])
+        workspace_controls.pack(fill="x",pady=(8,0))
+        self._action_button(workspace_controls,"Предпросмотр и сохранение",self._preview_workspace_write,primary=True).pack(side="left")
+        self.workspace_status_var=tk.StringVar(value="Изменения не применяются без подтверждения")
+        tk.Label(workspace,textvariable=self.workspace_status_var,bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(8),wraplength=520,justify="left").pack(anchor="w",pady=(7,0))
+
+    def _add_library_document(self) -> None:
+        title=self.library_title_entry.get().strip()
+        source_ref=self.library_source_entry.get().strip()
+        rights=self.library_rights_entry.get().strip()
+        content=self.library_content.get("1.0","end").strip()
+        license_name=self.library_license_entry.get().strip()
+        if not title or not source_ref or not rights or not content:
+            self.library_status_var.set("Заполните название, источник, основание и текст документа")
+            return
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+            "Подтвердить индексацию",
+            "Добавить документ в личную библиотеку Jarvis для поиска?\n"
+            "Он не попадёт в обучающие данные. Убедитесь, что у вас есть основание "
+            "для локального хранения и обработки этого текста.",
+            parent=self.root,
+        ):
+            return
+        self._submit_api_action(
+            "Добавление документа",
+            "/api/v1/library/add",
+            {
+                "title":title,"content":content,"source_ref":source_ref,
+                "rights_basis":rights,"license":license_name or None,
+                "approved_for_retrieval":True,
+            },
+        )
+
+    def _import_library_file(self) -> None:
+        relative=self.library_import_entry.get().strip()
+        rights=self.library_rights_entry.get().strip()
+        license_name=self.library_license_entry.get().strip()
+        if not relative or not rights:
+            self.library_status_var.set("Укажите относительный путь и основание для хранения")
+            return
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+            "Импортировать документ?",
+            "Импортировать файл из настроенной папки Documents?\n"
+            "Разрешены только UTF-8 текстовые форматы. PDF и Office пока не поддерживаются.",
+            parent=self.root,
+        ):
+            return
+        self._submit_api_action(
+            "Импорт документа",
+            "/api/v1/library/import",
+            {
+                "path":relative,"rights_basis":rights,
+                "license":license_name or None,
+                "approved_for_retrieval":True,
+            },
+        )
+
+    def _delete_selected_library_document(self) -> None:
+        selected=self.library_listbox.curselection()
+        if not selected or selected[0]>=len(self.library_results):
+            self.library_status_var.set("Сначала выберите документ")
+            return
+        item=self.library_results[selected[0]]
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+            "Удалить документ?",
+            "Удалить этот документ из личной библиотеки Jarvis? Обучающие данные не затрагиваются.",
+            parent=self.root,
+        ):
+            return
+        self._submit_api_action(
+            "Удаление документа",
+            "/api/v1/library/delete",
+            {"document_id":item["id"]},
+        )
+
+    def _refresh_library(self) -> None:
+        if not self.library_available:
+            self.library_status_var.set("Библиотека недоступна в текущем API")
+            return
+        self._submit_api_action("Загрузка библиотеки","/api/v1/library/list",{"limit":500})
+
+    def _search_library(self) -> None:
+        query=self.library_search_entry.get().strip()
+        if not query or query=="Поиск по документам":
+            self.library_status_var.set("Введите поисковый запрос")
+            return
+        self._submit_api_action("Поиск по библиотеке","/api/v1/library/search",{"query":query,"limit":10})
+
+    def _show_selected_library_item(self, _event: Any = None) -> None:
+        selected=self.library_listbox.curselection()
+        if not selected or selected[0]>=len(self.library_results):
+            return
+        item=self.library_results[selected[0]]
+        self._submit_api_action(
+            "Открытие документа","/api/v1/library/get",{"document_id":item["id"]}
+        )
+
+    def _refresh_workspace(self) -> None:
+        if not self.workspace_available:
+            self.workspace_status_var.set("Рабочая папка недоступна в текущем API")
+            return
+        self._submit_api_action("Список файлов проекта","/api/v1/workspace/list",{"limit":500})
+
+    def _select_workspace_file(self, _event: Any = None) -> None:
+        selected=self.workspace_file_list.curselection()
+        if selected and selected[0]<len(self.workspace_files):
+            self.workspace_path_entry.delete(0,"end")
+            self.workspace_path_entry.insert(0,self.workspace_files[selected[0]]["path"])
+
+    def _read_workspace_file(self) -> None:
+        path=self.workspace_path_entry.get().strip()
+        if not path:
+            self.workspace_status_var.set("Выберите файл проекта")
+            return
+        self._submit_api_action("Чтение файла проекта","/api/v1/workspace/read",{"path":path})
+
+    def _preview_workspace_write(self) -> None:
+        path=self.workspace_path_entry.get().strip()
+        content=self.workspace_editor.get("1.0","end-1c")
+        if not path:
+            self.workspace_status_var.set("Укажите путь внутри рабочей папки")
+            return
+        self._submit_api_action(
+            "Предпросмотр изменения",
+            "/api/v1/workspace/preview-write",
+            {"path":path,"content":content},
+        )
+
+    def _run_workspace_write_confirmation(self, preview: dict[str, Any]) -> None:
+        if not preview.get("changed"):
+            self.workspace_status_var.set("Файл не изменён")
+            return
+        from tkinter import messagebox
+        diff=str(preview.get("diff") or "(нет текстового diff)")
+        short_diff=diff[:6000]
+        if len(diff)>6000:
+            short_diff += "\n… diff обрезан в окне подтверждения"
+        approved=messagebox.askyesno(
+            "Подтвердить запись файла",
+            "Jarvis собирается изменить:\n"+str(preview.get("path"))+
+            "\n\nПроверьте diff:\n"+short_diff+
+            "\n\nЗаписать эти изменения в рабочую папку?",
+            parent=self.root,
+        )
+        if not approved:
+            self.workspace_status_var.set("Изменения отменены")
+            return
+        payload={
+            "path":preview["path"],
+            "content":self.workspace_editor.get("1.0","end-1c"),
+            "confirmed":True,
+        }
+        if preview.get("exists"):
+            payload["expected_sha256"]=preview.get("current_sha256")
+        self._submit_api_action("Запись файла проекта","/api/v1/workspace/write",payload)
+
+    def _build_pc_page(self, parent: Any) -> None:
+        tk=self.tk
+        outer=tk.Frame(parent,bg=COLORS["background"])
+        outer.pack(fill="both",expand=True,padx=30,pady=(14,24))
+        self._page_heading(
+            outer,
+            "Агент программирования",
+            "Планирование задачи, предложение патча, ревью и применение только после твоего подтверждения.",
+        )
+
+        agent_panel=self._card(outer,padding=18)
+        agent_panel.pack(fill="both",expand=True,pady=(14,0))
+        tk.Label(
+            agent_panel,
+            text="ЛОКАЛЬНЫЙ АГЕНТ · БЕЗ ВНЕШНЕЙ МОДЕЛИ",
+            bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")
+        ).pack(anchor="w")
+        tk.Label(
+            agent_panel,
+            text=(
+                "Текущая модель может не справиться с большой задачей или вернуть "
+                "неверный формат. В таком случае патч будет отклонён. Сейчас агент "
+                "работает с небольшими файлами и не запускает код сам."
+            ),
+            bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9),
+            wraplength=950,justify="left",
+        ).pack(anchor="w",pady=(7,9))
+        self.coding_task=tk.Text(
+            agent_panel,height=3,wrap="word",bg=COLORS["surface_alt"],
+            fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",
+            padx=10,pady=8,font=self._font(9),
+        )
+        self.coding_task.pack(fill="x")
+        coding_actions=tk.Frame(agent_panel,bg=COLORS["surface"])
+        coding_actions.pack(anchor="w",pady=(8,0))
+        self._action_button(
+            coding_actions,"1 · Составить план",self._coding_plan,primary=True
+        ).pack(side="left")
+        self._action_button(
+            coding_actions,"2 · Предложить патч",self._coding_propose
+        ).pack(side="left",padx=(7,0))
+        self._action_button(
+            coding_actions,"3 · Проверить патч",self._coding_review
+        ).pack(side="left",padx=(7,0))
+        self._action_button(
+            coding_actions,"4 · Применить с подтверждением",self._coding_apply
+        ).pack(side="left",padx=(7,0))
+        self.coding_status_var=tk.StringVar(value="Сначала опиши небольшую задачу")
+        tk.Label(
+            agent_panel,textvariable=self.coding_status_var,bg=COLORS["surface"],
+            fg=COLORS["muted"],font=self._font(9),wraplength=950,justify="left"
+        ).pack(anchor="w",pady=(8,0))
+        self.coding_output=tk.Text(
+            agent_panel,height=11,wrap="word",state="disabled",
+            bg="#0A111C",fg=COLORS["text"],relief="flat",
+            padx=10,pady=8,font=("Consolas",8),
+        )
+        self.coding_output.pack(fill="both",expand=True,pady=(8,0))
+
+        divider=tk.Frame(outer,bg=COLORS["border"],height=1)
+        divider.pack(fill="x",pady=(14,10))
+        tk.Label(
+            outer,text="РУЧНЫЕ ПРОВЕРКИ ПРОЕКТА",
+            bg=COLORS["background"],fg=COLORS["subtle"],font=self._font(8,"bold")
+        ).pack(anchor="w")
+        panel=self._card(outer,padding=18)
+        panel.pack(fill="x",pady=(8,0))
+        tk.Label(
+            panel,text="ПЕРЕД ЗАПУСКОМ",bg=COLORS["surface"],fg=COLORS["subtle"],
+            font=self._font(8,"bold")
+        ).pack(anchor="w")
+        tk.Label(
+            panel,
+            text=(
+                "Компиляция проверяет синтаксис. Pytest выполняет код проекта с "
+                "правами текущего пользователя Windows. Это не изолированная "
+                "песочница. Не запускай неизвестные проекты."
+            ),
+            bg=COLORS["surface"],fg=COLORS["text"],font=self._font(9),
+            wraplength=950,justify="left",
+        ).pack(anchor="w",pady=(7,10))
+        actions=tk.Frame(panel,bg=COLORS["surface"])
+        actions.pack(anchor="w")
+        self._action_button(
+            actions,"Проверить синтаксис Python",
+            lambda:self._run_workspace_check("python-compileall"),primary=True
+        ).pack(side="left")
+        self._action_button(
+            actions,"Запустить pytest",
+            lambda:self._run_workspace_check("python-pytest")
+        ).pack(side="left",padx=(8,0))
+        self.pc_status_var=tk.StringVar(value="Ожидает команды пользователя")
+        tk.Label(
+            panel,textvariable=self.pc_status_var,bg=COLORS["surface"],
+            fg=COLORS["muted"],font=self._font(9)
+        ).pack(anchor="w",pady=(10,0))
+        self.pc_output=tk.Text(
+            outer,height=9,wrap="word",state="disabled",
+            bg="#0A111C",fg=COLORS["text"],relief="flat",
+            padx=12,pady=10,font=("Consolas",9),
+        )
+        self.pc_output.pack(fill="both",expand=True,pady=(10,0))
+
+    def _set_coding_output(self, value: str) -> None:
+        self.coding_output.configure(state="normal")
+        self.coding_output.delete("1.0", "end")
+        self.coding_output.insert("end", value[:16_000])
+        self.coding_output.configure(state="disabled")
+
+    def _coding_plan(self) -> None:
+        task=self.coding_task.get("1.0","end").strip()
+        if not task:
+            self.coding_status_var.set("Опиши небольшую задачу для агента")
+            return
+        if not self.coding_agent_available:
+            self.coding_status_var.set("Агент кодирования не подключён к локальному API")
+            return
+        self.coding_session_id=None
+        self.coding_proposal=None
+        self.coding_review_passed=False
+        self._submit_api_action(
+            "Планирование задачи",
+            "/api/v1/coding/plan",
+            {"task":task},
+            timeout=180.0,
+        )
+
+    def _coding_propose(self) -> None:
+        if not self.coding_session_id:
+            self.coding_status_var.set("Сначала составь план")
+            return
+        self.coding_proposal=None
+        self.coding_review_passed=False
+        self._submit_api_action(
+            "Предложение патча",
+            "/api/v1/coding/propose",
+            {"session_id":self.coding_session_id},
+            timeout=180.0,
+        )
+
+    def _coding_review(self) -> None:
+        if not self.coding_session_id or self.coding_proposal is None:
+            self.coding_status_var.set("Сначала запроси предложение патча")
+            return
+        self._submit_api_action(
+            "Проверка патча",
+            "/api/v1/coding/review",
+            {"session_id":self.coding_session_id},
+            timeout=90.0,
+        )
+
+    def _coding_apply(self) -> None:
+        if not self.coding_session_id or self.coding_proposal is None:
+            self.coding_status_var.set("Нет подготовленного патча")
+            return
+        if not self.coding_review_passed:
+            self.coding_status_var.set("Сначала выполни успешное ревью патча")
+            return
+        from tkinter import messagebox
+        diff_blocks=[]
+        for item in self.coding_proposal.get("changes",[]):
+            diff_blocks.append(
+                "ФАЙЛ: "+str(item.get("path"))+"\n"+str(item.get("diff") or "")
+            )
+        full_diff="\n\n"+"="*50+"\n\n".join(diff_blocks)
+        if len(full_diff)>8_000:
+            full_diff=full_diff[:8_000]+"\n… diff обрезан в окне подтверждения"
+        if not messagebox.askyesno(
+            "Подтвердить изменение проекта",
+            "Применить этот проверенный набор изменений?\n\n"
+            + full_diff + "\n\n"
+            + "Проверка синтаксиса не гарантирует правильную работу программы. "
+            + "После применения запусти проверку проекта.",
+            parent=self.root,
+        ):
+            self.coding_status_var.set("Применение патча отменено")
+            return
+        self._submit_api_action(
+            "Применение патча",
+            "/api/v1/coding/apply",
+            {"session_id":self.coding_session_id,"confirmed":True},
+            timeout=90.0,
+        )
+
+    def _run_workspace_check(self, profile: str) -> None:
+        if not self.workspace_available:
+            self.pc_status_var.set("Рабочая папка не подключена")
+            return
+        from tkinter import messagebox
+        if profile=="python-pytest":
+            warning=(
+                "Запустить pytest в рабочей папке?\n\n"
+                "Тесты выполняют код проекта с правами текущего пользователя Windows. "
+                "Рабочая папка не является песочницей. Запускайте только свой код."
+            )
+        else:
+            warning="Запустить compileall? Он проверит синтаксис Python в рабочей папке."
+        if not messagebox.askyesno("Подтверждение проверки",warning,parent=self.root):
+            return
+        self._submit_api_action(
+            "Проверка проекта",
+            "/api/v1/workspace/check",
+            {"profile":profile,"confirmed":True,"timeout_seconds":120},
+            timeout=135.0,
+        )
+
+    def _handle_tool_success(self, payload: dict[str, Any]) -> None:
+        action=str(payload.get("action") or "")
+        data=payload.get("data") if isinstance(payload.get("data"),dict) else {}
+        if action=="Загрузка памяти":
+            self.memory_entries=[item for item in data.get("entries",[]) if isinstance(item,dict)]
+            self.memory_listbox.delete(0,"end")
+            for item in self.memory_entries:
+                preview=str(item.get("content") or "").replace("\n"," ")[:95]
+                self.memory_listbox.insert("end","["+str(item.get("category") or "general")+"] "+preview)
+            self.memory_status_var.set("Записей в памяти: "+str(len(self.memory_entries)))
+        elif action=="Сохранение памяти":
+            self.memory_content.delete("1.0","end")
+            self.memory_status_var.set("Запись сохранена в локальную память")
+            self._refresh_memory()
+        elif action=="Удаление записи памяти":
+            self.memory_status_var.set("Запись удалена")
+            self.memory_detail.configure(state="normal")
+            self.memory_detail.delete("1.0","end")
+            self.memory_detail.configure(state="disabled")
+            self._refresh_memory()
+        elif action=="Экспорт памяти":
+            from tkinter import filedialog, messagebox
+            destination=filedialog.asksaveasfilename(
+                parent=self.root,defaultextension=".json",
+                filetypes=[("JSON","*.json")],initialfile="jarvis-memory-export.json",
+            )
+            if destination:
+                try:
+                    with open(destination,"w",encoding="utf-8") as target:
+                        json.dump(data,target,ensure_ascii=False,indent=2)
+                    self.memory_status_var.set("Экспорт сохранён: "+destination)
+                except OSError as error:
+                    messagebox.showerror("Ошибка экспорта",str(error),parent=self.root)
+        elif action in {"Загрузка библиотеки","Поиск по библиотеке"}:
+            raw=data.get("documents") if action=="Загрузка библиотеки" else data.get("results")
+            self.library_results=[item for item in (raw or []) if isinstance(item,dict)]
+            self.library_listbox.delete(0,"end")
+            for item in self.library_results:
+                title=str(item.get("title") or "Без названия")
+                ref=str(item.get("source_ref") or "")
+                self.library_listbox.insert("end",title+"  ·  "+ref[:50])
+            self.library_status_var.set("Найдено документов: "+str(len(self.library_results)))
+            if action=="Загрузка библиотеки" and self.current_page=="files":
+                self._refresh_workspace()
+        elif action=="Удаление документа":
+            self.library_status_var.set("Документ удалён из библиотеки")
+            self._refresh_library()
+        elif action in {"Добавление документа","Импорт документа"}:
+            item=data.get("document") if isinstance(data.get("document"),dict) else {}
+            self.library_status_var.set("Документ добавлен: "+str(item.get("title") or "без названия"))
+            self._refresh_library()
+        elif action=="Открытие документа":
+            item=data.get("document") if isinstance(data.get("document"),dict) else {}
+            content=str(item.get("content") or "")
+            from tkinter import Toplevel
+            window=Toplevel(self.root)
+            window.title(str(item.get("title") or "Документ Jarvis"))
+            window.geometry("760x620")
+            viewer=self.tk.Text(window,wrap="word",bg=COLORS["surface"],fg=COLORS["text"],relief="flat",padx=16,pady=14,font=self._font(10))
+            viewer.pack(fill="both",expand=True)
+            viewer.insert("end",content)
+            viewer.configure(state="disabled")
+            self.library_status_var.set("Открыт документ: "+str(item.get("title") or ""))
+        elif action=="Список файлов проекта":
+            self.workspace_files=[item for item in data.get("files",[]) if isinstance(item,dict)]
+            self.workspace_file_list.delete(0,"end")
+            for item in self.workspace_files:
+                self.workspace_file_list.insert("end",str(item.get("path") or ""))
+            self.workspace_status_var.set("Файлов в рабочей папке: "+str(len(self.workspace_files)))
+        elif action=="Чтение файла проекта":
+            content=str(data.get("content") or "")
+            self.workspace_editor.delete("1.0","end")
+            self.workspace_editor.insert("1.0",content)
+            self.workspace_status_var.set("Файл открыт: "+str(data.get("path") or ""))
+        elif action=="Предпросмотр изменения":
+            self._run_workspace_write_confirmation(data)
+        elif action=="Запись файла проекта":
+            self.workspace_status_var.set("Файл записан. SHA-256: "+str(data.get("sha256") or ""))
+            self._refresh_workspace()
+        elif action=="Загрузка команд":
+            self.custom_commands=[item for item in data.get("commands",[]) if isinstance(item,dict)]
+            self.command_listbox.delete(0,"end")
+            for item in self.custom_commands:
+                state="" if item.get("enabled") else " · выключена"
+                self.command_listbox.insert("end",str(item.get("name") or "Без названия")+state)
+            self.command_status_var.set("Сохранённых команд: "+str(len(self.custom_commands)))
+        elif action=="Сохранение команды":
+            item=data.get("command") if isinstance(data.get("command"),dict) else {}
+            self.selected_command_id=str(item.get("id") or "")
+            self.command_status_var.set("Команда сохранена: "+str(item.get("name") or ""))
+            self._refresh_custom_commands()
+        elif action=="Удаление команды":
+            self.selected_command_id=None
+            self.command_status_var.set("Команда удалена")
+            self._clear_custom_command_form()
+            self._refresh_custom_commands()
+        elif action=="Проверка распознавания команды":
+            candidates=data.get("candidates",[])
+            selected=data.get("selected_command")
+            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Кандидатов рассмотрено: "+str(len(candidates)),""]
+            if isinstance(selected,dict):
+                lines.extend(["ВЫБРАНА КОМАНДА: "+str(selected.get("name") or ""),str(selected.get("description") or ""),""])
+                self.command_status_var.set("Распознана команда: "+str(selected.get("name") or ""))
+            else:
+                lines.extend(["КОМАНДА НЕ ВЫБРАНА","Не найдено достаточно подходящей команды. Обычный запрос останется обычным запросом."])
+                self.command_status_var.set("Фраза не привязана ни к одной команде")
+            lines.append("КАНДИДАТЫ:")
+            for index,item in enumerate(candidates,start=1):
+                lines.extend([
+                    str(index)+". "+str(item.get("name") or ""),
+                    "   Совпадение слов: "+str(item.get("match_score",0)),
+                    "   Примеры: "+", ".join(str(value) for value in item.get("examples",[])),
+                    "",
+                ])
+            self.command_match_output.configure(state="normal")
+            self.command_match_output.delete("1.0","end")
+            self.command_match_output.insert("end","\n".join(lines))
+            self.command_match_output.configure(state="disabled")
+        elif action=="Планирование задачи":
+            self.coding_session_id=str(data.get("session_id") or "")
+            lines=[
+                "ПЛАН: "+str(data.get("summary") or ""),
+                "",
+                "ШАГИ:",
+            ]
+            lines.extend(
+                str(index)+". "+str(step)
+                for index,step in enumerate(data.get("steps",[]),start=1)
+            )
+            lines.extend([
+                "",
+                "ФАЙЛЫ:",
+                *["• "+str(path) for path in data.get("files",[])],
+                "",
+                "ПРОВЕРКИ:",
+                *["• "+str(item) for item in data.get("checks",[])],
+                "",
+                "Следующий шаг: «Предложить патч».",
+            ])
+            self._set_coding_output("\n".join(lines))
+            self.coding_status_var.set("План создан. Файлы пока не изменены.")
+        elif action=="Предложение патча":
+            self.coding_proposal=data
+            changes=data.get("changes",[])
+            blocks=[]
+            for item in changes:
+                blocks.append(
+                    "ФАЙЛ: "+str(item.get("path"))+
+                    "\nОПИСАНИЕ: "+str(item.get("summary") or "")+
+                    "\n\n"+str(item.get("diff") or "(diff пуст)")
+                )
+            self._set_coding_output(("\n\n"+"="*50+"\n\n").join(blocks))
+            self.coding_status_var.set("Патч подготовлен. Следующий шаг: ревью.")
+        elif action=="Проверка патча":
+            self.coding_review_passed=bool(data.get("apply_allowed"))
+            files=data.get("files",[])
+            blocks=[]
+            for item in files:
+                state="OK" if not item.get("issues") else "ОШИБКА"
+                issues="\n".join(str(issue) for issue in item.get("issues",[]))
+                blocks.append(
+                    state+" · "+str(item.get("path"))+
+                    "\n"+str(item.get("summary") or "")+
+                    ("\n"+issues if issues else "\nСинтаксис проверен.")+
+                    "\n\n"+str(item.get("diff") or "")
+                )
+            self._set_coding_output("\n\n".join(blocks))
+            self.coding_status_var.set(
+                "Патч готов к подтверждению" if data.get("apply_allowed")
+                else "Патч отклонён. Изменения не применены."
+            )
+        elif action=="Применение патча":
+            self._set_coding_output(
+                "ПАТЧ ПРИМЕНЁН\n\n"+
+                "\n".join(
+                    str(item.get("path"))+" · SHA-256 "+str(item.get("sha256"))
+                    for item in data.get("applied",[])
+                )+
+                "\n\nСледующий шаг: открыть «Файлы и проекты» и запустить проверку проекта."
+            )
+            self.coding_status_var.set("Патч применён после подтверждения пользователя")
+            self.coding_proposal=None
+            self.coding_review_passed=False
+        elif action=="Проверка проекта":
+            self.pc_status_var.set(
+                "ПРОЙДЕНО" if data.get("passed") else
+                ("ПРЕРВАНО ПО ТАЙМАУТУ" if data.get("timed_out") else "ОШИБКА ПРОВЕРКИ")
+            )
+            output=(
+                "ПРОФИЛЬ: "+str(data.get("profile"))+
+                "\nКОД ВЫХОДА: "+str(data.get("return_code"))+
+                "\nДЛИТЕЛЬНОСТЬ: "+str(data.get("duration_seconds"))+" сек.\n\n"+
+                str(data.get("stdout") or "")+"\n"+str(data.get("stderr") or "")+
+                "\n\n"+str(data.get("warning") or "")
+            )
+            self.pc_output.configure(state="normal")
+            self.pc_output.delete("1.0","end")
+            self.pc_output.insert("end",output)
+            self.pc_output.configure(state="disabled")
+        self.global_status_var.set("Операция завершена: "+action)
+
+    def _handle_tool_failure(self, payload: dict[str, Any]) -> None:
+        error=str(payload.get("error") or "Неизвестная ошибка")
+        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var","command_status_var"):
+            value=getattr(self,key,None)
+            if value is not None:
+                value.set(error[:450])
+        self.global_status_var.set("Ошибка операции Jarvis: "+error[:180])
+
+    def _build_commands_page(self, parent: Any) -> None:
+        tk=self.tk
+        outer=tk.Frame(parent,bg=COLORS["background"])
+        outer.pack(fill="both",expand=True,padx=30,pady=(14,24))
+        self._page_heading(
+            outer,
+            "Мои команды",
+            "Создавай свои сценарии обычным языком. Jarvis ищет похожие примеры, а локальная модель выбирает подходящую команду по смыслу.",
+        )
+        body=tk.Frame(outer,bg=COLORS["background"])
+        body.pack(fill="both",expand=True,pady=(14,0))
+        body.grid_columnconfigure(0,weight=3)
+        body.grid_columnconfigure(1,weight=2)
+        body.grid_rowconfigure(0,weight=1)
+
+        editor=self._card(body,padding=18)
+        editor.grid(row=0,column=0,sticky="nsew",padx=(0,10))
+        tk.Label(editor,text="НОВАЯ ПОЛЬЗОВАТЕЛЬСКАЯ КОМАНДА",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        tk.Label(editor,text="Название",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(10,3))
+        self.command_name_entry=tk.Entry(editor,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(10))
+        self.command_name_entry.pack(fill="x",ipady=7)
+        tk.Label(editor,text="Краткое описание назначения",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(9,3))
+        self.command_description_entry=tk.Entry(editor,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.command_description_entry.pack(fill="x",ipady=7)
+        tk.Label(editor,text="Примеры фраз вызова · каждая с новой строки",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(9,3))
+        self.command_examples_text=tk.Text(editor,height=4,wrap="word",bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",padx=9,pady=7,font=self._font(9))
+        self.command_examples_text.pack(fill="x")
+        tk.Label(editor,text="Что Jarvis должен делать или учитывать",bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9)).pack(anchor="w",pady=(9,3))
+        self.command_instructions_text=tk.Text(editor,height=8,wrap="word",bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",padx=9,pady=7,font=self._font(9))
+        self.command_instructions_text.pack(fill="both",expand=True)
+        actions=tk.Frame(editor,bg=COLORS["surface"])
+        actions.pack(fill="x",pady=(10,0))
+        self._action_button(actions,"Сохранить команду",self._save_custom_command,primary=True).pack(side="left")
+        self._action_button(actions,"Очистить форму",self._clear_custom_command_form).pack(side="left",padx=(7,0))
+        self.command_status_var=tk.StringVar(value="Команды загружаются после подключения API")
+        tk.Label(editor,textvariable=self.command_status_var,bg=COLORS["surface"],fg=COLORS["muted"],font=self._font(9),wraplength=620,justify="left").pack(anchor="w",pady=(10,0))
+
+        listing=self._card(body,padding=16)
+        listing.grid(row=0,column=1,sticky="nsew")
+        tk.Label(listing,text="ТВОИ КОМАНДЫ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        controls=tk.Frame(listing,bg=COLORS["surface"])
+        controls.pack(fill="x",pady=(9,8))
+        self._action_button(controls,"Обновить",self._refresh_custom_commands).pack(side="left")
+        self.command_toggle_button=self._action_button(controls,"Вкл./выкл.",self._toggle_custom_command)
+        self.command_toggle_button.pack(side="left",padx=(7,0))
+        self._action_button(controls,"Удалить выбранную",self._delete_custom_command).pack(side="left",padx=(7,0))
+        list_frame=tk.Frame(listing,bg=COLORS["surface"])
+        list_frame.pack(fill="both",expand=True)
+        self.command_listbox=tk.Listbox(list_frame,bg=COLORS["surface_alt"],fg=COLORS["text"],selectbackground=COLORS["accent_dark"],selectforeground="#FFFFFF",relief="flat",highlightthickness=0,font=self._font(9),activestyle="none")
+        scroll=tk.Scrollbar(list_frame,command=self.command_listbox.yview)
+        self.command_listbox.configure(yscrollcommand=scroll.set)
+        self.command_listbox.pack(side="left",fill="both",expand=True)
+        scroll.pack(side="right",fill="y")
+        self.command_listbox.bind("<<ListboxSelect>>",self._select_custom_command)
+
+        divider=tk.Frame(listing,bg=COLORS["border"],height=1)
+        divider.pack(fill="x",pady=(12,10))
+        tk.Label(listing,text="ПРОВЕРКА РАСПОЗНАВАНИЯ",bg=COLORS["surface"],fg=COLORS["subtle"],font=self._font(8,"bold")).pack(anchor="w")
+        self.command_match_entry=tk.Entry(listing,bg=COLORS["surface_alt"],fg=COLORS["text"],insertbackground=COLORS["text"],relief="flat",font=self._font(9))
+        self.command_match_entry.pack(fill="x",pady=(7,0),ipady=7)
+        self._action_button(listing,"Проверить эту фразу",self._test_custom_command_match).pack(anchor="w",pady=(7,0))
+        self.command_match_output=tk.Text(listing,height=8,wrap="word",state="disabled",bg=COLORS["surface_alt"],fg=COLORS["muted"],relief="flat",padx=9,pady=7,font=self._font(8))
+        self.command_match_output.pack(fill="both",expand=True,pady=(8,0))
+
+    def _clear_custom_command_form(self) -> None:
+        self.selected_command_id=None
+        self.command_name_entry.delete(0,"end")
+        self.command_description_entry.delete(0,"end")
+        self.command_examples_text.delete("1.0","end")
+        self.command_instructions_text.delete("1.0","end")
+        self.command_status_var.set("Новая команда. Заполни поля и сохрани её.")
+
+    def _refresh_custom_commands(self) -> None:
+        if not self.custom_commands_available:
+            self.command_status_var.set("Пользовательские команды недоступны в текущем API")
+            return
+        self._submit_api_action("Загрузка команд","/api/v1/commands/list",{"limit":100})
+
+    def _save_custom_command(self) -> None:
+        name=self.command_name_entry.get().strip()
+        description=self.command_description_entry.get().strip()
+        examples=[line.strip() for line in self.command_examples_text.get("1.0","end").splitlines() if line.strip()]
+        instructions=self.command_instructions_text.get("1.0","end").strip()
+        if not name or not examples or not instructions:
+            self.command_status_var.set("Нужны название, минимум одна фраза и инструкция")
+            return
+        from tkinter import messagebox
+        action="обновить" if self.selected_command_id else "создать"
+        if not messagebox.askyesno(
+            "Подтвердить команду",
+            "Сохранить и "+action+" эту пользовательскую команду?\n\n"
+            "Инструкция будет передаваться локальной модели как предпочтение пользователя. "
+            "Она не получает права запускать произвольные команды Windows или обходить подтверждения.",
+            parent=self.root,
+        ):
+            return
+        selected_item=next(
+            (item for item in self.custom_commands if item.get("id")==self.selected_command_id),
+            None,
+        )
+        payload={
+            "name":name,"description":description,"examples":examples,
+            "instructions":instructions,
+            "enabled":bool(selected_item.get("enabled",True)) if selected_item else True,
+            "confirmed":True,
+        }
+        if self.selected_command_id:
+            payload["command_id"]=self.selected_command_id
+        self._submit_api_action("Сохранение команды","/api/v1/commands/save",payload)
+
+    def _select_custom_command(self, _event: Any = None) -> None:
+        selected=self.command_listbox.curselection()
+        if not selected or selected[0]>=len(self.custom_commands):
+            return
+        item=self.custom_commands[selected[0]]
+        self.selected_command_id=str(item["id"])
+        self.command_name_entry.delete(0,"end")
+        self.command_name_entry.insert(0,str(item["name"]))
+        self.command_description_entry.delete(0,"end")
+        self.command_description_entry.insert(0,str(item["description"]))
+        self.command_examples_text.delete("1.0","end")
+        self.command_examples_text.insert("1.0","\n".join(item["examples"]))
+        self.command_instructions_text.delete("1.0","end")
+        self.command_instructions_text.insert("1.0",str(item["instructions"]))
+        self.command_status_var.set("Выбрана команда для редактирования: "+str(item["name"]))
+
+    def _toggle_custom_command(self) -> None:
+        selected=self.command_listbox.curselection()
+        if not selected or selected[0]>=len(self.custom_commands):
+            self.command_status_var.set("Сначала выбери команду")
+            return
+        item=self.custom_commands[selected[0]]
+        enabled=not bool(item.get("enabled",True))
+        from tkinter import messagebox
+        action="включить" if enabled else "отключить"
+        if not messagebox.askyesno(
+            "Изменить состояние команды",
+            "Действительно "+action+" команду «"+str(item["name"])+"»?\n\n"
+            "Отключённые команды сохраняются, но больше не участвуют в распознавании.",
+            parent=self.root,
+        ):
+            return
+        self._submit_api_action(
+            "Сохранение команды",
+            "/api/v1/commands/save",
+            {
+                "command_id":item["id"],
+                "name":item["name"],
+                "description":item["description"],
+                "instructions":item["instructions"],
+                "examples":item["examples"],
+                "enabled":enabled,
+                "confirmed":True,
+            },
+        )
+
+    def _delete_custom_command(self) -> None:
+        selected=self.command_listbox.curselection()
+        if not selected or selected[0]>=len(self.custom_commands):
+            self.command_status_var.set("Сначала выбери команду")
+            return
+        item=self.custom_commands[selected[0]]
+        from tkinter import messagebox
+        if not messagebox.askyesno("Удалить команду?","Удалить пользовательскую команду «"+str(item["name"])+"»?",parent=self.root):
+            return
+        self._submit_api_action(
+            "Удаление команды","/api/v1/commands/delete",
+            {"command_id":item["id"],"confirmed":True},
+        )
+
+    def _test_custom_command_match(self) -> None:
+        query=self.command_match_entry.get().strip()
+        if not query:
+            self.command_status_var.set("Введи фразу для проверки")
+            return
+        self._submit_api_action(
+            "Проверка распознавания команды",
+            "/api/v1/commands/match",
+            {"query":query,"limit":5},
+        )
+
     def _build_info_page(self, parent: Any, key: str) -> None:
         tk = self.tk
         title, subtitle, status, detail = SECTION_DETAILS[key]
@@ -1050,7 +2098,7 @@ class JarvisDesktop:
                 fg=COLORS["subtle"], font=self._font(8, "bold"),
             ).pack(anchor="w")
             tk.Label(
-                panel, text=self.api_url, bg=COLORS["surface"],
+                panel, text=self.api_base_url, bg=COLORS["surface"],
                 fg=COLORS["accent_bright"], font=("Consolas", 10),
             ).pack(anchor="w", pady=(6, 0))
             tk.Label(
@@ -1117,6 +2165,15 @@ class JarvisDesktop:
             )
         if key == "chat" and hasattr(self, "input"):
             self.input.focus_set()
+        elif key == "memory" and self.api_connected:
+            self._refresh_memory()
+        elif key == "files" and self.api_connected:
+            if self.library_available:
+                self._refresh_library()
+            elif self.workspace_available:
+                self._refresh_workspace()
+        elif key == "brain" and self.api_connected:
+            self._refresh_custom_commands()
 
     def _toggle_fallback(self) -> None:
         self.allow_transformer_fallback = bool(self.fallback_var.get())
@@ -1167,6 +2224,9 @@ class JarvisDesktop:
                 published_at = str(source.get("published_at") or "").strip()
                 if license_name:
                     metadata.append(license_name)
+                rights_basis = str(source.get("rights_basis") or "").strip()
+                if rights_basis:
+                    metadata.append("основание: " + rights_basis)
                 if attribution:
                     metadata.append(attribution)
                 if revised_at:
@@ -1207,7 +2267,7 @@ class JarvisDesktop:
 
     def _probe_api(self) -> None:
         def check() -> dict[str, Any]:
-            endpoint = self.api_url.rstrip("/") + "/api/v1/health"
+            endpoint = self.api_base_url.rstrip("/") + "/api/v1/health"
             request = urllib.request.Request(
                 endpoint, headers={"Accept": "application/json"}, method="GET"
             )
@@ -1234,7 +2294,7 @@ class JarvisDesktop:
             self.events.put(("health", {"ok": False, "error": str(error)[:180]}))
 
     def send(self) -> None:
-        if self.request_in_progress or self.closing:
+        if self.request_in_progress or self.tool_action_in_progress or self.closing:
             return
         question = self.input.get("1.0", "end").strip()
         if not question:
@@ -1300,7 +2360,7 @@ class JarvisDesktop:
                     state = "Не отвечает"
                     status = "Локальный API недоступен"
                     color = COLORS["amber"]
-                self.sidebar_api_var.set(state + "\n" + self.api_url)
+                self.sidebar_api_var.set(state + "\n" + self.api_base_url)
                 self.overview_api_var.set(state)
                 health_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
                 if self.api_connected:
@@ -1321,6 +2381,31 @@ class JarvisDesktop:
                         self.web_research_state.set(
                             "Недоступно: запусти сервер с --enable-web-research"
                         )
+                    self.memory_available = bool(health_data.get("persistent_memory_enabled", False))
+                    self.library_available = bool(health_data.get("document_library_enabled", False))
+                    self.workspace_available = bool(health_data.get("workspace_enabled", False))
+                    self.coding_agent_available = bool(health_data.get("coding_agent_enabled", False))
+                    self.custom_commands_available = bool(health_data.get("custom_commands_enabled", False))
+                    self.overview_history_var.set(
+                        "Записей в памяти: " + str(health_data.get("memory_entries", 0))
+                        if self.memory_available else "Память недоступна"
+                    )
+                    self.overview_memory_var.set(
+                        "Подключена · записей: " + str(health_data.get("memory_entries", 0))
+                        if self.memory_available else "Не подключена"
+                    )
+                    self.overview_library_var.set(
+                        "Подключена · документов: " + str(health_data.get("library_documents", 0))
+                        if self.library_available else "Не подключена"
+                    )
+                    self.overview_commands_var.set(
+                        "Подключены · команд: " + str(health_data.get("custom_command_count", 0))
+                        if self.custom_commands_available else "Не подключены"
+                    )
+                    self.overview_workspace_var.set(
+                        "Подключена · подтверждение обязательно"
+                        if self.workspace_available else "Не подключена"
+                    )
                     model_name = str(health_data.get("model") or "Модель загружена")
                     self.overview_engine_var.set(model_name[:80])
                     if bool(health_data.get("knowledge_available")):
@@ -1331,13 +2416,31 @@ class JarvisDesktop:
                     else:
                         self.overview_knowledge_var.set("Индекс знаний не подключён")
                 else:
+                    self.memory_available = False
+                    self.library_available = False
+                    self.workspace_available = False
+                    self.coding_agent_available = False
+                    self.custom_commands_available = False
                     self.overview_engine_var.set("Нет данных API")
                     self.overview_knowledge_var.set("Нет данных API")
+                    self.overview_memory_var.set("Нет данных API")
+                    self.overview_library_var.set("Нет данных API")
+                    self.overview_commands_var.set("Нет данных API")
+                    self.overview_workspace_var.set("Нет данных API")
                 self.global_status_var.set(status)
                 self.status_dot.delete("all")
                 self.status_dot.create_oval(2, 2, 10, 10, fill=color, outline="")
                 if hasattr(self, "chat_api_state"):
                     self.chat_api_state.set(state)
+                continue
+
+            if kind == "tool_success":
+                self.tool_action_in_progress = False
+                self._handle_tool_success(payload)
+                continue
+            if kind == "tool_failure":
+                self.tool_action_in_progress = False
+                self._handle_tool_failure(payload)
                 continue
 
             self.request_in_progress = False
@@ -1382,9 +2485,11 @@ class JarvisDesktop:
                 1 for item in sources
                 if isinstance(item, dict) and safe_source_url(item.get("source_url"))
             )
-            self.global_status_var.set(
-                "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
-            )
+            status_text = "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
+            custom_command = result.get("custom_command")
+            if isinstance(custom_command, dict) and custom_command.get("name"):
+                status_text += "  ·  Команда: " + str(custom_command["name"])[:60]
+            self.global_status_var.set(status_text)
 
         self.root.after(80, self._poll_events)
 
@@ -1429,6 +2534,14 @@ def main() -> None:
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--max-tokens", type=int, default=128)
+    parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
+    from .server import default_data_directory
+    data_dir = default_data_directory()
+    parser.add_argument("--memory-db", default=str(data_dir / "memory.sqlite"))
+    parser.add_argument("--library-db", default=str(data_dir / "documents.sqlite"))
+    parser.add_argument("--document-import-root", default=str(Path.home() / "Documents"))
+    parser.add_argument("--workspace", default=str(Path.home() / "JarvisWorkspace"))
+    parser.add_argument("--commands-db", default=str(data_dir / "commands.sqlite"))
     args = parser.parse_args()
     if not 1 <= args.max_tokens <= 512:
         raise SystemExit("--max-tokens must be between 1 and 512")
@@ -1455,6 +2568,11 @@ def main() -> None:
                 args.tokenizer,
                 device=args.device,
                 knowledge_index_path=args.knowledge_index,
+                memory_db_path=args.memory_db,
+                document_library_path=args.library_db,
+                document_import_root=args.document_import_root,
+                workspace_root=args.workspace,
+                commands_db_path=args.commands_db,
             )
             local_server = create_server(
                 runtime,
@@ -1476,6 +2594,9 @@ def main() -> None:
             max_tokens=args.max_tokens,
             api_key=os.environ.get("JARVIS_API_KEY") or None,
         )
+        if args.smoke_test:
+            # Exercise the same close callback used by the window's title-bar X.
+            app.root.after(5000, app.close)
         app.run()
     except (RuntimeError, ValueError, OSError) as error:
         raise SystemExit(str(error)) from error

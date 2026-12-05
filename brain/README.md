@@ -16,6 +16,37 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Fixed benchmark runner that records Jarvis answers, including the engine responsible for each answer.
 - Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
 
+## Persistent memory, document library, and coding workspace
+
+The local API starts with per-user stores by default:
+
+- Memory: %LOCALAPPDATA%/Jarvis/memory.sqlite on Windows. The store is opt-in per
+  entry: a confirmed=true flag is required for writes. Nothing from a conversation
+  is automatically remembered. Entries can be searched, exported, expired, or
+  deleted. The database is local SQLite plaintext, not encrypted.
+- Document library: %LOCALAPPDATA%/Jarvis/documents.sqlite. Text files are imported
+  only from the configured document import root (default: the user's Documents
+  folder), with explicit retrieval approval and rights-basis metadata. Supported
+  UTF-8 formats: TXT, Markdown, RST, JSONL, CSV, LOG, YAML, TOML and INI. PDF and
+  Office parsing is not included in this stage. Indexed documents are private
+  retrieval context and never become training data.
+- Coding workspace: %USERPROFILE%/JarvisWorkspace. File writes require an explicit
+  confirmation and a matching current SHA-256 for replacements. The API can preview
+  diffs, read/list files and run only fixed Python compileall/pytest profiles. Every
+  test run requires confirmation. The runner is not a security sandbox: pytest
+  executes project code with the current Windows user's permissions.
+
+Useful local endpoints:
+- POST /api/v1/commands/list, /save, /delete, /match
+- POST /api/v1/memory/remember, /list, /recall, /forget, /export
+- POST /api/v1/library/add, /import, /list, /search, /get, /delete
+- POST /api/v1/workspace/list, /read, /preview-write, /write, /check
+- POST /api/v1/coding/plan, /propose, /review, /apply
+
+A document import or memory write is not a training operation. The services are
+separate from the model checkpoint, and all stored information remains local.
+The Windows desktop exposes a My Commands page where the user can create/edit/delete and disable/enable personal recipes, define up to eight example phrases per command, and test recognition against a new phrase. Disabled recipes remain saved but are excluded from matching. Candidate matching first uses lexical/fuzzy matching; when wording differs, a few saved recipes are passed to the local model for semantic selection. The instruction is treated as user-level guidance and cannot grant arbitrary Windows execution. The command-recognition benchmark at `scripts/command_recognition_benchmark.py` reads labelled JSONL cases (`query` plus exact `expected_command` name, or `null` for no match), calls only `/api/v1/commands/match`, and reports exact accuracy, command precision/recall, no-match specificity and per-case predictions. It does not create, edit or delete saved commands. Example: `python scripts/command_recognition_benchmark.py --base-url http://127.0.0.1:8000 --dataset tests/data/command_benchmark.example.jsonl --output command-recognition-report.json`. Add the example commands in the desktop UI first, keeping their names identical to the expected labels. The desktop also exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and a model-assisted coding panel with plan/propose/review/apply stages. The current coding model is deliberately bounded: at most three files per plan, existing source files up to about 1.2 KiB each, and 512 generated tokens per stage. It rejects malformed JSON, validates workspace paths, checks Python syntax, and requires a separate user confirmation to apply. Static review is not behavioral verification, and the coding workflow is not yet a multi-file repair loop or IDE-grade system. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
+
 ## Live web research (opt-in)
 
 Jarvis can search public sources while keeping text generation on the local model.
@@ -248,7 +279,7 @@ Or start the local API and desktop window together in one command:
 
     python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --device auto
 
-The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The Windows desktop workspace is built on Python's standard Tkinter library and requires a Python installation with Tcl/Tk enabled. It draws its own abstract vector identity at runtime and adds no third-party UI package or bundled image/font/audio asset. The shell includes Overview, Chat, Brain, Memory, Files and Projects, PC Control, and Settings. Chat keeps bounded context in memory, displays the producing engine, shows source references, and opens HTTPS links only. The free-generation switch is off by default. Both desktop modes connect only to loopback. Several navigation pages are intentionally marked as not connected until their real backends exist. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
+The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The Windows desktop workspace is built on Python's standard Tkinter library and requires a Python installation with Tcl/Tk enabled. It draws its own abstract vector identity at runtime and adds no third-party UI package or bundled image/font/audio asset. The shell includes Overview, Chat, Brain, Memory, Files and Projects, Coding Agent / Project Checks, and Settings. Chat keeps bounded context in memory, displays the producing engine, shows source references, and opens HTTPS links only. The free-generation and web-search switches are explicit. Both desktop modes connect only to loopback. Memory, document library, workspace and bounded coding-agent stages are connected; Brain and Settings remain informational pages. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 

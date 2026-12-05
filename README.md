@@ -11,7 +11,7 @@ Jarvis is being developed as a Windows desktop AI workspace backed by a local in
 
 ## Current development state
 
-The Windows desktop is the primary client. Its current workspace provides navigation for Overview, Chat, Brain, Memory, Files and Projects, PC Control, and Settings. The chat connects only to a loopback Jarvis API, sends bounded conversation context, shows which local engine handled each answer, and opens source links only when they use HTTPS. The Android client remains available as a separate compatibility application.
+The Windows desktop is the primary client. Its workspace includes Overview, Chat, Brain, Memory, Files and Projects, Coding Agent / Project Checks, and Settings. Memory can be explicitly saved, listed, exported and deleted. The private document library supports approved UTF-8 text imports and search. The My Commands page lets the user create, edit, disable/enable and delete personal natural-language recipes with descriptions, example phrases and instructions. Disabled recipes remain stored but are excluded from matching. Jarvis retrieves likely candidates and asks the local model to decide which active recipe matches the user's wording. The coding-agent panel can plan a small change, propose full-file patches, inspect diffs and Python syntax, and apply only after explicit review and confirmation. The dedicated coding workspace supports file listing/reading, diff preview, confirmed writes with SHA-256 conflict checks, and fixed Python compile/test profiles. The chat connects only to a loopback Jarvis API, sends bounded conversation context, shows which local engine handled each answer, and opens source links only when they use HTTPS. The Android client remains available as a separate compatibility application.
 
 The from-scratch Jarvis Transformer still starts with random weights and is not a capable assistant by itself. A separate, tested import path now supports a real pretrained Qwen2.5-0.5B-Instruct checkpoint: it preserves the native Qwen tokenizer/chat format, maps the source weights into Jarvis's model, and retains upstream model provenance. This is a genuine pretrained Qwen model running inside Jarvis, not a model trained from scratch by this project. The project also includes a reproducible nine-category Russian/English curriculum, a read-only dataset auditor, source-aware retrieval, local tools, the shared question router, and Android/Windows clients.
 
@@ -34,6 +34,18 @@ The corpus pipeline can import Russian and English Wikimedia `pages-articles` XM
 - A legacy optional teacher/judge generator can contact an external provider, but it is not used by the local curriculum, inference or required training path. Use brain.curriculum for reproducible fully local CC0 exercises. The local API itself runs from Jarvis checkpoint weights and does not call hosted models.
 - Remote inference must be exposed through HTTPS with a strong API key. The built-in inference server speaks HTTP and does not terminate TLS.
 - The Android application does not modify Android system files or device settings.
+
+
+
+## Windows portable EXE
+
+The Windows x64 portable build is produced by .github/workflows/windows-exe.yml.
+The downloadable GitHub Actions artifact is named Jarvis-Windows-x64.zip. Extract
+the complete folder and run Jarvis.exe. The package includes the desktop runtime
+and CPU PyTorch dependencies, but not model weights or tokenizer files. By
+default, it connects to a local API at 127.0.0.1:8765. To start its own local API,
+pass --checkpoint and --tokenizer paths to Jarvis.exe. See
+docs/WINDOWS_PORTABLE_BUILD.md for details.
 
 
 ## Run Jarvis locally
@@ -63,4 +75,4 @@ Or start the checkpoint, local API and desktop window together:
 
     python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite
 
-The desktop workspace uses Tkinter from the standard Python installation and draws its own interface artwork at runtime. It does not depend on paid UI packages or bundled third-party image, font, voice, or music assets. Its self-hosted mode stops the local API when the window closes. Both desktop modes connect only to localhost, keep bounded conversation context, display the producing engine and list clickable HTTPS sources. The Memory, Files, and PC Control pages explicitly disclose which backends are not yet connected. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
+The desktop workspace uses Tkinter from the standard Python installation and draws its own interface artwork at runtime. It does not depend on paid UI packages or bundled third-party image, font, voice, or music assets. Its self-hosted mode stops the local API when the window closes. Both desktop modes connect only to localhost, keep bounded conversation context, display the producing engine and list clickable HTTPS sources. The Windows panels manage separate local memory and document-library databases, a local custom-command library, and a dedicated project workspace. The coding agent uses the local model in bounded plan/propose/review/apply stages: at most three files per plan, existing files up to 1.2 KiB in model context, and 512 generated tokens per stage. Malformed JSON and changed files are rejected. Applying a patch requires a separate successful review and user confirmation. Static validation is not behavioral testing, and fixed Python checks are not an OS sandbox. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.

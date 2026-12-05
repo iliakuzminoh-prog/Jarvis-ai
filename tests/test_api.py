@@ -4,6 +4,7 @@ import hashlib
 import json
 import threading
 from pathlib import Path
+from typing import Any
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -13,6 +14,11 @@ import pytest
 from brain.console import send_chat, validate_local_api_url
 from brain.knowledge import build_index
 from brain.research import ResearchService, SearchResult
+from brain.memory import PersistentMemoryStore
+from brain.library import DocumentLibrary
+from brain.workspace import WorkspaceAgent
+from brain.coding_agent import CodingAgent
+from brain.commands import CustomCommandResolver, CustomCommandStore
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -64,6 +70,58 @@ def local_api():
         thread.join(timeout=3)
 
 
+@pytest.fixture
+def local_api_with_capabilities(tmp_path: Path):
+    runtime = FakeRuntime()
+    runtime.memory_store = PersistentMemoryStore(tmp_path / "memory.sqlite")
+    runtime.document_library = DocumentLibrary(
+        tmp_path / "library.sqlite",
+        import_root=tmp_path / "document-imports",
+    )
+    runtime.workspace_agent = WorkspaceAgent(tmp_path / "workspace")
+
+    class ApiFakeCodingGenerator:
+        def __call__(self, prompt: str, max_tokens: int) -> str:
+            if "JARVIS_CODING_PLAN" in prompt:
+                return (
+                    '{"summary":"Set the sample value to 42","steps":["Inspect main.py","Update the value"],'
+                    '"files":["main.py"],"checks":["python-compileall"]}'
+                )
+            if "JARVIS_CODING_PATCH" in prompt:
+                return '{"changes":[{"path":"main.py","summary":"Update the value","content":"value = 42\\n"}]}'
+            raise AssertionError("Unexpected coding-agent prompt")
+
+    runtime.coding_agent = CodingAgent(runtime.workspace_agent, ApiFakeCodingGenerator())
+    runtime.command_store = CustomCommandStore(tmp_path / "commands.sqlite")
+
+    class ApiFakeCommandSelector:
+        def __call__(self, prompt: str, max_tokens: int) -> str:
+            payload = json.loads(prompt.splitlines()[-1])
+            query = payload["query"].casefold()
+            candidates = payload["candidates"]
+            relevant = any(
+                marker in query
+                for marker in ("компил", "сборк", "ошиб", "проект", "код")
+            )
+            selected_id = candidates[0]["id"] if relevant and candidates else None
+            return json.dumps({"command_id": selected_id})
+
+    runtime.command_resolver = CustomCommandResolver(
+        runtime.command_store,
+        ApiFakeCommandSelector(),
+    )
+    server = create_server(runtime, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield base_url
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def _request(url: str, *, method: str = "GET", payload: dict | None = None, key: str | None = None):
     headers = {}
     data = None
@@ -75,6 +133,367 @@ def _request(url: str, *, method: str = "GET", payload: dict | None = None, key:
     request = Request(url, data=data, headers=headers, method=method)
     with urlopen(request, timeout=5) as response:
         return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def test_coding_agent_api_plan_propose_review_and_apply_requires_confirmation(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    _, listed = _request(
+        base + "/api/v1/workspace/list",
+        method="POST",
+        payload={"limit": 20},
+    )
+    assert listed["count"] == 0
+    _, created = _request(
+        base + "/api/v1/workspace/write",
+        method="POST",
+        payload={
+            "path": "main.py",
+            "content": "value = 1\n",
+            "confirmed": True,
+        },
+    )
+    assert created["written"] is True
+
+    _, plan = _request(
+        base + "/api/v1/coding/plan",
+        method="POST",
+        payload={"task": "Set the sample value to 42."},
+    )
+    assert plan["status"] == "planned"
+    session_id = plan["session_id"]
+
+    _, proposal = _request(
+        base + "/api/v1/coding/propose",
+        method="POST",
+        payload={"session_id": session_id},
+    )
+    assert proposal["status"] == "proposed"
+    assert proposal["count"] == 1
+
+    with pytest.raises(HTTPError) as not_reviewed:
+        _request(
+            base + "/api/v1/coding/apply",
+            method="POST",
+            payload={"session_id": session_id, "confirmed": True},
+        )
+    assert not_reviewed.value.code == 422
+
+    _, review = _request(
+        base + "/api/v1/coding/review",
+        method="POST",
+        payload={"session_id": session_id},
+    )
+    assert review["apply_allowed"] is True
+    assert review["files"][0]["syntax_checked"] is True
+
+    with pytest.raises(HTTPError) as denied:
+        _request(
+            base + "/api/v1/coding/apply",
+            method="POST",
+            payload={"session_id": session_id, "confirmed": False},
+        )
+    assert denied.value.code == 403
+
+    _, applied = _request(
+        base + "/api/v1/coding/apply",
+        method="POST",
+        payload={"session_id": session_id, "confirmed": True},
+    )
+    assert applied["status"] == "applied"
+    _, file = _request(
+        base + "/api/v1/workspace/read",
+        method="POST",
+        payload={"path": "main.py"},
+    )
+    assert file["content"] == "value = 42\n"
+
+
+def test_custom_command_api_save_update_match_and_delete_requires_confirmation(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    command = {
+        "name": "Проверка проекта",
+        "description": "Проверить сборку и найти причины ошибок.",
+        "instructions": "Сначала изучи ошибки, затем объясни причину и предложи безопасное исправление.",
+        "examples": [
+            "проверь проект",
+            "разберись со сбоями сборки",
+            "почему не компилируется",
+        ],
+        "enabled": True,
+    }
+
+    with pytest.raises(HTTPError) as denied_save:
+        _request(
+            base + "/api/v1/commands/save",
+            method="POST",
+            payload={**command, "confirmed": False},
+        )
+    assert denied_save.value.code == 403
+
+    status, saved = _request(
+        base + "/api/v1/commands/save",
+        method="POST",
+        payload={**command, "confirmed": True},
+    )
+    assert status == 201
+    command_id = saved["command"]["id"]
+
+    _, matched = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "проверь проектом", "limit": 5},
+    )
+    assert matched["count"] == 1
+    assert matched["selected_command"]["id"] == command_id
+    assert matched["selection_mode"] == "high_confidence_match"
+
+    updated_command = {
+        **command,
+        "command_id": command_id,
+        "name": "Анализ проекта",
+        "description": "Аккуратно изучить структуру проекта.",
+        "instructions": "Составь план исследования, не меняй файлы автоматически.",
+        "examples": ["изучи проект", "разбери структуру приложения"],
+        "confirmed": True,
+    }
+    status, updated = _request(
+        base + "/api/v1/commands/save",
+        method="POST",
+        payload=updated_command,
+    )
+    assert status == 200
+    assert updated["command"]["id"] == command_id
+    assert updated["command"]["name"] == "Анализ проекта"
+
+    _, semantic = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "помоги выяснить почему компилятор ломается при сборке", "limit": 5},
+    )
+    assert semantic["count"] == 1
+    assert semantic["selection_mode"] == "local_model_semantic_review"
+    assert semantic["selected_command"]["id"] == command_id
+
+    _, unrelated = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "объясни устройство атома простыми словами", "limit": 5},
+    )
+    assert unrelated["selected_command"] is None
+    assert unrelated["selection_mode"] == "model_no_match"
+
+    _, disabled = _request(
+        base + "/api/v1/commands/save",
+        method="POST",
+        payload={
+            **updated_command,
+            "enabled": False,
+        },
+    )
+    assert disabled["command"]["enabled"] is False
+    _, no_match = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "изучи проект", "limit": 5},
+    )
+    assert no_match["selected_command"] is None
+    assert no_match["count"] == 0
+    assert no_match["selection_mode"] == "no_commands"
+
+    with pytest.raises(HTTPError) as denied_delete:
+        _request(
+            base + "/api/v1/commands/delete",
+            method="POST",
+            payload={"command_id": command_id, "confirmed": False},
+        )
+    assert denied_delete.value.code == 403
+
+    _, deleted = _request(
+        base + "/api/v1/commands/delete",
+        method="POST",
+        payload={"command_id": command_id, "confirmed": True},
+    )
+    assert deleted["deleted"] is True
+
+
+def test_memory_api_requires_confirmation_persists_recalls_and_deletes(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    with pytest.raises(HTTPError) as denied:
+        _request(
+            base + "/api/v1/memory/remember",
+            method="POST",
+            payload={"content": "User prefers Russian interface.", "confirmed": False},
+        )
+    assert denied.value.code == 403
+
+    status, stored = _request(
+        base + "/api/v1/memory/remember",
+        method="POST",
+        payload={
+            "content": "User prefers a Russian interface and concise answers.",
+            "category": "preferences",
+            "tags": ["language", "style"],
+            "confirmed": True,
+        },
+    )
+    assert status == 201
+    memory_id = stored["entry"]["id"]
+
+    _, recalled = _request(
+        base + "/api/v1/memory/recall",
+        method="POST",
+        payload={"query": "Russian interface", "limit": 3},
+    )
+    assert recalled["count"] == 1
+    assert recalled["entries"][0]["id"] == memory_id
+
+    _, deleted = _request(
+        base + "/api/v1/memory/forget",
+        method="POST",
+        payload={"memory_id": memory_id},
+    )
+    assert deleted["deleted"] is True
+
+
+def test_document_library_api_requires_approval_and_indexes_private_sources(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    payload = {
+        "title": "Project architecture",
+        "content": "Jarvis uses a local document library with SQLite full text search.",
+        "source_ref": "user:architecture-note",
+        "rights_basis": "user-created private note",
+        "tags": ["jarvis", "architecture"],
+    }
+    with pytest.raises(HTTPError) as denied:
+        _request(
+            base + "/api/v1/library/add",
+            method="POST",
+            payload={**payload, "approved_for_retrieval": False},
+        )
+    assert denied.value.code == 403
+
+    status, added = _request(
+        base + "/api/v1/library/add",
+        method="POST",
+        payload={**payload, "approved_for_retrieval": True},
+    )
+    assert status == 201
+    document_id = added["document"]["id"]
+
+    _, searched = _request(
+        base + "/api/v1/library/search",
+        method="POST",
+        payload={"query": "SQLite document library"},
+    )
+    assert searched["count"] == 1
+    assert searched["results"][0]["id"] == document_id
+
+    _, deleted = _request(
+        base + "/api/v1/library/delete",
+        method="POST",
+        payload={"document_id": document_id},
+    )
+    assert deleted["deleted"] is True
+
+
+def test_workspace_api_previews_writes_and_requires_confirmation_for_checks(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    code = "value = 42\n"
+    _, preview = _request(
+        base + "/api/v1/workspace/preview-write",
+        method="POST",
+        payload={"path": "src/main.py", "content": code},
+    )
+    assert preview["exists"] is False
+    assert preview["changed"] is True
+
+    with pytest.raises(HTTPError) as denied_write:
+        _request(
+            base + "/api/v1/workspace/write",
+            method="POST",
+            payload={"path": "src/main.py", "content": code, "confirmed": False},
+        )
+    assert denied_write.value.code == 403
+
+    _, written = _request(
+        base + "/api/v1/workspace/write",
+        method="POST",
+        payload={"path": "src/main.py", "content": code, "confirmed": True},
+    )
+    assert written["written"] is True
+
+    _, read = _request(
+        base + "/api/v1/workspace/read",
+        method="POST",
+        payload={"path": "src/main.py"},
+    )
+    assert read["content"] == code
+
+    with pytest.raises(HTTPError) as denied_check:
+        _request(
+            base + "/api/v1/workspace/check",
+            method="POST",
+            payload={"profile": "python-compileall", "confirmed": False},
+        )
+    assert denied_check.value.code == 403
+
+    _, checked = _request(
+        base + "/api/v1/workspace/check",
+        method="POST",
+        payload={
+            "profile": "python-compileall",
+            "confirmed": True,
+            "timeout_seconds": 30,
+        },
+    )
+    assert checked["passed"] is True
+    assert checked["shell_used"] is False
+
+
+def test_ask_api_forwards_selected_custom_command_to_desktop_client() -> None:
+    class RuntimeWithSelectedCommand(FakeRuntime):
+        def route_question(self, question, *, messages=None, **options):
+            result = super().route_question(
+                question,
+                messages=messages,
+                **options,
+            )
+            result["custom_command"] = {
+                "id": "test-command-id",
+                "name": "Проверка проекта",
+                "selection_mode": "local_model_semantic_review",
+            }
+            return result
+
+    server = create_server(RuntimeWithSelectedCommand(), host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        _, response = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Разберись с проектом.", "max_tokens": 16},
+        )
+        assert response["custom_command"] == {
+            "id": "test-command-id",
+            "name": "Проверка проекта",
+            "selection_mode": "local_model_semantic_review",
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
 
 
 def test_local_health_models_and_openapi(local_api: str) -> None:
@@ -95,6 +514,14 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     status, spec = _request(local_api + "/api/v1/openapi.json")
     assert status == 200
     assert spec["info"]["title"] == "Jarvis Local API"
+    assert "/api/v1/coding/plan" in spec["paths"]
+    assert "/api/v1/coding/propose" in spec["paths"]
+    assert "/api/v1/coding/review" in spec["paths"]
+    assert "/api/v1/coding/apply" in spec["paths"]
+    assert "/api/v1/commands/list" in spec["paths"]
+    assert "/api/v1/commands/save" in spec["paths"]
+    assert "/api/v1/commands/delete" in spec["paths"]
+    assert "/api/v1/commands/match" in spec["paths"]
     assert "use_web_research" in spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]
@@ -559,6 +986,98 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_jarvis_runtime_selects_custom_command_and_injects_only_the_selected_recipe(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "command-runtime-corpus.txt"
+    corpus.write_text(
+        "<|user|> Привет, Jarvis.\n<|assistant|> Здравствуйте.\n",
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(
+        corpus,
+        tmp_path / "command-runtime-tokenizer",
+        vocab_size=512,
+    )
+    tokenizer_path = tmp_path / "command-runtime-tokenizer.model"
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=64,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config)
+    checkpoint_path = tmp_path / "command-runtime.pt"
+    import torch
+
+    torch.save(
+        {
+            "format_version": 2,
+            "config": config.to_dict(),
+            "model_state": model.state_dict(),
+            "tokenizer_sha256": hashlib.sha256(tokenizer_path.read_bytes()).hexdigest(),
+        },
+        checkpoint_path,
+    )
+
+    runtime = JarvisRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+        commands_db_path=tmp_path / "commands.sqlite",
+    )
+    command = runtime.command_store.save(
+        name="Проверка проекта",
+        description="Изучить ошибки сборки и объяснить причину.",
+        instructions="Сначала составь краткий план, затем объясни найденные ошибки.",
+        examples=["проверь проект", "разберись со сбоями сборки"],
+        confirmed=True,
+    )
+    complete_calls: list[list[dict[str, Any]]] = []
+
+    def fake_complete(messages, **options):
+        complete_calls.append(messages)
+        latest_user = next(
+            item["content"] for item in reversed(messages)
+            if item.get("role") == "user"
+        )
+        if "JARVIS_CUSTOM_COMMAND_SELECTION" in latest_user:
+            return json.dumps({"command_id": command["id"]}), 12, 4
+        return "Ответ обработан с пользовательской командой.", 14, 6
+
+    runtime.complete = fake_complete
+    result = runtime.route_question(
+        "Could you investigate why this application fails?",
+        max_tokens=16,
+    )
+
+    assert result["custom_command"] == {
+        "id": command["id"],
+        "name": "Проверка проекта",
+        "selection_mode": "local_model_semantic_review",
+    }
+    assert result["answer"] == "Ответ обработан с пользовательской командой."
+    assert len(complete_calls) == 2
+    final_messages = complete_calls[-1]
+    command_contexts = [
+        item for item in final_messages
+        if item.get("role") == "system"
+        and "Сначала составь краткий план" in item.get("content", "")
+    ]
+    assert len(command_contexts) == 1
+
+    # Deterministic tools run before semantic command selection and do not
+    # trigger an unnecessary second model pass.
+    complete_calls.clear()
+    calculation = runtime.route_question("Сколько секунд в трех минутах?")
+    assert calculation["engine"] == "local_unit_converter"
+    assert calculation["custom_command"] is None
+    assert complete_calls == []
 
 
 def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
