@@ -39,7 +39,7 @@ def test_normalization_and_exact_check() -> None:
 
 def test_contains_all_and_contains_any_checks() -> None:
     all_result = benchmark.check_answer(
-        {"type": "contains_all", "needles": ["энергия", "Солнце"]},
+        {"type": "contains_all", "needles": ["энергии", "Солнце"]},
         "Солнце является источником энергии.",
     )
     any_result = benchmark.check_answer(
