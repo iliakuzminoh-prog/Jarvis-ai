@@ -8,7 +8,6 @@ Jarvis weights. The original source identity and revision stay in metadata.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -391,6 +390,7 @@ def import_model(
             "source_model_id": model_id,
             "source_revision": revision,
             "license": "Apache-2.0",
+            "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
             "model_card_url": f"https://huggingface.co/{model_id}",
             "source_config_sha256": sha256_file(config_path),
             "importer": "brain.import_pretrained",
