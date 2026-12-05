@@ -170,7 +170,7 @@ def test_answer_refuses_single_term_query_even_when_a_document_matches(
 
 def test_search_returns_only_one_chunk_per_document(tmp_path: Path) -> None:
     source = tmp_path / "long.jsonl"
-    record = {
+    long_record = {
         "text": " ".join(
             f"Уникальный фрагмент {index} содержит данные о фотосинтезе и растениях."
             for index in range(80)
@@ -181,13 +181,27 @@ def test_search_returns_only_one_chunk_per_document(tmp_path: Path) -> None:
         "license": "CC0-1.0",
         "approved": True,
     }
-    _write_jsonl(source, [record])
+    independent_record = {
+        "text": (
+            "Фотосинтез растений использует солнечный свет, воду и углекислый газ "
+            "для образования органических веществ."
+        ),
+        "source": "independent-fixture",
+        "source_id": "independent-document",
+        "title": "Растения и фотосинтез",
+        "license": "CC0-1.0",
+        "approved": True,
+    }
+    _write_jsonl(source, [long_record, independent_record])
     index_path = tmp_path / "knowledge.sqlite"
     build_index([source], index_path, chunk_chars=250)
 
     results = LocalKnowledgeIndex(index_path).search("фотосинтез растений", limit=10)
-    assert len(results) == 1
-    assert results[0]["source_id"] == "one-long-document"
+    assert len(results) == 2
+    assert {item["source_id"] for item in results} == {
+        "one-long-document",
+        "independent-document",
+    }
 
 
 def test_answer_reports_multiple_independent_supporting_documents(
@@ -310,6 +324,20 @@ def test_search_validates_query_and_result_limit(
 
     with pytest.raises(ValueError):
         LocalKnowledgeIndex(index_path).search(query, limit=limit)
+
+
+def test_search_and_answer_reject_queries_with_too_many_terms(tmp_path: Path) -> None:
+    source = tmp_path / "curated.jsonl"
+    index_path = tmp_path / "knowledge.sqlite"
+    _write_jsonl(source, _records())
+    build_index([source], index_path)
+    index = LocalKnowledgeIndex(index_path)
+    query = " ".join(f"term{value}" for value in range(65))
+
+    with pytest.raises(ValueError, match="too many meaningful terms"):
+        index.search(query)
+    with pytest.raises(ValueError, match="too many meaningful terms"):
+        index.answer(query)
 
 
 def test_answer_validates_confidence_threshold(tmp_path: Path) -> None:
