@@ -56,6 +56,40 @@ class AndroidTaskAgentTest {
     }
 
     @Test
+    fun plansBatteryCheckThenExplicitScreenshotAsFinalSystemAction() {
+        val plan = agent.plan("проверь заряд батареи, затем сделай скриншот")
+
+        assertEquals(2, plan?.steps?.size)
+        assertTrue(plan?.requiresUserReview == true)
+        assertEquals(
+            MobileCommand.BatteryStatus,
+            plan?.steps?.first()?.command
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.TAKE_SCREENSHOT),
+            plan?.steps?.last()?.command
+        )
+    }
+
+    @Test
+    fun plansPowerMenuAsAnExplicitSingleSystemAction() {
+        val plan = agent.plan("открой меню питания")
+
+        assertEquals(1, plan?.steps?.size)
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.POWER_DIALOG),
+            plan?.steps?.single()?.command
+        )
+    }
+
+    @Test
+    fun rejectsScreenshotBeforeAnotherExternalAction() {
+        assertNull(
+            agent.plan("сделай скриншот, затем открой настройки Wi-Fi")
+        )
+    }
+
+    @Test
     fun rejectsWholePlanWhenAnyStepIsUnknown() {
         assertNull(
             agent.plan("проверь заряд батареи, затем купи мне билет")
