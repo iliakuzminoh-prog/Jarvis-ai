@@ -151,6 +151,8 @@ def test_evaluate_checkpoint_writes_atomic_predictions_and_category_metrics(
                 "knowledge_available": False,
                 "knowledge_found": False,
                 "knowledge_confidence": 0.0,
+                "supporting_source_count": 0,
+                "knowledge_reason": "knowledge_index_not_configured",
                 "sources": [],
             }
 
@@ -239,6 +241,8 @@ def test_evaluate_routes_through_local_knowledge_and_records_provenance(
                 "knowledge_available": True,
                 "knowledge_found": True,
                 "knowledge_confidence": 0.9,
+                "supporting_source_count": 1,
+                "knowledge_reason": "local_source_passage_found",
                 "sources": [
                     {
                         "title": "Столица Германии",
