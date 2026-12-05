@@ -580,27 +580,79 @@ class JarvisDesktop:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Desktop UI for the loopback-only Jarvis API"
+        description="Desktop UI for the local Jarvis API or a self-hosted Jarvis checkpoint"
     )
     parser.add_argument(
         "--url",
-        default="http://127.0.0.1:8765",
-        help="Local Jarvis API base URL (loopback only)",
+        default=None,
+        help="Existing local Jarvis API base URL (loopback only)",
     )
+    parser.add_argument("--checkpoint", default=None, help="Local Jarvis model checkpoint")
+    parser.add_argument("--tokenizer", default=None, help="Local SentencePiece tokenizer")
+    parser.add_argument(
+        "--knowledge-index",
+        default=None,
+        help="Optional local SQLite knowledge index",
+    )
+    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
+    parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--max-tokens", type=int, default=128)
     args = parser.parse_args()
     if not 1 <= args.max_tokens <= 512:
         raise SystemExit("--max-tokens must be between 1 and 512")
+    if not 1 <= args.port <= 65535:
+        raise SystemExit("--port must be between 1 and 65535")
 
+    self_hosted = any(
+        value is not None
+        for value in (args.checkpoint, args.tokenizer, args.knowledge_index)
+    )
+    if self_hosted and (not args.checkpoint or not args.tokenizer):
+        raise SystemExit("--checkpoint and --tokenizer must be provided together")
+    if self_hosted and args.url:
+        raise SystemExit("Use either --url or --checkpoint/--tokenizer, not both")
+
+    local_server = None
+    server_thread = None
     try:
+        if self_hosted:
+            from .server import JarvisRuntime, create_server
+
+            runtime = JarvisRuntime(
+                args.checkpoint,
+                args.tokenizer,
+                device=args.device,
+                knowledge_index_path=args.knowledge_index,
+            )
+            local_server = create_server(
+                runtime,
+                host="127.0.0.1",
+                port=args.port,
+            )
+            server_thread = threading.Thread(
+                target=local_server.serve_forever,
+                name="jarvis-desktop-local-api",
+                daemon=True,
+            )
+            server_thread.start()
+            api_url = "http://127.0.0.1:" + str(local_server.server_address[1])
+        else:
+            api_url = args.url or "http://127.0.0.1:8765"
+
         app = JarvisDesktop(
-            api_url=args.url,
+            api_url=api_url,
             max_tokens=args.max_tokens,
             api_key=os.environ.get("JARVIS_API_KEY") or None,
         )
         app.run()
-    except (RuntimeError, ValueError) as error:
+    except (RuntimeError, ValueError, OSError) as error:
         raise SystemExit(str(error)) from error
+    finally:
+        if local_server is not None:
+            local_server.shutdown()
+            local_server.server_close()
+        if server_thread is not None:
+            server_thread.join(timeout=3)
 
 
 if __name__ == "__main__":
