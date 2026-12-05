@@ -128,20 +128,25 @@ def test_local_import_rejects_bad_utf8_and_nul_binary_text(tmp_path):
 
 
 def test_local_import_enforces_file_and_output_size_limits_and_cleans_temp_files(tmp_path):
-    source = tmp_path / "large.txt"
-    source.write_text(valid_paragraph("Large") * 20, encoding="utf-8")
+    small_source = tmp_path / "small.txt"
+    small_source.write_text(valid_paragraph("Large"), encoding="utf-8")
     output = tmp_path / "corpus.jsonl"
 
     with pytest.raises(LocalCorpusError, match="per-file limit"):
         import_local_corpus(
-            **import_args([source], output, max_file_bytes=1_024)
+            **import_args([small_source], output, max_file_bytes=1_024)
         )
+
+    large_source = tmp_path / "many-paragraphs.txt"
+    large_source.write_text(
+        "\n\n".join(valid_paragraph(f"Unique record {index}") for index in range(5_000)),
+        encoding="utf-8",
+    )
     with pytest.raises(LocalCorpusError, match="output-size limit"):
         import_local_corpus(
             **import_args(
-                [source],
+                [large_source],
                 output,
-                max_output_bytes=1_000_000,
                 max_chars=200,
                 max_output_bytes=1_000_000,
             )
@@ -149,7 +154,6 @@ def test_local_import_enforces_file_and_output_size_limits_and_cleans_temp_files
     assert not output.exists()
     assert not list(tmp_path.glob(".corpus.jsonl.*.tmp"))
     assert not list(tmp_path.glob(".jarvis-corpus-dedupe-*.sqlite3"))
-
 
 def test_local_import_rejects_symlink_input_and_skips_nested_symlink_files(tmp_path):
     real_dir = tmp_path / "real"
