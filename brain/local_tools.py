@@ -239,10 +239,10 @@ def solve_local_question(question: str) -> LocalToolResult | None:
             return sequence
 
         percentage = re.search(
-        rf"({_NUMBER})\s*(?:%|процент(?:а|ов)?|percent(?:age)?|per\s+cent)"
-        rf"\s*(?:от|of)\s*({_NUMBER})",
-        text,
-    )
+            rf"({_NUMBER})\s*(?:%|процент(?:а|ов)?|percent(?:age)?|per\s+cent)"
+            rf"\s*(?:от|of)\s*({_NUMBER})",
+            text,
+        )
         if percentage:
             value = _parse_number(percentage.group(1)) * _parse_number(percentage.group(2)) / 100
             return LocalToolResult("local_calculator", _format_number(value))
