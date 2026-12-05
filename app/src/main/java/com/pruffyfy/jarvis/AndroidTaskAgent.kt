@@ -42,13 +42,17 @@ internal data class AgentTaskEvent(
 internal data class AgentTaskResult(
     val succeeded: Boolean,
     val stoppedEarly: Boolean,
+    val plannedSteps: Int,
     val events: List<AgentTaskEvent>
 ) {
     val completedSteps: Int
         get() = events.count { it.succeeded }
 
-    val totalSteps: Int
+    val attemptedSteps: Int
         get() = events.size
+
+    val totalSteps: Int
+        get() = plannedSteps
 }
 
 /**
@@ -139,6 +143,7 @@ internal class AndroidTaskAgent(
                 return AgentTaskResult(
                     succeeded = false,
                     stoppedEarly = step.index < plan.steps.size,
+                    plannedSteps = plan.steps.size,
                     events = events.toList()
                 )
             }
@@ -147,6 +152,7 @@ internal class AndroidTaskAgent(
         return AgentTaskResult(
             succeeded = true,
             stoppedEarly = false,
+            plannedSteps = plan.steps.size,
             events = events.toList()
         )
     }
