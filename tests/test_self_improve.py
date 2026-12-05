@@ -367,3 +367,81 @@ def test_self_improve_does_not_allow_disk_quota_reduction_on_resume(tmp_path, mo
             **{**options, "max_output_gb": 1.0},
             resume=True,
         )
+
+
+
+def test_self_improve_can_increase_heldout_evaluation_output_quota_on_resume(
+    tmp_path,
+    monkeypatch,
+):
+    calls = {}
+    install_fake_pipeline(monkeypatch, calls)
+    original_evaluate = self_improve.run_local_curriculum
+    attempts = {"count": 0}
+
+    def stop_evaluation_once(**kwargs):
+        attempts["count"] += 1
+        calls["evaluation"] = kwargs
+        if attempts["count"] == 1:
+            output = Path(kwargs["output_path"])
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text('{"partial":true}\n', encoding="utf-8")
+            return {
+                "complete": False,
+                "stop_reason": "output_budget",
+                "total_completed": 1,
+            }
+        return original_evaluate(**kwargs)
+
+    monkeypatch.setattr(self_improve, "run_local_curriculum", stop_evaluation_once)
+    run_dir = tmp_path / "evaluation-quota"
+    options = {
+        "run_dir": run_dir,
+        "curriculum_count": 40,
+        "evaluation_count": 5,
+        "steps": 4,
+        "seed": 12,
+        "families": ("arithmetic",),
+        "vocab_size": 512,
+        "max_output_gb": 1.0,
+        "evaluation_output_gb": 1.0,
+        "preflight_result": hardware(),
+    }
+
+    with pytest.raises(self_improve.SelfImproveError, match="Held-out evaluation did not complete"):
+        self_improve.run_self_improve(**options)
+
+    resumed = self_improve.run_self_improve(
+        **{**options, "evaluation_output_gb": 2.0},
+        resume=True,
+    )
+    assert resumed["status"] == "completed"
+    assert attempts["count"] == 2
+    assert calls["evaluation"]["resume"] is True
+    assert calls["evaluation"]["max_output_bytes"] == 2_000_000_000
+
+
+def test_self_improve_rejects_reducing_evaluation_output_quota_on_resume(
+    tmp_path,
+    monkeypatch,
+):
+    calls = {}
+    install_fake_pipeline(monkeypatch, calls)
+    run_dir = tmp_path / "evaluation-quota-reduction"
+    options = {
+        "run_dir": run_dir,
+        "curriculum_count": 20,
+        "evaluation_count": 5,
+        "steps": 4,
+        "seed": 12,
+        "families": ("arithmetic",),
+        "vocab_size": 512,
+        "evaluation_output_gb": 2.0,
+        "preflight_result": hardware(),
+    }
+    self_improve.run_self_improve(**options)
+    with pytest.raises(ValueError, match="--evaluation-output-gb may only be increased"):
+        self_improve.run_self_improve(
+            **{**options, "evaluation_output_gb": 1.0},
+            resume=True,
+        )
