@@ -33,6 +33,7 @@ _FAMILIES = (
     "code_trace",
     "modular_arithmetic",
     "combinatorics",
+    "tool_use",
 )
 _FAMILY_BUILDERS: dict[str, Callable[[random.Random, int, str], tuple[str, str, str]]] = {}
 
@@ -205,6 +206,72 @@ def _combinatorics(rng: random.Random, level: int, lang: str) -> tuple[str, str,
     return _format(lang, ru, en), str(answer), "integer"
 
 
+def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]:
+    """Teach the exact, bounded local-tool action protocol used by the agent."""
+    action_kind = (level - 1 + rng.randrange(4)) % 4
+    if action_kind == 0:
+        request_ru = "Покажи список файлов в текущей рабочей папке."
+        request_en = "List the files in the current workspace directory."
+        action = {
+            "action": "tool_call",
+            "tool": "workspace_list_files",
+            "arguments": {"directory": "."},
+        }
+    elif action_kind == 1:
+        filename = rng.choice(("notes.txt", "README.md", "plan.txt", "report.txt"))
+        request_ru = f"Прочитай текстовый файл {filename} из рабочей папки."
+        request_en = f"Read the text file {filename} from the workspace."
+        action = {
+            "action": "tool_call",
+            "tool": "workspace_read_file",
+            "arguments": {"path": filename},
+        }
+    elif action_kind == 2:
+        term = rng.choice(("deadline", "Jarvis", "ошибка", "проект", "готово"))
+        request_ru = f"Найди текст {term!r} во всех текстовых файлах рабочей папки."
+        request_en = f"Search for the text {term!r} in the workspace text files."
+        action = {
+            "action": "tool_call",
+            "tool": "workspace_search_text",
+            "arguments": {"query": term, "directory": "."},
+        }
+    else:
+        filename = rng.choice(("draft.txt", "summary.txt", "todo.txt"))
+        note = rng.choice(
+            (
+                "Проверка локального инструмента.",
+                "Jarvis должен проверить результат.",
+                "Новая заметка проекта.",
+                "Локальная задача сохранена.",
+            )
+        )
+        request_ru = f"Создай файл {filename} и запиши в него текст: {note}"
+        request_en = f"Create {filename} and write this text into it: {note}"
+        action = {
+            "action": "tool_call",
+            "tool": "workspace_write_file",
+            "arguments": {
+                "path": filename,
+                "content": note,
+                "overwrite": False,
+            },
+        }
+
+    protocol_ru = (
+        "Выбери только подходящий локальный инструмент. Верни один JSON-объект "
+        'без Markdown: {"action":"tool_call","tool":"ИМЯ","arguments":{...}}. '
+        "Не утверждай, что действие уже выполнено."
+    )
+    protocol_en = (
+        "Choose only the appropriate local tool. Return one JSON object with no Markdown: "
+        '{"action":"tool_call","tool":"NAME","arguments":{...}}. '
+        "Do not claim that the action has already succeeded."
+    )
+    question = _format(lang, request_ru, request_en) + "\n" + _format(lang, protocol_ru, protocol_en)
+    answer = json.dumps(action, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return question, answer, "json"
+
+
 _FAMILY_BUILDERS.update({
     "arithmetic": _arithmetic,
     "linear_equation": _linear_equation,
@@ -214,6 +281,7 @@ _FAMILY_BUILDERS.update({
     "code_trace": _code_trace,
     "modular_arithmetic": _modular_arithmetic,
     "combinatorics": _combinatorics,
+    "tool_use": _tool_use,
 })
 
 
@@ -292,6 +360,18 @@ def check_answer(task: dict[str, Any], candidate: str) -> bool:
             "false": {"false", "0", "нет", "ложь"},
         }
         return actual in aliases[expected]
+    if task["answer_type"] == "json":
+        fence = chr(96) * 3
+        if actual.startswith(fence) and actual.endswith(fence):
+            actual = actual[len(fence):-len(fence)].strip()
+            if actual.lower().startswith("json"):
+                actual = actual[4:].strip()
+        try:
+            actual_object = json.loads(actual)
+            expected_object = json.loads(task["reference_answer"])
+        except (json.JSONDecodeError, TypeError):
+            return False
+        return actual_object == expected_object
     return actual == expected
 
 
