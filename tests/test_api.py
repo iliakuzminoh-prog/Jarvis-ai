@@ -17,6 +17,8 @@ from brain.tokenizer import JarvisTokenizer
 
 
 class FakeRuntime:
+    completion_engine = "test-runtime"
+    local_tool_names: tuple[str, ...] = ()
     model_name = "jarvis-test-checkpoint"
     device = "cpu"
     parameter_count = 12345
@@ -62,6 +64,7 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert health["status"] == "ok"
     assert health["offline_inference"] is True
     assert health["model"] == "jarvis-test-checkpoint"
+    assert health["local_tools"] == []
 
     status, models = _request(local_api + "/api/v1/models")
     assert status == 200
@@ -87,6 +90,7 @@ def test_native_chat_and_generate_endpoints(local_api: str) -> None:
     )
     assert status == 200
     assert chat["object"] == "jarvis.chat"
+    assert chat["engine"] == "test-runtime"
     assert chat["message"]["role"] == "assistant"
     assert "Привет, Jarvis" in chat["message"]["content"]
     assert chat["usage"]["prompt_tokens"] == 17
@@ -98,6 +102,7 @@ def test_native_chat_and_generate_endpoints(local_api: str) -> None:
     )
     assert status == 200
     assert generated["object"] == "jarvis.generation"
+    assert generated["engine"] == "test-runtime"
     assert "Сделай краткое резюме" in generated["text"]
 
 
@@ -247,17 +252,45 @@ def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
         assert health["offline_inference"] is True
         assert health["parameters"] == model.parameter_count()
 
+        questions = [
+            ("Ответь только числом: 19 + 23.", "42", "local_calculator"),
+            ("144 разделить на 12", "12", "local_calculator"),
+            ("Сколько составляет 15 процентов от 200?", "30", "local_calculator"),
+            (
+                "Прямоугольник имеет стороны 4 и 7. Найди периметр.",
+                "22",
+                "local_geometry",
+            ),
+            (
+                "Продолжи последовательность: 3, 6, 12, 24.",
+                "48",
+                "local_sequence_solver",
+            ),
+            ("Сколько секунд в трех минутах?", "180", "local_unit_converter"),
+        ]
+        for question, expected, engine in questions:
+            response = send_chat(
+                base_url,
+                [{"role": "user", "content": question}],
+                max_tokens=16,
+                temperature=0.7,
+                top_k=1,
+            )
+            assert response["message"]["content"] == expected
+            assert response["engine"] == engine
+            assert response["model"] == "jarvis-own-checkpoint"
+            assert response["usage"]["prompt_tokens"] > 0
+
+        # A non-tool question must still go through the local Transformer.
         response = send_chat(
             base_url,
-            [{"role": "user", "content": "Привет, Jarvis. Ответь коротко."}],
+            [{"role": "user", "content": "Объясни фотосинтез простыми словами."}],
             max_tokens=4,
             temperature=0.7,
             top_k=1,
         )
-        answer = response["message"]["content"]
-        assert isinstance(answer, str)
-        assert response["model"] == "jarvis-own-checkpoint"
-        assert response["usage"]["prompt_tokens"] > 0
+        assert response["engine"] == "transformer"
+        assert isinstance(response["message"]["content"], str)
         assert 0 <= response["usage"]["completion_tokens"] <= 4
     finally:
         server.shutdown()
