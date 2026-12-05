@@ -201,8 +201,27 @@ def run_self_improve(
         if not run_path.is_dir() or not state_path.is_file():
             raise FileNotFoundError("Resume requires an existing run directory and run_state.json")
         state = json.loads(state_path.read_text(encoding="utf-8"))
-        if state.get("config") != config:
-            raise ValueError("Cannot resume: self-improve configuration or input hashes differ")
+        stored_config = state.get("config", {})
+        for key, expected in config.items():
+            if key == "max_output_gb":
+                previous_limit = stored_config.get(key)
+                if (
+                    not isinstance(previous_limit, (int, float))
+                    or isinstance(previous_limit, bool)
+                    or expected < previous_limit
+                ):
+                    raise ValueError(
+                        "Cannot resume: --max-output-gb may only be increased"
+                    )
+                continue
+            if stored_config.get(key) != expected:
+                raise ValueError(
+                    f"Cannot resume: self-improve configuration or input hashes differ for {key}"
+                )
+        if config["max_output_gb"] > stored_config["max_output_gb"]:
+            state["config"] = config
+            state["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
+            _atomic_json(state_path, state)
         if state.get("status") == "completed":
             return {
                 "run_dir": str(run_path),
