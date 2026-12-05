@@ -12,6 +12,7 @@ from brain.sft import (
     build_sft_index,
     collate_sft_batch,
     encode_sft_record,
+    sha256_file,
     train,
 )
 from brain.tokenizer import JarvisTokenizer
@@ -180,9 +181,7 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
             "format_version": 2,
             "config": config.to_dict(),
             "model_state": base_model.state_dict(),
-            "tokenizer_sha256": __import__("brain.sft", fromlist=["sha256_file"]).sha256_file(
-                tmp_path / "tokenizer.model"
-            ),
+            "tokenizer_sha256": sha256_file(tmp_path / "tokenizer.model"),
         },
         base_checkpoint,
     )
