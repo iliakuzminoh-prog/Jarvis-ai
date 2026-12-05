@@ -94,6 +94,7 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     status, spec = _request(local_api + "/api/v1/openapi.json")
     assert status == 200
     assert spec["info"]["title"] == "Jarvis Local API"
+    assert "use_web_research" in spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]
     assert "/api/v1/ask" in spec["paths"]
@@ -227,6 +228,26 @@ def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None
             payload={"prompt": "test"},
         )
     assert unknown.value.code == 404
+
+
+def test_live_research_is_opt_in_and_disabled_by_default(local_api: str) -> None:
+    status, health = _request(local_api + "/api/v1/health")
+    assert status == 200
+    assert health["web_research_enabled"] is False
+    assert health["web_research_providers"] == []
+
+    with pytest.raises(HTTPError) as unavailable:
+        _request(
+            local_api + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Find recent public information",
+                "use_web_research": True,
+            },
+        )
+    assert unavailable.value.code == 503
+    error = json.loads(unavailable.value.read().decode("utf-8"))
+    assert error["error"]["type"] == "web_research_unavailable"
 
 
 def test_knowledge_routes_report_missing_local_index(local_api: str) -> None:

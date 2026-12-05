@@ -45,6 +45,7 @@ def send_chat(
     top_k: int = 40,
     api_key: str | None = None,
     allow_transformer_fallback: bool = False,
+    use_web_research: bool = False,
     timeout: float = 120.0,
 ) -> dict[str, Any]:
     endpoint = validate_local_api_url(api_url)
@@ -55,6 +56,7 @@ def send_chat(
         "top_p": top_p,
         "top_k": top_k,
         "allow_transformer_fallback": allow_transformer_fallback,
+        "use_web_research": use_web_research,
     }
     headers = {"Content-Type": "application/json"}
     if api_key:

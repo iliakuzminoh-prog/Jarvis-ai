@@ -194,6 +194,8 @@ def engine_description(engine: Any, knowledge_found: Any) -> str:
             if knowledge_found is True
             else "Локальная база знаний: подтверждений недостаточно"
         )
+    if name == "web_research+transformer":
+        return "Интернет-источники + локальная языковая модель"
     if name == "transformer":
         return (
             "Локальная языковая модель: ответ без подтверждённых локальных источников"
@@ -238,6 +240,8 @@ class JarvisDesktop:
         self.max_tokens = max_tokens
         self.api_key = api_key
         self.allow_transformer_fallback = False
+        self.use_web_research = False
+        self.web_research_available = False
         self.api_connected = False
         self.current_page = "overview"
         self.last_engine = "Пока нет ответов"
@@ -899,6 +903,35 @@ class JarvisDesktop:
             justify="left",
         )
         self.fallback_check.pack(anchor="w", pady=(9, 0))
+        self.web_research_var = tk.BooleanVar(value=False)
+        self.web_research_check = tk.Checkbutton(
+            context,
+            text="Искать подтверждения в интернете",
+            variable=self.web_research_var,
+            command=self._toggle_web_research,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            activebackground=COLORS["surface"],
+            activeforeground=COLORS["text"],
+            selectcolor=COLORS["surface_alt"],
+            font=self._font(8),
+            wraplength=190,
+            justify="left",
+            state="disabled",
+        )
+        self.web_research_check.pack(anchor="w", pady=(11, 0))
+        self.web_research_state = tk.StringVar(
+            value="Недоступно: запусти сервер с --enable-web-research"
+        )
+        tk.Label(
+            context,
+            textvariable=self.web_research_state,
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8),
+            wraplength=195,
+            justify="left",
+        ).pack(anchor="w", pady=(5, 0))
         tk.Label(
             context,
             text="Выключено по умолчанию. При включении модель может ответить без "
@@ -1093,6 +1126,13 @@ class JarvisDesktop:
             else ("Локальный API подключён" if self.api_connected else "API недоступен")
         )
 
+    def _toggle_web_research(self) -> None:
+        self.use_web_research = bool(
+            self.web_research_var.get() and self.web_research_available
+        )
+        state = "включён" if self.use_web_research else "выключен"
+        self.global_status_var.set("Поиск по открытым источникам " + state)
+
     def _append(
         self,
         role: str,
@@ -1215,6 +1255,7 @@ class JarvisDesktop:
             max_tokens=self.max_tokens,
             api_key=self.api_key,
             allow_transformer_fallback=self.allow_transformer_fallback,
+            use_web_research=self.use_web_research,
         )
         future.add_done_callback(self._queue_result)
 
@@ -1251,6 +1292,23 @@ class JarvisDesktop:
                 self.overview_api_var.set(state)
                 health_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
                 if self.api_connected:
+                    self.web_research_available = bool(
+                        health_data.get("web_research_enabled", False)
+                    )
+                    self.web_research_check.configure(
+                        state="normal" if self.web_research_available else "disabled"
+                    )
+                    if self.web_research_available:
+                        providers = ", ".join(
+                            str(item) for item in health_data.get("web_research_providers", [])
+                        )
+                        self.web_research_state.set("Подключено: " + providers[:120])
+                    else:
+                        self.web_research_var.set(False)
+                        self.use_web_research = False
+                        self.web_research_state.set(
+                            "Недоступно: запусти сервер с --enable-web-research"
+                        )
                     model_name = str(health_data.get("model") or "Модель загружена")
                     self.overview_engine_var.set(model_name[:80])
                     if bool(health_data.get("knowledge_available")):

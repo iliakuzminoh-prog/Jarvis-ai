@@ -16,6 +16,40 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Fixed benchmark runner that records Jarvis answers, including the engine responsible for each answer.
 - Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
 
+## Live web research (opt-in)
+
+Jarvis can search public sources while keeping text generation on the local model.
+Install/run the local API with the extra switch:
+
+    python -m brain.server --checkpoint PATH --tokenizer PATH --device auto --enable-web-research
+
+The built-in providers search Russian and English Wikipedia through the public
+MediaWiki API. To add general web search, configure a SearXNG instance and set
+its base URL before starting the server:
+
+PowerShell:
+
+    $env:JARVIS_SEARXNG_URL = "http://127.0.0.1:8080"
+    python -m brain.server --checkpoint PATH --tokenizer PATH --device auto --enable-web-research
+
+Use HTTPS for any non-loopback SearXNG endpoint. Jarvis does not bundle a public
+third-party search instance or require a paid API key. The desktop checkbox is
+enabled only when the running API reports that research has been configured.
+Search is opt-in per message; normal local chat does not make outbound requests.
+
+Wikipedia excerpts carry CC BY-SA 4.0 and contributor attribution. SearXNG
+results are short search snippets only: Jarvis does not claim that they are
+relicensable, does not copy them into the training corpus, and provides the
+original page URL so its terms can be checked. Search providers can be incomplete,
+rate-limited, or unavailable. Search results are evidence to inspect, not a
+guarantee that a claim is true. Text returned by external sources is treated as
+untrusted data and is never executed as a command.
+
+See the core capability roadmap in docs/CORE_CAPABILITY_ROADMAP.md for the
+measurable next stages. No free service or open-source licence can guarantee
+that a project will never receive a legal complaint; preserve licence notices,
+review provider terms, and do not distribute content without a valid rights basis.
+
 ## Important: source code is not trained intelligence
 
 The model starts with random weights. It is not currently a knowledgeable assistant, and the code alone does not produce ChatGPT-level quality. The miniature CPU training test validates program wiring only; it is not evidence of answer quality.
