@@ -114,6 +114,8 @@ def test_oasst_import_preserves_full_multi_turn_history_for_sft() -> None:
         )
     )
     assert [row["source_id"] for row in exports] == ["a1", "a2"]
+    assert exports[0]["group_id"] == "u1"
+    assert exports[1]["group_id"] == "u1"
     assert exports[0]["messages"] == [
         {"role": "user", "content": "First question in this conversation?"}
     ]

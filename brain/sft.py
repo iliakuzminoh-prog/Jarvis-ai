@@ -36,6 +36,7 @@ def escape_reserved_markers(text: str) -> str:
 class SFTEntry:
     offset: int
     digest: str
+    group_digest: str
     split: str
 
 
@@ -96,7 +97,7 @@ def build_sft_index(
 
     counts: Counter[str] = Counter()
     seen: set[str] = set()
-    accepted: list[tuple[int, str]] = []
+    accepted: list[tuple[int, str, str]] = []
     with path.open("rb") as source:
         while True:
             offset = source.tell()
@@ -155,32 +156,61 @@ def build_sft_index(
                 counts["rows_duplicate"] += 1
                 continue
             seen.add(digest)
-            accepted.append((offset, digest))
+
+            raw_group_id = record.get("group_id")
+            if raw_group_id is None:
+                group_identity = "sample:" + digest
+            elif isinstance(raw_group_id, str) and raw_group_id.strip():
+                group_identity = (
+                    str(record["source"]).strip()
+                    + "\0"
+                    + unicodedata.normalize("NFKC", raw_group_id).strip()
+                )
+            else:
+                raise ValueError(
+                    f"Approved SFT row {counts['rows_seen']} has an invalid group_id"
+                )
+            group_digest = hashlib.sha256(group_identity.encode("utf-8")).hexdigest()
+            accepted.append((offset, digest, group_digest))
 
     if len(accepted) < 2:
         raise ValueError("At least two approved, licensed, unique prompt/answer pairs are required")
 
-    entries = [
-        SFTEntry(
-            offset,
-            digest,
-            "validation" if int(digest[:8], 16) % 100 < validation_percent else "train",
+    distinct_groups = sorted({group_digest for _, _, group_digest in accepted})
+    if len(distinct_groups) < 2:
+        raise ValueError(
+            "At least two distinct conversation groups are required to create "
+            "leakage-safe train and validation splits"
         )
-        for offset, digest in accepted
-    ]
-    if not any(item.split == "validation" for item in entries):
-        i = min(range(len(entries)), key=lambda n: entries[n].digest)
-        item = entries[i]
-        entries[i] = SFTEntry(item.offset, item.digest, "validation")
-    if not any(item.split == "train" for item in entries):
-        i = max(range(len(entries)), key=lambda n: entries[n].digest)
-        item = entries[i]
-        entries[i] = SFTEntry(item.offset, item.digest, "train")
 
+    split_by_group = {
+        group_digest: (
+            "validation"
+            if int(group_digest[:8], 16) % 100 < validation_percent
+            else "train"
+        )
+        for group_digest in distinct_groups
+    }
+    if not any(split == "validation" for split in split_by_group.values()):
+        split_by_group[distinct_groups[0]] = "validation"
+    if not any(split == "train" for split in split_by_group.values()):
+        split_by_group[distinct_groups[-1]] = "train"
+
+    entries = [
+        SFTEntry(offset, digest, group_digest, split_by_group[group_digest])
+        for offset, digest, group_digest in accepted
+    ]
     counts["rows_approved_unique"] = len(entries)
+    counts["conversation_groups"] = len(distinct_groups)
     counts["train_examples"] = sum(x.split == "train" for x in entries)
     counts["validation_examples"] = sum(x.split == "validation" for x in entries)
-    return SFTIndex(path, tuple(entries), dict(counts))
+    counts["train_groups"] = sum(
+        split == "train" for split in split_by_group.values()
+    )
+    counts["validation_groups"] = sum(
+        split == "validation" for split in split_by_group.values()
+    )
+
 
 
 def encode_sft_record(

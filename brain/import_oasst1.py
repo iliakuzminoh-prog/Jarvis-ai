@@ -202,6 +202,7 @@ def iter_conversation_pairs(
         record = {
             "prompt": prompt,
             "messages": conversation_messages,
+            "group_id": str(history[0].get("message_id", "")),
             "answer": response,
             "source": DATASET_ID,
             "source_url": "https://huggingface.co/datasets/OpenAssistant/oasst1",

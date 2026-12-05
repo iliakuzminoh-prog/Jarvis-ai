@@ -320,3 +320,81 @@ def test_sft_rejects_malformed_multi_turn_history() -> None:
             TinyTokenizer(),
             sequence_length=64,
         )
+
+
+def test_sft_split_keeps_all_turns_from_one_conversation_together(tmp_path: Path) -> None:
+    data = tmp_path / "grouped-dialogues.jsonl"
+    records = []
+    for group in ("conversation-a", "conversation-b", "conversation-c"):
+        records.extend(
+            [
+                {
+                    "group_id": group,
+                    "messages": [
+                        {"role": "user", "content": f"Opening question for {group}?"},
+                    ],
+                    "answer": f"Opening answer for {group}.",
+                    "source": "grouped-fixture",
+                    "license": "CC0-1.0",
+                    "approved": True,
+                },
+                {
+                    "group_id": group,
+                    "messages": [
+                        {"role": "user", "content": f"Opening question for {group}?"},
+                        {"role": "assistant", "content": f"Opening answer for {group}."},
+                        {"role": "user", "content": f"Follow-up question for {group}?"},
+                    ],
+                    "answer": f"Follow-up answer for {group}.",
+                    "source": "grouped-fixture",
+                    "license": "CC0-1.0",
+                    "approved": True,
+                },
+            ]
+        )
+    data.write_text(
+        "\n".join(json.dumps(item, ensure_ascii=False) for item in records) + "\n",
+        encoding="utf-8",
+    )
+    index = build_sft_index(data, validation_percent=20)
+    rows_by_group: dict[str, set[str]] = {}
+    for entry in index.entries:
+        with data.open("rb") as source:
+            source.seek(entry.offset)
+            record = json.loads(source.readline().decode("utf-8"))
+        rows_by_group.setdefault(record["group_id"], set()).add(entry.split)
+    assert all(len(splits) == 1 for splits in rows_by_group.values())
+    assert {next(iter(splits)) for splits in rows_by_group.values()} == {"train", "validation"}
+    assert index.counts["conversation_groups"] == 3
+
+
+def test_sft_split_rejects_a_single_group_instead_of_leaking_turns(tmp_path: Path) -> None:
+    data = tmp_path / "one-conversation.jsonl"
+    records = [
+        {
+            "group_id": "only-conversation",
+            "messages": [{"role": "user", "content": "First question?"}],
+            "answer": "First answer.",
+            "source": "grouped-fixture",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+        {
+            "group_id": "only-conversation",
+            "messages": [
+                {"role": "user", "content": "First question?"},
+                {"role": "assistant", "content": "First answer."},
+                {"role": "user", "content": "Second question?"},
+            ],
+            "answer": "Second answer.",
+            "source": "grouped-fixture",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+    ]
+    data.write_text(
+        "\n".join(json.dumps(item, ensure_ascii=False) for item in records) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="two distinct conversation groups"):
+        build_sft_index(data, validation_percent=20)
