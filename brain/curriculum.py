@@ -150,16 +150,19 @@ def _example(category: str, index: int, rng: random.Random) -> dict[str, Any]:
                 ]
             )
         first, second, third = subject
+        task_id = f"{index:05d}"
         if english:
             question = (
-                f"All {first} are {second}. All {second} are {third}. "
-                f"Are all {first} also {third}? Reply only yes or no."
+                f"Logic exercise {task_id}. All {first} are {second}. "
+                f"All {second} are {third}. Are all {first} also {third}? "
+                "Reply only yes or no."
             )
             answer = "yes"
         else:
             question = (
-                f"Все {first} являются {second}. Все {second} являются {third}. "
-                f"Являются ли все {first} также {third}? Ответь только да или нет."
+                f"Логическая задача №{task_id}. Все {first} являются {second}. "
+                f"Все {second} являются {third}. Являются ли все {first} также {third}? "
+                "Ответь только да или нет."
             )
             answer = "да"
 
@@ -199,51 +202,70 @@ def _example(category: str, index: int, rng: random.Random) -> dict[str, Any]:
         left, right = rng.choice(pairs)
         if english:
             source, target = (left, right) if left.isascii() else (right, left)
-            question = f"Translate '{source}' into Russian. Reply with one word."
+            question = (
+                f"Vocabulary card {index:05d}: translate '{source}' into Russian. "
+                "Reply with one word."
+            )
             answer = target
         else:
             source, target = (right, left) if left.isascii() else (left, right)
-            question = f"Переведи слово «{source}» на английский. Ответь одним словом."
+            question = (
+                f"Словарная карточка №{index:05d}: переведи слово «{source}» на английский. "
+                "Ответь одним словом."
+            )
             answer = target
 
     elif category == "code":
         operation = rng.choice(("add", "multiply", "square", "is_even"))
+        function_name = f"{operation}_{index:05d}"
         if operation == "add":
             if english:
                 question = (
-                    "Write a Python function named add(a, b) that returns a + b. "
+                    f"Write a Python function named {function_name}(a, b) that returns a + b. "
                     "Return code only."
                 )
             else:
                 question = (
-                    "Напиши функцию Python add(a, b), возвращающую a + b. "
+                    f"Напиши функцию Python {function_name}(a, b), возвращающую a + b. "
                     "Верни только код."
                 )
-            answer = "def add(a, b):\n    return a + b"
+            answer = f"def {function_name}(a, b):\n    return a + b"
         elif operation == "multiply":
             if english:
                 question = (
-                    "Write a Python function named multiply(a, b) that returns a * b. "
+                    f"Write a Python function named {function_name}(a, b) that returns a * b. "
                     "Return code only."
                 )
             else:
                 question = (
-                    "Напиши функцию Python multiply(a, b), возвращающую a * b. "
+                    f"Напиши функцию Python {function_name}(a, b), возвращающую a * b. "
                     "Верни только код."
                 )
-            answer = "def multiply(a, b):\n    return a * b"
+            answer = f"def {function_name}(a, b):\n    return a * b"
         elif operation == "square":
             if english:
-                question = "Write a Python function square(n) that returns n squared. Code only."
+                question = (
+                    f"Write a Python function {function_name}(n) that returns n squared. "
+                    "Return code only."
+                )
             else:
-                question = "Напиши функцию Python square(n), возвращающую квадрат n. Только код."
-            answer = "def square(n):\n    return n * n"
+                question = (
+                    f"Напиши функцию Python {function_name}(n), возвращающую квадрат n. "
+                    "Верни только код."
+                )
+            answer = f"def {function_name}(n):\n    return n * n"
         else:
             if english:
-                question = "Write a Python function is_even(n) that returns True for even n. Code only."
+                question = (
+                    f"Write a Python function {function_name}(n) that returns True for even n. "
+                    "Return code only."
+                )
             else:
-                question = "Напиши функцию Python is_even(n), проверяющую чётность. Только код."
-            answer = "def is_even(n):\n    return n % 2 == 0"
+                question = (
+                    f"Напиши функцию Python {function_name}(n), проверяющую чётность. "
+                    "Верни только код."
+                )
+            answer = f"def {function_name}(n):\n    return n % 2 == 0"
 
     else:
         raise ValueError(f"Unknown curriculum category: {category}")
