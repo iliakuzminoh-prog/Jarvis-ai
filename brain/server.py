@@ -147,6 +147,106 @@ class JarvisRuntime:
             "local_unit_converter",
         )
 
+    def route_question(
+        self,
+        question: str,
+        *,
+        allow_transformer_fallback: bool = False,
+        max_tokens: int = 128,
+        temperature: float = 0.8,
+        top_p: float = 0.92,
+        top_k: int = 50,
+    ) -> dict[str, Any]:
+        """Route one question through local tools, local evidence, then the model.
+
+        If a knowledge index is present, unsupported factual questions abstain by
+        default. Transformer fallback must be explicitly enabled by the caller.
+        """
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("question must be non-empty text")
+        if len(question) > 1_000:
+            raise ValueError("question must be at most 1000 characters")
+        if not isinstance(allow_transformer_fallback, bool):
+            raise ValueError("allow_transformer_fallback must be a boolean")
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+            raise ValueError("max_tokens must be an integer")
+        if not 1 <= max_tokens <= 512:
+            raise ValueError("max_tokens must be between 1 and 512")
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+            raise ValueError("temperature must be a number")
+        if not math.isfinite(float(temperature)) or not 0.0 < float(temperature) <= 2.0:
+            raise ValueError("temperature must be finite and in (0, 2]")
+        if isinstance(top_p, bool) or not isinstance(top_p, (int, float)):
+            raise ValueError("top_p must be a number")
+        if not math.isfinite(float(top_p)) or not 0.0 < float(top_p) <= 1.0:
+            raise ValueError("top_p must be finite and in (0, 1]")
+        if isinstance(top_k, bool) or not isinstance(top_k, int):
+            raise ValueError("top_k must be an integer")
+        if not 0 <= top_k <= self.config.vocab_size:
+            raise ValueError("top_k is outside the model vocabulary range")
+
+        messages = [{"role": "user", "content": question}]
+        formatted = format_messages(messages)
+        prompt_tokens = len(self.tokenizer.encode(formatted, add_bos=True))
+        knowledge_available = self.knowledge_index is not None
+        knowledge_found = False
+        knowledge_confidence = 0.0
+        sources: list[dict[str, Any]] = []
+
+        local_tool_result = run_local_tool(messages)
+        if local_tool_result is not None:
+            answer = local_tool_result.answer
+            engine = local_tool_result.tool_name
+            completion_tokens = len(self.tokenizer.encode(answer))
+            self._completion_state.engine = engine
+        elif self.knowledge_index is not None:
+            evidence = self.knowledge_index.answer(question)
+            knowledge_found = bool(evidence["found"])
+            knowledge_confidence = float(evidence["confidence"])
+            if knowledge_found:
+                answer = str(evidence["answer"])
+                sources = evidence["sources"]
+                engine = "local_retrieval"
+                completion_tokens = len(self.tokenizer.encode(answer))
+                self._completion_state.engine = engine
+            elif not allow_transformer_fallback:
+                answer = (
+                    "В локальной базе знаний не найдено достаточно подтверждений. "
+                    "Я не буду придумывать ответ. Проверьте источники или дополните базу знаний."
+                )
+                engine = "local_retrieval"
+                completion_tokens = len(self.tokenizer.encode(answer))
+                self._completion_state.engine = engine
+            else:
+                answer, prompt_tokens, completion_tokens = self.complete(
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=float(temperature),
+                    top_p=float(top_p),
+                    top_k=top_k,
+                )
+                engine = self.completion_engine
+        else:
+            answer, prompt_tokens, completion_tokens = self.complete(
+                messages,
+                max_tokens=max_tokens,
+                temperature=float(temperature),
+                top_p=float(top_p),
+                top_k=top_k,
+            )
+            engine = self.completion_engine
+
+        return {
+            "answer": answer,
+            "engine": engine,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "knowledge_available": knowledge_available,
+            "knowledge_found": knowledge_found,
+            "knowledge_confidence": knowledge_confidence,
+            "sources": sources,
+        }
+
     def complete(
         self,
         messages: list[dict[str, Any]],
