@@ -83,3 +83,43 @@ def test_oasst_import_respects_max_pairs_and_rejects_missing_answer_id() -> None
         )
     )
     assert [row["source_id"] for row in exported] == ["answer-1"]
+
+
+def test_oasst_import_preserves_full_multi_turn_history_for_sft() -> None:
+    user_1 = {
+        "message_id": "u1", "role": "prompter", "lang": "en",
+        "text": "First question in this conversation?",
+        "review_result": True, "synthetic": False, "deleted": False, "labels": [],
+    }
+    assistant_1 = {
+        "message_id": "a1", "parent_id": "u1", "role": "assistant", "lang": "en",
+        "text": "First reviewed answer in this conversation.",
+        "review_result": True, "synthetic": False, "deleted": False, "labels": [],
+    }
+    user_2 = {
+        "message_id": "u2", "parent_id": "a1", "role": "prompter", "lang": "en",
+        "text": "Here is the follow-up question?",
+        "review_result": True, "synthetic": False, "deleted": False, "labels": [],
+    }
+    assistant_2 = {
+        "message_id": "a2", "parent_id": "u2", "role": "assistant", "lang": "en",
+        "text": "This answer uses the full earlier conversation context.",
+        "review_result": True, "synthetic": False, "deleted": False, "labels": [],
+    }
+
+    exports = list(
+        iter_conversation_pairs(
+            (row for row in [user_1, assistant_1, user_2, assistant_2]),
+            languages={"en"},
+        )
+    )
+    assert [row["source_id"] for row in exports] == ["a1", "a2"]
+    assert exports[0]["messages"] == [
+        {"role": "user", "content": "First question in this conversation?"}
+    ]
+    assert exports[1]["messages"] == [
+        {"role": "user", "content": "First question in this conversation?"},
+        {"role": "assistant", "content": "First reviewed answer in this conversation."},
+        {"role": "user", "content": "Here is the follow-up question?"},
+    ]
+    assert exports[1]["prompt"] == "Here is the follow-up question?"

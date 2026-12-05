@@ -268,3 +268,55 @@ def test_sft_escapes_role_markers_inside_user_content() -> None:
     )
     assistant_id = tokenizer.markers["<|assistant|>"]
     assert encoded["input_ids"].tolist().count(assistant_id) == 1
+
+
+def test_sft_encodes_multi_turn_history_but_supervises_only_final_answer() -> None:
+    tokenizer = TinyTokenizer()
+    encoded = encode_sft_record(
+        {
+            "messages": [
+                {"role": "user", "content": "First question"},
+                {"role": "assistant", "content": "Previous answer"},
+                {"role": "user", "content": "Follow-up question"},
+            ],
+            "answer": "Final answer only.",
+        },
+        tokenizer,
+        sequence_length=128,
+    )
+    inputs = encoded["input_ids"].tolist()
+    role_markers = [
+        token for token in inputs
+        if token in {
+            tokenizer.markers["<|user|>"],
+            tokenizer.markers["<|assistant|>"],
+            tokenizer.markers["<|end|>"],
+        }
+    ]
+    assert role_markers == [
+        tokenizer.markers["<|user|>"],
+        tokenizer.markers["<|assistant|>"],
+        tokenizer.markers["<|end|>"],
+        tokenizer.markers["<|user|>"],
+        tokenizer.markers["<|assistant|>"],
+        tokenizer.markers["<|end|>"],
+    ]
+    supervised = torch.nonzero(encoded["labels"] != -100).flatten()
+    first = int(supervised[0])
+    assert inputs[first] == tokenizer.markers["<|assistant|>"]
+    assert encoded["assistant_tokens"] == len(supervised)
+
+
+def test_sft_rejects_malformed_multi_turn_history() -> None:
+    with pytest.raises(ValueError, match="alternate user and assistant"):
+        encode_sft_record(
+            {
+                "messages": [
+                    {"role": "user", "content": "Question"},
+                    {"role": "user", "content": "Invalid consecutive user"},
+                ],
+                "answer": "Answer.",
+            },
+            TinyTokenizer(),
+            sequence_length=64,
+        )

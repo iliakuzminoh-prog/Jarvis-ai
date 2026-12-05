@@ -118,48 +118,95 @@ def iter_conversation_pairs(
             counts["rejected_language"] += 1
             continue
 
-        parent_id = answer.get("parent_id")
-        parent = messages_by_id.get(parent_id) if isinstance(parent_id, str) else None
-        if parent is None:
-            counts["rejected_missing_parent"] += 1
-            continue
-        if str(parent.get("role", "")).lower() != "prompter":
-            counts["rejected_parent_role"] += 1
-            continue
-        if str(parent.get("lang", "")).lower() != language:
-            counts["rejected_language_mismatch"] += 1
-            continue
-
-        parent_ok, parent_reason = _clean_message(parent)
-        if not parent_ok:
-            counts[f"parent_rejected_{parent_reason}"] += 1
-            continue
-
-        prompt = str(parent["text"]).strip()
-        response = str(answer["text"]).strip()
-        if len(prompt) < 3 or len(response) < 3:
-            counts["rejected_too_short"] += 1
-            continue
-
         answer_message_id = answer.get("message_id")
         if not isinstance(answer_message_id, str) or not answer_message_id:
             counts["rejected_missing_message_id"] += 1
             continue
-        message_id = answer_message_id
-        if message_id in seen_pairs:
+        if answer_message_id in seen_pairs:
             counts["duplicate_message_id"] += 1
             continue
-        seen_pairs.add(message_id)
 
+        # Walk the full parent chain, validating every prior message before
+        # converting it into a supervised multi-turn context.
+        reverse_history: list[dict[str, Any]] = []
+        visited = {answer_message_id}
+        current = answer
+        expected_parent_role = "prompter"
+        rejected = False
+        while True:
+            parent_id = current.get("parent_id")
+            if not isinstance(parent_id, str) or not parent_id:
+                break
+            if parent_id in visited:
+                counts["rejected_parent_cycle"] += 1
+                rejected = True
+                break
+            visited.add(parent_id)
+            parent = messages_by_id.get(parent_id)
+            if parent is None:
+                counts["rejected_missing_parent"] += 1
+                rejected = True
+                break
+            parent_role = str(parent.get("role", "")).lower()
+            if parent_role != expected_parent_role:
+                counts["rejected_parent_role"] += 1
+                rejected = True
+                break
+            if str(parent.get("lang", "")).lower() != language:
+                counts["rejected_language_mismatch"] += 1
+                rejected = True
+                break
+            parent_ok, parent_reason = _clean_message(parent)
+            if not parent_ok:
+                counts[f"parent_rejected_{parent_reason}"] += 1
+                rejected = True
+                break
+            parent_text = parent.get("text")
+            if not isinstance(parent_text, str) or len(parent_text.strip()) < 3:
+                counts["rejected_too_short"] += 1
+                rejected = True
+                break
+
+            reverse_history.append(parent)
+            current = parent
+            expected_parent_role = (
+                "assistant" if parent_role == "prompter" else "prompter"
+            )
+
+        if rejected:
+            continue
+        history = list(reversed(reverse_history))
+        if not history or str(history[0].get("role", "")).lower() != "prompter":
+            counts["rejected_invalid_history"] += 1
+            continue
+        if str(history[-1].get("role", "")).lower() != "prompter":
+            counts["rejected_invalid_history"] += 1
+            continue
+
+        response = str(answer["text"]).strip()
+        if len(response) < 3:
+            counts["rejected_too_short"] += 1
+            continue
+
+        conversation_messages = [
+            {
+                "role": "user" if str(message["role"]).lower() == "prompter" else "assistant",
+                "content": str(message["text"]).strip(),
+            }
+            for message in history
+        ]
+        prompt = conversation_messages[-1]["content"]
+        immediate_parent = history[-1]
         labels = _label_values(answer.get("labels"))
-        parent_labels = _label_values(parent.get("labels"))
+        parent_labels = _label_values(immediate_parent.get("labels"))
         record = {
             "prompt": prompt,
+            "messages": conversation_messages,
             "answer": response,
             "source": DATASET_ID,
             "source_url": "https://huggingface.co/datasets/OpenAssistant/oasst1",
-            "source_id": message_id,
-            "parent_source_id": str(parent.get("message_id", "")),
+            "source_id": answer_message_id,
+            "parent_source_id": str(immediate_parent.get("message_id", "")),
             "license": DATASET_LICENSE,
             "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
             "approved": True,
@@ -168,10 +215,11 @@ def iter_conversation_pairs(
             "answer_quality_label": labels.get("quality"),
             "prompt_quality_label": parent_labels.get("quality"),
         }
+        seen_pairs.add(answer_message_id)
         counts["pairs_exported"] += 1
+        counts["conversation_turns_exported"] += len(conversation_messages)
         produced += 1
         yield record
-
 
 def import_oasst1(
     output_path: str | Path,

@@ -54,6 +54,34 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _validated_history(record: dict[str, Any]) -> list[dict[str, str]]:
+    """Return alternating user/assistant context ending with a user message."""
+    raw_messages = record.get("messages")
+    if raw_messages is None:
+        prompt = record.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("SFT row must contain a non-empty prompt or messages array")
+        return [{"role": "user", "content": prompt.strip()}]
+
+    if not isinstance(raw_messages, list) or not raw_messages:
+        raise ValueError("SFT messages must be a non-empty array")
+    history: list[dict[str, str]] = []
+    for index, message in enumerate(raw_messages):
+        if not isinstance(message, dict):
+            raise ValueError(f"SFT message {index} must be an object")
+        role = message.get("role")
+        content = message.get("content")
+        expected_role = "user" if index % 2 == 0 else "assistant"
+        if role != expected_role:
+            raise ValueError("SFT history must alternate user and assistant, starting with user")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError(f"SFT message {index} must contain non-empty text")
+        history.append({"role": role, "content": content.strip()})
+    if history[-1]["role"] != "user":
+        raise ValueError("SFT history must end with a user message before the target answer")
+    return history
+
+
 def build_sft_index(
     data_path: str | Path,
     *,
@@ -91,7 +119,7 @@ def build_sft_index(
                 raise ValueError(
                     f"JSONL row {counts['rows_seen']} must explicitly set approved=true or false"
                 )
-            required = ("prompt", "answer", "source", "license")
+            required = ("answer", "source", "license")
             missing = [
                 key for key in required
                 if not isinstance(record.get(key), str) or not record[key].strip()
@@ -103,9 +131,26 @@ def build_sft_index(
             if record["license"].strip().casefold() in REJECTED_LICENSES:
                 raise ValueError(f"Approved SFT row {counts['rows_seen']} has unknown licensing")
 
-            prompt = " ".join(unicodedata.normalize("NFKC", record["prompt"]).casefold().split())
-            answer = " ".join(unicodedata.normalize("NFKC", record["answer"]).casefold().split())
-            digest = hashlib.sha256((prompt + "\0" + answer).encode("utf-8")).hexdigest()
+            history = _validated_history(record)
+            normalized_history = [
+                {
+                    "role": message["role"],
+                    "content": " ".join(
+                        unicodedata.normalize("NFKC", message["content"]).casefold().split()
+                    ),
+                }
+                for message in history
+            ]
+            answer = " ".join(
+                unicodedata.normalize("NFKC", record["answer"]).casefold().split()
+            )
+            identity = json.dumps(
+                {"messages": normalized_history, "answer": answer},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
             if digest in seen:
                 counts["rows_duplicate"] += 1
                 continue
@@ -144,46 +189,68 @@ def encode_sft_record(
     *,
     sequence_length: int,
 ) -> dict[str, Any]:
-    """Return next-token inputs/labels with every pre-answer label set to -100."""
+    """Encode multi-turn chat history with targets only on the final assistant reply."""
     if sequence_length < 8:
         raise ValueError("sequence_length must be at least 8")
-    prompt = record.get("prompt")
     answer = record.get("answer")
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise ValueError("SFT prompt must be non-empty text")
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("SFT answer must be non-empty text")
+    history = _validated_history(record)
 
-    prompt_ids = tokenizer.encode("\n" + escape_reserved_markers(prompt.strip()) + "\n")
+    user_id = tokenizer.id_for("<|user|>")
+    assistant_id = tokenizer.id_for("<|assistant|>")
+    end_id = tokenizer.id_for("<|end|>")
+    context_ids = [tokenizer.bos_id]
+    final_user_start = 0
+    final_user_ids: list[int] = []
+
+    for index, message in enumerate(history):
+        marker_id = user_id if message["role"] == "user" else assistant_id
+        message_ids = tokenizer.encode(
+            "\n" + escape_reserved_markers(message["content"]) + "\n"
+        )
+        turn_ids = [marker_id] + message_ids
+        if message["role"] == "assistant":
+            turn_ids.append(end_id)
+        if index == len(history) - 1:
+            final_user_start = len(context_ids)
+            final_user_ids = turn_ids
+        context_ids.extend(turn_ids)
+
     answer_ids = tokenizer.encode("\n" + escape_reserved_markers(answer.strip()) + "\n")
     if not answer_ids:
         raise ValueError("SFT answer produced no tokens")
 
-    prefix_markers = [
-        tokenizer.bos_id,
-        tokenizer.id_for("<|user|>"),
-        tokenizer.id_for("<|assistant|>"),
-    ]
-    suffix_markers = [
-        tokenizer.id_for("<|end|>"),
-        tokenizer.eos_id,
-    ]
-    prompt_capacity = sequence_length + 1 - len(prefix_markers) - len(answer_ids) - len(suffix_markers)
-    if prompt_capacity < 0:
+    suffix_ids = [end_id, tokenizer.eos_id]
+    prompt_capacity = sequence_length + 1 - len(context_ids) - 1 - len(answer_ids) - len(suffix_ids)
+    if prompt_capacity < 2:
         raise ValueError(
             "Assistant answer is too long for this context; increase --sequence-length "
             "or remove this example"
         )
-    truncated = len(prompt_ids) > prompt_capacity
-    if truncated:
-        prompt_ids = prompt_ids[-prompt_capacity:] if prompt_capacity else []
 
-    prefix = prefix_markers[:2] + prompt_ids + [prefix_markers[2]]
-    all_ids = prefix + answer_ids + suffix_markers
+    truncated = len(context_ids) > prompt_capacity
+    if truncated:
+        if len(final_user_ids) >= prompt_capacity:
+            # Keep the final user marker plus the most recent prompt tokens.
+            context_ids = [user_id] + final_user_ids[-(prompt_capacity - 1):]
+        else:
+            older_context = context_ids[:final_user_start]
+            older_budget = prompt_capacity - len(final_user_ids)
+            if older_budget <= 0:
+                retained_older: list[int] = []
+            elif older_budget == 1 and older_context:
+                retained_older = [tokenizer.bos_id]
+            elif older_context and older_context[0] == tokenizer.bos_id:
+                retained_older = [tokenizer.bos_id] + older_context[-(older_budget - 1):]
+            else:
+                retained_older = older_context[-older_budget:]
+            context_ids = retained_older + final_user_ids
+
+    all_ids = context_ids + [assistant_id] + answer_ids + suffix_ids
     input_ids = all_ids[:-1]
     labels = all_ids[1:]
-    first_assistant_target = len(prefix) - 1
-    labels[:first_assistant_target] = [IGNORE_INDEX] * first_assistant_target
+    labels[:len(context_ids)] = [IGNORE_INDEX] * len(context_ids)
     if len(input_ids) > sequence_length:
         raise RuntimeError("Internal SFT truncation error")
     if not any(value != IGNORE_INDEX for value in labels):
