@@ -127,7 +127,7 @@ def test_workspace_write_rejects_nul_bytes(tmp_path: Path) -> None:
         agent.preview_write("main.py", "print('x')\x00")
 
 
-def test_workspace_requires_explicit_confirmation_to_run_code(tmp_path: Path) -> None
+def test_workspace_requires_explicit_confirmation_to_run_code(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
     agent = WorkspaceAgent(root)
