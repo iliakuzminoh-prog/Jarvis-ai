@@ -24,6 +24,7 @@ from .server import JarvisRuntime
 from .workspace import WorkspaceTools
 from .artifacts import SpreadsheetTools
 from .memory import MemoryStore
+from .desktop_tools import DesktopTools
 
 
 class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
@@ -186,6 +187,7 @@ def build_agent(
     DocumentTools(workspace_tools).register(registry)
     ContainerBuildTools(workspace_tools).register(registry)
     MemoryStore(workspace_tools.root).register(registry)
+    DesktopTools().register(registry)
     return Agent(
         provider,
         registry,

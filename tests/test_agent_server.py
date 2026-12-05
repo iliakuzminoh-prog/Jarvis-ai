@@ -111,6 +111,11 @@ def test_build_agent_registers_only_local_workspace_and_artifact_tools(tmp_path)
         "jarvis_memory_search",
         "jarvis_memory_save",
         "jarvis_memory_forget",
+        "desktop_list_apps",
+        "desktop_list_windows",
+        "desktop_open_app",
+        "desktop_focus_window",
+        "desktop_type_text",
     }
     assert "web_search" not in agent.registry.names()
     assert "generate_image" not in agent.registry.names()

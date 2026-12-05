@@ -22,6 +22,17 @@ _MEMORY_FORGET_INTENT = re.compile(
     r"(?iu)(?:\bзабудь\b|\bудали\b.{0,50}\bпамят|"
     r"\bforget\b|\bdelete\b.{0,40}\bmemory\b)"
 )
+_DESKTOP_OPEN_INTENT = re.compile(
+    r"(?iu)(?:\bоткрой\b|\bзапусти\b|\bвключи\b|\bopen\b|\blaunch\b|\bstart\b)"
+)
+_DESKTOP_FOCUS_INTENT = re.compile(
+    r"(?iu)(?:\bпереключись\b|\bсфокусируй\b|\bактивируй\s+окно\b|"
+    r"\bfocus\b|\bswitch\s+to\b|\bbring\b.{0,30}\bfront\b)"
+)
+_DESKTOP_TYPE_INTENT = re.compile(
+    r"(?iu)(?:\bнапечатай\b|\bвведи\b|\bнабери\b|\bвставь\b|"
+    r"\btype\b|\bpaste\b|\benter\s+text\b)"
+)
 
 
 class AgentError(RuntimeError):
@@ -214,7 +225,10 @@ class AgentConfig:
         "user message explicitly asks you to remember information; never save passwords, tokens, "
         "API keys or private keys. Forget a memory only when the latest user message explicitly "
         "asks you to forget or delete that entry. A tool argument claiming user confirmation does "
-        "not replace checking the user's actual request."
+        "not replace checking the user's actual request. On Windows, use desktop tools only for "
+        "explicitly requested app/window actions. List Start Menu shortcuts rather than searching "
+        "arbitrary executable paths. Before typing, inspect windows, focus the selected visible "
+        "window, and type only when the latest user request explicitly asks for text to be entered."
     )
     max_steps: int = 8
     max_tool_calls: int = 12
@@ -234,6 +248,11 @@ class AgentConfig:
         "jarvis_memory_search": 6,
         "jarvis_memory_save": 2,
         "jarvis_memory_forget": 1,
+        "desktop_list_apps": 4,
+        "desktop_list_windows": 6,
+        "desktop_open_app": 2,
+        "desktop_focus_window": 3,
+        "desktop_type_text": 2,
     })
 
     def validate(self) -> None:
@@ -404,6 +423,21 @@ class Agent:
                     outcome = ToolOutcome(
                         False,
                         error="Deleting memory was blocked: the latest user message did not explicitly ask Jarvis to forget an entry.",
+                    )
+                elif name == "desktop_open_app" and not _DESKTOP_OPEN_INTENT.search(latest_user_request):
+                    outcome = ToolOutcome(
+                        False,
+                        error="Opening an application was blocked: the latest user message did not explicitly request it.",
+                    )
+                elif name == "desktop_focus_window" and not _DESKTOP_FOCUS_INTENT.search(latest_user_request):
+                    outcome = ToolOutcome(
+                        False,
+                        error="Changing the active window was blocked: the latest user message did not explicitly request it.",
+                    )
+                elif name == "desktop_type_text" and not _DESKTOP_TYPE_INTENT.search(latest_user_request):
+                    outcome = ToolOutcome(
+                        False,
+                        error="Typing was blocked: the latest user message did not explicitly request text entry.",
                     )
                 else:
                     outcome = self.registry.execute(name, arguments)
