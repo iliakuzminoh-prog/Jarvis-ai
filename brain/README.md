@@ -148,8 +148,8 @@ is visible as context, but its tokens are masked from the training loss. Loss
 is applied only to the assistant response, the end marker and EOS.
 
 Prepare a JSONL file containing reviewed prompt/answer pairs. Every approved
-row must include \`prompt\`, \`answer\`, \`source\`, \`license\`, and
-\`approved: true\`. Rows explicitly marked \`approved: false\` are skipped.
+row must include `prompt`, `answer`, `source`, `license`, and
+`approved: true`. Rows explicitly marked `approved: false` are skipped.
 Rows with missing or unknown rights metadata are rejected rather than silently
 treated as usable.
 
@@ -180,3 +180,16 @@ This is a supervised fine-tuning stage, not a substitute for broad next-token
 pretraining and not proof of reasoning or AGI. Quality must be checked with the
 fixed held-out benchmark and a broader independent evaluation set. Do not put
 benchmark questions or answers into the SFT training file.
+
+
+For the pinned OASST1 export above, the end-to-end dialogue path is:
+
+    python -m pip install "datasets>=3.0,<5.0"
+    python -m brain.import_oasst1 --output datasets/generated/oasst1-ru-en.jsonl --languages ru en
+    python -m brain.sft --data datasets/generated/oasst1-ru-en.jsonl --tokenizer datasets/processed/tokenizer.model --base-checkpoint runs/pretraining/jarvis-best.pt --output runs/jarvis-oasst-sft --sequence-length 512 --steps 1000
+
+The importer and SFT trainer both preserve dataset identity, revision and
+license metadata. The SFT stage makes a fresh deterministic train/validation
+split from the exported conversation pairs. Review the selected dataset
+version and its contents before treating every exported pair as appropriate
+training material.
