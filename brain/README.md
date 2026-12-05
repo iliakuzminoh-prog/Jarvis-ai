@@ -95,7 +95,7 @@ PowerShell example for documents you own or are allowed to use:
 
     python -m brain.import_local_corpus --input D:/Jarvis/approved-documents --output datasets/generated/local-knowledge.jsonl --license CC-BY-4.0 --rights-note "These files are licensed for this training use." --confirm-rights --language ru --max-chars 4000
 
-You must choose a real license or rights basis and explicitly pass --confirm-rights. Never mark a file approved unless the rights basis actually permits the intended training use. The tool records the source filename, SHA-256, license, rights note, language and chunk index in each record. It rejects symlinks, invalid UTF-8, binary-like NUL bytes, oversized files and unknown/unlicensed rights metadata. It uses SQLite for streaming duplicate detection and an atomic temporary output file; it refuses to overwrite an existing corpus.
+You must choose a real license or rights basis and explicitly pass --confirm-rights. Never mark a file approved unless the rights basis actually permits the intended training use. The tool records the source filename, SHA-256, license, rights note, language and chunk index in each record. It rejects symlinks, invalid UTF-8, binary-like NUL bytes, oversized files and unknown/unlicensed rights metadata. Default limits are 20,000 files, 100 MB per file, 5 GB of total input and 5 GB of output; use --max-file-mb, --max-source-gb and --max-output-gb to change them within hard bounds. It uses SQLite for streaming duplicate detection and an atomic temporary output file; it refuses to overwrite an existing corpus.
 
 Then prepare it together with the generated question set:
 
