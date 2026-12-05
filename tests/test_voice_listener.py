@@ -24,7 +24,7 @@ def test_wake_word_gate_ignores_speech_until_wake_word():
 def test_wake_word_gate_handles_wake_word_and_command_in_one_phrase():
     gate = WakeWordGate()
     assert gate.accept("Эй, Джарвис, открой блокнот", now=1.0) == "открой блокнот"
-    assert gate.accept("Jarvis open Notepad", now=2.0) == "open notepad"
+    assert gate.accept("Jarvis open Notepad", now=2.0) == "open Notepad"
 
 
 def test_wake_word_gate_expires_after_timeout():
