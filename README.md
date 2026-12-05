@@ -46,8 +46,12 @@ In another terminal, run the Python console:
 
     python -m brain.console --url http://127.0.0.1:8765
 
-Or start the Windows desktop chat window:
+Or connect the Windows desktop chat window to an already-running local API:
 
     python -m brain.desktop --url http://127.0.0.1:8765
 
-The desktop UI uses Tkinter from the standard Python installation. Both clients connect only to localhost, keep conversation context, print the producing engine and list local sources. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
+Or start the checkpoint, local API and desktop window together:
+
+    python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite
+
+The desktop UI uses Tkinter from the standard Python installation. Its self-hosted mode stops the local API when the window closes. Both desktop modes connect only to localhost, keep conversation context, display the producing engine and list clickable HTTPS sources. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
