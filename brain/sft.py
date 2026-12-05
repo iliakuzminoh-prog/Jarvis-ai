@@ -347,6 +347,7 @@ def train(args: argparse.Namespace) -> Path:
 
     data_path = Path(args.data)
     tokenizer_path = Path(args.tokenizer)
+    data_hash_before = sha256_file(data_path)
     tokenizer = JarvisTokenizer(tokenizer_path)
     index = build_sft_index(data_path, validation_percent=args.validation_percent)
     train_data = SFTConversationDataset(
@@ -368,6 +369,8 @@ def train(args: argparse.Namespace) -> Path:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     data_hash = sha256_file(data_path)
+    if data_hash != data_hash_before:
+        raise RuntimeError("SFT data changed while it was being indexed")
     tokenizer_hash = sha256_file(tokenizer_path)
     resume_payload: dict[str, Any] | None = None
     base_hash: str | None = None
@@ -398,6 +401,11 @@ def train(args: argparse.Namespace) -> Path:
         if base_payload.get("format_version") != 2:
             raise ValueError("Base checkpoint must use Jarvis format version 2")
         config = ModelConfig.from_dict(base_payload["config"])
+        if base_payload.get("tokenizer_sha256") != tokenizer_hash:
+            raise ValueError(
+                "Base checkpoint must contain the matching tokenizer_sha256; "
+                "rebuild the pretraining checkpoint with the current trainer"
+            )
         base_hash = sha256_file(base_path)
     else:
         config = ModelConfig(
@@ -441,7 +449,10 @@ def train(args: argparse.Namespace) -> Path:
     best_path = output / "jarvis-best.pt"
     last_path = output / "jarvis-last.pt"
     metrics_path = output / "metrics.jsonl"
-    if resume_payload is None and any(p.exists() for p in (best_path, last_path, metrics_path)):
+    summary_path = output / "training_summary.json"
+    if resume_payload is None and any(
+        p.exists() for p in (best_path, last_path, metrics_path, summary_path)
+    ):
         raise FileExistsError(f"SFT output directory already contains artifacts: {output}")
     output.mkdir(parents=True, exist_ok=True)
 
