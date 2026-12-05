@@ -52,7 +52,7 @@ Agent orchestrator
                 └─ Document and spreadsheet tools
 ```
 
-Jarvis's primary intelligence path is its own inference runtime. A hosted specialist model is not a requirement for ordinary operation and no Gemini API integration is part of the current roadmap. Optional external services may be added later only as separately approved capabilities; they must never silently replace the Jarvis core. Any optional service credential must be kept in the trusted runtime's secret storage, never embedded in the APK. The phone communicates with the Jarvis runtime through an authenticated local or HTTPS session.
+Jarvis's primary intelligence path is its own inference runtime. A hosted specialist model is not a requirement for ordinary operation and no third-party chat API is being added in this development phase. Optional external services may be considered later only as separately approved capabilities; they must never silently replace the Jarvis core. Any optional service credential must be kept in the trusted runtime's secret storage, never embedded in the APK. The phone communicates with the Jarvis runtime through an authenticated local or HTTPS session.
 
 ## Capability contract
 
@@ -71,7 +71,7 @@ The Jarvis core should choose capabilities by task fit, measured reliability, pe
 
 ### 1. Jarvis-owned intelligence core
 
-The main product goal is an assistant whose reasoning, planning, memory, task execution and evaluation belong to Jarvis itself. The current development track does not include Gemini API integration or require a hosted third-party chat model for its core design.
+The main product goal is an assistant whose reasoning, planning, memory, task execution and evaluation belong to Jarvis itself. The current development track focuses on that own core and does not require a hosted third-party chat model.
 
 The own intelligence stack must grow through measurable work:
 - A trainable Jarvis language model and versioned tokenizer.
@@ -150,7 +150,7 @@ Phone capabilities are a first-class part of Jarvis, not a short hard-coded demo
 
 The user must be able to inspect and revoke every permission. Ask only when a specific task needs it, never request every device permission at startup. Android system permissions do not grant root, access to protected app sandboxes, permission to bypass authentication, or the ability to rewrite the operating system.
 
-The current AccessibilityService foundation is intentionally narrow. It exposes five direct, deterministic global navigation commands: Home, Back, Recents, Notifications and Quick Settings. It does not retrieve the active window tree, read screen text, inspect password/payment fields, capture screenshots, or dispatch arbitrary gestures. The user must enable or disable it manually in Android settings. It is not labelled as a disability accessibility tool.
+Android's native intents also open the Wi-Fi, Bluetooth, Location, Display, Sound, Notifications and Battery Saver settings pages; Android keeps the actual switches under the user's control. The current AccessibilityService foundation is intentionally narrow. It exposes five direct, deterministic global navigation commands: Home, Back, Recents, Notifications and Quick Settings. It does not retrieve the active window tree, read screen text, inspect password/payment fields, capture screenshots, or dispatch arbitrary gestures. The user must enable or disable it manually in Android settings. It is not labelled as a disability accessibility tool.
 
 Google Play's Accessibility API policy prohibits using that API for a general assistant that autonomously plans and executes UI actions. Jarvis must not disguise itself as a disability tool to bypass that rule. Broad app workflows should use supported app APIs, Android intents and user-driven confirmation steps. If an app exposes no supported integration, Jarvis must state the limitation rather than pretend it can control the app.
 
