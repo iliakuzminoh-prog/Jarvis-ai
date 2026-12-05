@@ -144,16 +144,18 @@ def build_agent(
 ) -> Agent:
     """Build the agent. Production inference is always local; provider injection is for tests."""
     if provider is None:
-        checkpoint = Path(
+        checkpoint_value = str(
             checkpoint_path or os.environ.get("JARVIS_CHECKPOINT", "")
-        ).expanduser()
-        tokenizer = Path(
+        ).strip()
+        tokenizer_value = str(
             tokenizer_path or os.environ.get("JARVIS_TOKENIZER", "")
-        ).expanduser()
-        if not str(checkpoint) or not str(tokenizer):
+        ).strip()
+        if not checkpoint_value or not tokenizer_value:
             raise ValueError(
                 "Set JARVIS_CHECKPOINT and JARVIS_TOKENIZER to local trained model files"
             )
+        checkpoint = Path(checkpoint_value).expanduser()
+        tokenizer = Path(tokenizer_value).expanduser()
         if not checkpoint.is_file() or not tokenizer.is_file():
             raise FileNotFoundError("Jarvis checkpoint or tokenizer file does not exist")
         runtime = JarvisRuntime(checkpoint, tokenizer)
