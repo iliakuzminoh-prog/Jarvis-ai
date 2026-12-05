@@ -64,10 +64,92 @@ CURRICULUM_TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "create_xlsx_workbook",
+        "description": "Create a real Excel workbook in the local workspace.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "title": {"type": "string"},
+                "sheets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "headers": {"type": "array", "items": {"type": "string"}},
+                            "rows": {"type": "array"},
+                        },
+                        "required": ["name", "headers"],
+                    },
+                },
+                "overwrite": {"type": "boolean"},
+            },
+            "required": ["path", "sheets"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "create_docx_document",
+        "description": "Create a Word document with headings, paragraphs, lists and tables.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "title": {"type": "string"},
+                "blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string"},
+                            "text": {"type": "string"},
+                            "level": {"type": "integer"},
+                        },
+                        "required": ["type"],
+                    },
+                },
+                "overwrite": {"type": "boolean"},
+            },
+            "required": ["path", "blocks"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "create_pdf_document",
+        "description": "Create a PDF document with headings, paragraphs, lists and tables.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "title": {"type": "string"},
+                "blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string"},
+                            "text": {"type": "string"},
+                            "level": {"type": "integer"},
+                        },
+                        "required": ["type"],
+                    },
+                },
+                "page_size": {"type": "string", "enum": ["A4", "LETTER"]},
+                "font_path": {"type": "string"},
+                "overwrite": {"type": "boolean"},
+            },
+            "required": ["path", "blocks"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
-def build_tool_instruction(definitions: list[dict[str, Any]] | tuple[dict[str, Any], ...]) -> str:
+def build_tool_instruction(
+    definitions: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> str:
     """Create the same instruction block for training and inference."""
     compact: list[dict[str, Any]] = []
     for item in definitions:
