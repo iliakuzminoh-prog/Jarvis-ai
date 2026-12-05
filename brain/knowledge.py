@@ -408,52 +408,51 @@ class LocalKnowledgeIndex:
         if not terms:
             return []
         match_expression = " OR ".join(f'"{term.replace(chr(34), "")}"' for term in terms)
+        rows: list[tuple[Any, ...]] = []
+        seen_document_ids: set[int] = set()
         with sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True) as db:
             db.execute("PRAGMA query_only=ON")
-            rows = db.execute(
+            cursor = db.execute(
                 """
-                WITH ranked_chunks AS (
-                    SELECT
-                        documents.id AS document_id,
-                        documents.source AS source,
-                        documents.source_id AS source_id,
-                        documents.title AS title,
-                        documents.source_url AS source_url,
-                        documents.history_url AS history_url,
-                        documents.attribution AS attribution,
-                        documents.source_dump AS source_dump,
-                        documents.dataset_revision AS dataset_revision,
-                        documents.page_id AS page_id,
-                        documents.revision_id AS revision_id,
-                        documents.revision_timestamp AS revision_timestamp,
-                        documents.license AS license,
-                        documents.license_url AS license_url,
-                        documents.language AS language,
-                        chunks.text AS content,
-                        bm25(chunk_search, 5.0, 1.0) AS relevance,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY documents.id
-                            ORDER BY bm25(chunk_search, 5.0, 1.0) ASC
-                        ) AS document_rank
-                    FROM chunk_search
-                    JOIN chunks ON chunks.id = chunk_search.rowid
-                    JOIN documents ON documents.id = chunks.document_id
-                    WHERE chunk_search MATCH ?
-                )
                 SELECT
-                    document_id, source, source_id, title, source_url, history_url,
-                    attribution, source_dump, dataset_revision, page_id, revision_id,
-                    revision_timestamp, license, license_url, language, content, relevance
-                FROM ranked_chunks
-                WHERE document_rank = 1
+                    documents.id,
+                    documents.source,
+                    documents.source_id,
+                    documents.title,
+                    documents.source_url,
+                    documents.history_url,
+                    documents.attribution,
+                    documents.source_dump,
+                    documents.dataset_revision,
+                    documents.page_id,
+                    documents.revision_id,
+                    documents.revision_timestamp,
+                    documents.license,
+                    documents.license_url,
+                    documents.language,
+                    chunks.text,
+                    bm25(chunk_search, 5.0, 1.0) AS relevance
+                FROM chunk_search
+                JOIN chunks ON chunks.id = chunk_search.rowid
+                JOIN documents ON documents.id = chunks.document_id
+                WHERE chunk_search MATCH ?
                 ORDER BY relevance ASC
-                LIMIT ?
+                LIMIT 100000
                 """,
-                (match_expression, limit),
-            ).fetchall()
+                (match_expression,),
+            )
+            # FTS5 orders chunks by relevance. Keep only the best chunk per
+            # document as rows stream out, until enough independent sources exist.
+            for row in cursor:
+                document_id = int(row[0])
+                if document_id in seen_document_ids:
+                    continue
+                seen_document_ids.add(document_id)
+                rows.append(row)
+                if len(rows) >= limit:
+                    break
 
         results: list[dict[str, Any]] = []
-        seen_document_ids: set[int] = set()
         query_terms = set(terms)
         for row in rows:
             (
@@ -461,9 +460,6 @@ class LocalKnowledgeIndex:
                 source_dump, dataset_revision, page_id, revision_id, revision_timestamp,
                 license_name, license_url, language, content, relevance,
             ) = row
-            if int(document_id) in seen_document_ids:
-                continue
-            seen_document_ids.add(int(document_id))
             content_terms = set(_tokens(f"{title} {content}"))
             matched = sorted(query_terms & content_terms)
             coverage = len(matched) / len(query_terms)
