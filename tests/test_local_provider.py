@@ -314,6 +314,7 @@ def test_local_provider_trims_old_history_but_keeps_latest_request_tool_result_a
     assert tool_result in serialized
     assert "Old request." not in serialized
     assert "workspace_list_files" in serialized
+    assert "[Previous tool request]" in serialized
 
 
 def test_local_provider_fails_before_inference_when_tool_schema_exceeds_model_context():
