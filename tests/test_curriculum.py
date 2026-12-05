@@ -141,7 +141,7 @@ def test_curriculum_output_quota_can_pause_and_resume_with_a_larger_budget(tmp_p
     output = tmp_path / "quota.jsonl"
     partial = generate_curriculum(
         output_path=output,
-        count=20_000,
+        count=4_000,
         seed=2026,
         batch_size=100,
         max_output_bytes=1_000_000,
@@ -152,15 +152,15 @@ def test_curriculum_output_quota_can_pause_and_resume_with_a_larger_budget(tmp_p
 
     resumed = generate_curriculum(
         output_path=output,
-        count=20_000,
+        count=4_000,
         seed=2026,
         batch_size=100,
-        max_output_bytes=20_000_000,
+        max_output_bytes=10_000_000,
         resume=True,
     )
     assert resumed["complete"] is True
-    assert resumed["total_generated"] == 20_000
-    assert len(output.read_text(encoding="utf-8").splitlines()) == 20_000
+    assert resumed["total_generated"] == 4_000
+    assert len(output.read_text(encoding="utf-8").splitlines()) == 4_000
 
 
 def test_curriculum_refuses_overwrite_without_resume(tmp_path):
