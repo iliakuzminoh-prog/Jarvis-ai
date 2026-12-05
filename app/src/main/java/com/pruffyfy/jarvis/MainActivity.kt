@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -569,7 +570,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
             background = rounded(Color.rgb(13, 18, 29), 22)
-            addView(messages, ScrollView.LayoutParams(-1, -2))
+            addView(messages, FrameLayout.LayoutParams(-1, -2))
         }
         root.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f).apply {
             bottomMargin = dp(12)
@@ -804,7 +805,7 @@ class MainActivity : Activity() {
             }
 
             saved.forEach { addMessage(it.role, it.content) }
-            status.text = "Восстановлено сообщений: \${saved.size}  ·  История защищена"
+            status.text = "Восстановлено сообщений: ${saved.size}  ·  История защищена"
         } catch (error: Exception) {
             status.text = "Ошибка чтения защищённой истории"
             addMessage(
