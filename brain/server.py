@@ -151,6 +151,7 @@ class JarvisRuntime:
         self,
         question: str,
         *,
+        messages: list[dict[str, Any]] | None = None,
         system_prompt: str | None = None,
         allow_transformer_fallback: bool = False,
         max_tokens: int = 128,
@@ -186,14 +187,36 @@ class JarvisRuntime:
         if not 0 <= top_k <= self.config.vocab_size:
             raise ValueError("top_k is outside the model vocabulary range")
 
-        messages: list[dict[str, Any]] = []
-        if system_prompt is not None:
-            if not isinstance(system_prompt, str) or len(system_prompt) > 4_000:
-                raise ValueError("system_prompt must be text no longer than 4000 characters")
-            if system_prompt.strip():
-                messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": question})
-        formatted = format_messages(messages)
+        if messages is not None:
+            if system_prompt is not None:
+                raise ValueError("system_prompt cannot be combined with an explicit messages history")
+            if not isinstance(messages, list) or not messages:
+                raise ValueError("messages must be a non-empty array")
+            formatted = format_messages(messages)
+            latest_message = next(
+                (
+                    item for item in reversed(messages)
+                    if isinstance(item, dict)
+                    and str(item.get("role", "")).strip().lower() == "user"
+                    and isinstance(item.get("content"), str)
+                    and item["content"].strip()
+                ),
+                None,
+            )
+            if latest_message is None:
+                raise ValueError("messages must contain a non-empty user message")
+            if not isinstance(messages[-1], dict) or str(messages[-1].get("role", "")).strip().lower() != "user":
+                raise ValueError("the final message in the history must be a user message")
+            question = latest_message["content"].strip()
+        else:
+            messages = []
+            if system_prompt is not None:
+                if not isinstance(system_prompt, str) or len(system_prompt) > 4_000:
+                    raise ValueError("system_prompt must be text no longer than 4000 characters")
+                if system_prompt.strip():
+                    messages.append({"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": question})
+            formatted = format_messages(messages)
         prompt_tokens = len(self.tokenizer.encode(formatted, add_bos=True))
         knowledge_available = self.knowledge_index is not None
         knowledge_found = False
@@ -429,10 +452,14 @@ def openapi_document() -> dict[str, Any]:
                                     "type": "object",
                                     "properties": {
                                         "question": {"type": "string", "minLength": 1, "maxLength": 1000},
+                                        "messages": {"type": "array", "items": message_schema, "minItems": 1},
                                         "allow_transformer_fallback": {"type": "boolean", "default": False},
                                         "max_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
                                     },
-                                    "required": ["question"],
+                                    "oneOf": [
+                                        {"required": ["question"]},
+                                        {"required": ["messages"]},
+                                    ],
                                 }
                             }
                         },
@@ -703,8 +730,28 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("prompt must be non-empty text")
                 messages = [{"role": "user", "content": prompt}]
             elif path == "/api/v1/ask":
-                question = payload.get("question")
-                messages = []
+                has_question = "question" in payload
+                has_messages = "messages" in payload
+                if has_question == has_messages:
+                    raise ValueError("Provide exactly one of question or messages")
+                if has_messages:
+                    messages = payload.get("messages")
+                    if not isinstance(messages, list) or not messages:
+                        raise ValueError("messages must be a non-empty JSON array")
+                    format_messages(messages)
+                    if (
+                        not isinstance(messages[-1], dict)
+                        or str(messages[-1].get("role", "")).strip().lower() != "user"
+                        or not isinstance(messages[-1].get("content"), str)
+                        or not messages[-1]["content"].strip()
+                    ):
+                        raise ValueError("the final message must be a non-empty user message")
+                    question = messages[-1]["content"].strip()
+                else:
+                    question = payload.get("question")
+                    if not isinstance(question, str) or not question.strip():
+                        raise ValueError("question must be non-empty text")
+                    messages = [{"role": "user", "content": question}]
             else:
                 messages = payload.get("messages")
                 if not isinstance(messages, list):
@@ -718,6 +765,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/v1/ask":
                 routed = self.runtime.route_question(
                     question,
+                    messages=messages,
                     allow_transformer_fallback=payload.get(
                         "allow_transformer_fallback", False
                     ),
