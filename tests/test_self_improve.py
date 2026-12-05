@@ -297,3 +297,73 @@ def test_self_improve_rejects_context_too_small_for_local_tool_use(tmp_path):
             preflight_result=small_context,
         )
     assert not run_dir.exists()
+
+
+
+def test_self_improve_allows_only_increasing_disk_quota_on_resume(tmp_path, monkeypatch):
+    calls = {}
+    install_fake_pipeline(monkeypatch, calls)
+    original_generate = self_improve.generate_curriculum
+    attempts = {"count": 0}
+
+    def stop_once(**kwargs):
+        attempts["count"] += 1
+        path = Path(kwargs["output_path"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if attempts["count"] == 1:
+            path.write_text('{"partial":true}\n', encoding="utf-8")
+            return {
+                "complete": False,
+                "stop_reason": "output_budget",
+                "output": str(path),
+            }
+        return original_generate(**kwargs)
+
+    monkeypatch.setattr(self_improve, "generate_curriculum", stop_once)
+    run_dir = tmp_path / "resume-quota"
+    options = {
+        "run_dir": run_dir,
+        "curriculum_count": 40,
+        "evaluation_count": 5,
+        "steps": 4,
+        "seed": 12,
+        "families": ("arithmetic",),
+        "vocab_size": 512,
+        "max_output_gb": 1.0,
+        "preflight_result": hardware(),
+    }
+
+    with pytest.raises(self_improve.SelfImproveError, match="stopped before completion"):
+        self_improve.run_self_improve(**options)
+
+    resumed = self_improve.run_self_improve(
+        **{**options, "max_output_gb": 2.0},
+        resume=True,
+    )
+    assert resumed["status"] == "completed"
+    assert attempts["count"] == 2
+    assert calls["curriculum"]["resume"] is True
+    assert calls["curriculum"]["max_output_bytes"] == 2_000_000_000
+
+
+def test_self_improve_does_not_allow_disk_quota_reduction_on_resume(tmp_path, monkeypatch):
+    calls = {}
+    install_fake_pipeline(monkeypatch, calls)
+    run_dir = tmp_path / "quota-reduction"
+    options = {
+        "run_dir": run_dir,
+        "curriculum_count": 20,
+        "evaluation_count": 5,
+        "steps": 4,
+        "seed": 12,
+        "families": ("arithmetic",),
+        "vocab_size": 512,
+        "max_output_gb": 2.0,
+        "preflight_result": hardware(),
+    }
+    self_improve.run_self_improve(**options)
+    with pytest.raises(ValueError, match="may only be increased"):
+        self_improve.run_self_improve(
+            **{**options, "max_output_gb": 1.0},
+            resume=True,
+        )
