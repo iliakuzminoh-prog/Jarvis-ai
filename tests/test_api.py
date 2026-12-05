@@ -486,6 +486,16 @@ def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
         assert contextual["message"]["content"] == "30"
         assert contextual["engine"] == "local_calculator"
 
+        # The same router exposed by /api/v1/ask uses deterministic tools first.
+        _, routed_calculation = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Ответь только числом: 19 + 23.", "max_tokens": 8},
+        )
+        assert routed_calculation["engine"] == "local_calculator"
+        assert routed_calculation["message"]["content"] == "42"
+        assert routed_calculation["knowledge_available"] is False
+
         # A non-tool question must still go through the local Transformer.
         response = send_chat(
             base_url,
@@ -497,6 +507,18 @@ def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
         assert response["engine"] == "transformer"
         assert isinstance(response["message"]["content"], str)
         assert 0 <= response["usage"]["completion_tokens"] <= 4
+
+        _, routed_generation = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Объясни фотосинтез простыми словами.",
+                "max_tokens": 4,
+            },
+        )
+        assert routed_generation["engine"] == "transformer"
+        assert routed_generation["knowledge_available"] is False
+        assert routed_generation["knowledge_found"] is False
     finally:
         server.shutdown()
         server.server_close()
