@@ -196,7 +196,7 @@ def engine_description(engine: Any, knowledge_found: Any) -> str:
         )
     if name == "transformer":
         return (
-            "Локальная языковая модель: ответ без подтверждённых источников"
+            "Локальная языковая модель: ответ без подтверждённых локальных источников"
             if knowledge_found is False
             else "Локальная языковая модель"
         )
@@ -252,6 +252,10 @@ class JarvisDesktop:
         self.request_in_progress = False
         self.closing = False
         self.root = tk.Tk()
+        self.last_engine_var = tk.StringVar(master=self.root, value=self.last_engine)
+        self.overview_api_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_engine_var = tk.StringVar(master=self.root, value="Из запуска")
+        self.overview_history_var = tk.StringVar(master=self.root, value="В памяти окна")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(80, self._poll_events)
@@ -630,13 +634,13 @@ class JarvisDesktop:
         for column in range(3):
             cards.grid_columnconfigure(column, weight=1, uniform="status")
         self._overview_stat(
-            cards, 0, "ЛОКАЛЬНЫЙ API", "Ожидает проверки", "Запросы остаются на этом ПК"
+            cards, 0, "ЛОКАЛЬНЫЙ API", self.overview_api_var, "Запросы остаются на этом ПК"
         )
         self._overview_stat(
-            cards, 1, "ЯДРО МОДЕЛИ", "Из запуска", "Используется выбранный чекпойнт"
+            cards, 1, "ЯДРО МОДЕЛИ", self.overview_engine_var, "Используется выбранный чекпойнт"
         )
         self._overview_stat(
-            cards, 2, "ИСТОРИЯ ДИАЛОГА", "В памяти окна", "Пока без постоянного хранения"
+            cards, 2, "ИСТОРИЯ ДИАЛОГА", self.overview_history_var, "Пока без постоянного хранения"
         )
 
         lower = tk.Frame(outer, bg=COLORS["background"])
@@ -710,10 +714,16 @@ class JarvisDesktop:
             card, text=title, bg=COLORS["surface"], fg=COLORS["subtle"],
             font=self._font(8, "bold"),
         ).pack(anchor="w")
-        tk.Label(
-            card, text=value, bg=COLORS["surface"], fg=COLORS["text"],
-            font=self._font(14, "bold"),
-        ).pack(anchor="w", pady=(8, 2))
+        if hasattr(value, "get"):
+            tk.Label(
+                card, textvariable=value, bg=COLORS["surface"], fg=COLORS["text"],
+                font=self._font(14, "bold"),
+            ).pack(anchor="w", pady=(8, 2))
+        else:
+            tk.Label(
+                card, text=value, bg=COLORS["surface"], fg=COLORS["text"],
+                font=self._font(14, "bold"),
+            ).pack(anchor="w", pady=(8, 2))
         tk.Label(
             card, text=note, bg=COLORS["surface"], fg=COLORS["muted"],
             font=self._font(8),
@@ -776,6 +786,9 @@ class JarvisDesktop:
             bg=COLORS["background"], fg=COLORS["subtle"],
             font=self._font(8, "bold"),
         ).pack(side="left", padx=(14, 0), pady=(8, 0))
+        self._action_button(heading, "Очистить диалог", self.clear_history).pack(
+            side="right", pady=(0, 2)
+        )
 
         body = tk.Frame(outer, bg=COLORS["background"])
         body.pack(fill="both", expand=True)
@@ -853,7 +866,7 @@ class JarvisDesktop:
         self.chat_api_state = tk.StringVar(value="Проверяем API…")
         self._context_value(context, "Подключение", self.chat_api_state)
         self._context_value(context, "Адрес API", self.api_url)
-        self._context_value(context, "Последний движок", self.last_engine)
+        self._context_value(context, "Последний движок", self.last_engine_var)
         self._context_value(context, "История", "В памяти текущего окна")
 
         divider = tk.Frame(context, bg=COLORS["border"], height=1)
@@ -1228,6 +1241,7 @@ class JarvisDesktop:
                     status = "Локальный API недоступен"
                     color = COLORS["amber"]
                 self.sidebar_api_var.set(state + "\n" + self.api_url)
+                self.overview_api_var.set(state)
                 self.global_status_var.set(status)
                 self.status_dot.delete("all")
                 self.status_dot.create_oval(2, 2, 10, 10, fill=color, outline="")
@@ -1259,6 +1273,8 @@ class JarvisDesktop:
 
             engine = str(result.get("engine") or "unknown")
             self.last_engine = engine
+            self.last_engine_var.set(engine)
+            self.overview_engine_var.set(engine)
             knowledge_found = result.get("knowledge_found")
             sources = result.get("sources")
             if not isinstance(sources, list):
