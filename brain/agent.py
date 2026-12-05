@@ -15,7 +15,7 @@ from typing import Any, Callable, Protocol
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _ALLOWED_HISTORY_ROLES = {"user", "assistant"}
 _MEMORY_SAVE_INTENT = re.compile(
-    r"(?iu)(?:\bзапомни\b|\bсохрани\b.{0,50}\bпамят|\bзапиши\b.{0,50}\bпамят|"
+    r"(?iu)(?:\bзапомни\b|\bзапоминай\b|\bсохрани\b.{0,50}\bпамят|\bсохраняй\b.{0,50}\bпамят|\bзапиши\b.{0,50}\bпамят|"
     r"\bremember\b|\bsave\b.{0,40}\bmemory\b)"
 )
 _MEMORY_FORGET_INTENT = re.compile(
@@ -23,14 +23,14 @@ _MEMORY_FORGET_INTENT = re.compile(
     r"\bforget\b|\bdelete\b.{0,40}\bmemory\b)"
 )
 _DESKTOP_OPEN_INTENT = re.compile(
-    r"(?iu)(?:\bоткрой\b|\bзапусти\b|\bвключи\b|\bopen\b|\blaunch\b|\bstart\b)"
+    r"(?iu)(?:\bоткрой\b|\bоткрывай\b|\bзапусти\b|\bзапускай\b|\bвключи\b|\bopen\b|\blaunch\b|\bstart\b)"
 )
 _DESKTOP_FOCUS_INTENT = re.compile(
-    r"(?iu)(?:\bпереключись\b|\bсфокусируй\b|\bактивируй\s+окно\b|"
+    r"(?iu)(?:\bпереключись\b|\bпереключайся\b|\bсфокусируй\b|\bактивируй\s+окно\b|"
     r"\bfocus\b|\bswitch\s+to\b|\bbring\b.{0,30}\bfront\b)"
 )
 _DESKTOP_TYPE_INTENT = re.compile(
-    r"(?iu)(?:\bнапечатай\b|\bвведи\b|\bнабери\b|\bвставь\b|"
+    r"(?iu)(?:\bнапечатай\b|\bпечатай\b|\bвведи\b|\bвводи\b|\bнабери\b|\bнабирай\b|\bвставь\b|"
     r"\btype\b|\bpaste\b|\benter\s+text\b)"
 )
 _INTENT_NEGATION = re.compile(
