@@ -23,8 +23,8 @@ from urllib.parse import quote
 WIKIMEDIA_LICENSE = "CC-BY-SA-4.0"
 WIKIMEDIA_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
 SUPPORTED_LANGUAGES = {"en", "ru"}
-_REDIRECT = re.compile(r"^\\s*#\\s*redirect\\b", re.IGNORECASE)
-_WHITESPACE = re.compile(r"\\s+")
+_REDIRECT = re.compile(r"^\s*#\s*redirect\b", re.IGNORECASE)
+_WHITESPACE = re.compile(r"\s+")
 
 
 def _local_name(tag: str) -> str:
@@ -272,7 +272,7 @@ def import_wikimedia_dump(
                     continue
 
                 destination.write(
-                    json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\\n"
+                    json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
                 )
                 counts["articles_exported"] += 1
                 if max_articles is not None and counts["articles_exported"] >= max_articles:
