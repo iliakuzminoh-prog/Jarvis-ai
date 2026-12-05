@@ -5,11 +5,30 @@ import json
 from docx import Document
 from openpyxl import load_workbook
 
-from brain.agent import Agent
 from brain.agent_server import build_agent
 from brain.local_provider import LocalJarvisToolProvider
 
-from test_local_provider import FakeRuntime
+
+class FakeRuntime:
+    model_name = "jarvis-local-artifact-fixture"
+
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.calls = []
+
+    def complete(
+        self,
+        messages,
+        *,
+        max_tokens=128,
+        temperature=0.8,
+        top_p=0.92,
+        top_k=50,
+    ):
+        self.calls.append(messages)
+        if not self.outputs:
+            raise AssertionError("Unexpected local generation call")
+        return self.outputs.pop(0), 10, 4
 
 
 def _tool_request(name: str, arguments: dict) -> str:
@@ -20,7 +39,10 @@ def _tool_request(name: str, arguments: dict) -> str:
     )
 
 
-def test_local_agent_creates_real_xlsx_via_model_selected_tool(tmp_path):
+def test_local_agent_creates_real_xlsx_via_model_selected_tool(tmp_path, monkeypatch):
+    monkeypatch.delenv("JARVIS_ENABLE_CONTAINER_BUILDS", raising=False)
+    monkeypatch.delenv("JARVIS_DOTNET_BUILD_IMAGE", raising=False)
+    monkeypatch.delenv("JARVIS_ANDROID_BUILD_IMAGE", raising=False)
     arguments = {
         "path": "reports/metrics.xlsx",
         "title": "Project metrics",
@@ -55,7 +77,10 @@ def test_local_agent_creates_real_xlsx_via_model_selected_tool(tmp_path):
     assert workbook["Summary"]["A3"].value == "Status"
 
 
-def test_local_agent_creates_real_docx_via_model_selected_tool(tmp_path):
+def test_local_agent_creates_real_docx_via_model_selected_tool(tmp_path, monkeypatch):
+    monkeypatch.delenv("JARVIS_ENABLE_CONTAINER_BUILDS", raising=False)
+    monkeypatch.delenv("JARVIS_DOTNET_BUILD_IMAGE", raising=False)
+    monkeypatch.delenv("JARVIS_ANDROID_BUILD_IMAGE", raising=False)
     arguments = {
         "path": "reports/summary.docx",
         "title": "Jarvis project",
@@ -88,7 +113,10 @@ def test_local_agent_creates_real_docx_via_model_selected_tool(tmp_path):
     assert "The project is running locally." in paragraph_text
 
 
-def test_local_agent_creates_real_pdf_via_model_selected_tool(tmp_path):
+def test_local_agent_creates_real_pdf_via_model_selected_tool(tmp_path, monkeypatch):
+    monkeypatch.delenv("JARVIS_ENABLE_CONTAINER_BUILDS", raising=False)
+    monkeypatch.delenv("JARVIS_DOTNET_BUILD_IMAGE", raising=False)
+    monkeypatch.delenv("JARVIS_ANDROID_BUILD_IMAGE", raising=False)
     arguments = {
         "path": "reports/report.pdf",
         "title": "Jarvis report",
