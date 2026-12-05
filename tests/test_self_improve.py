@@ -24,7 +24,7 @@ def hardware(profile="cpu-small"):
                 "layers": 4,
                 "heads": 4,
                 "kv_heads": 2,
-                "sequence_length": 256,
+                "sequence_length": 1_024,
                 "batch_size": 1,
                 "gradient_accumulation": 2,
                 "cpu_threads": 2,
@@ -71,6 +71,9 @@ def install_fake_pipeline(monkeypatch, calls):
 
     class FakeTokenizer:
         vocab_size = 512
+
+        def encode(self, text, *, add_bos=False):
+            return [1] * (128 + (1 if add_bos else 0))
 
     def fake_tokenizer_train(corpus_path, model_prefix, *, vocab_size):
         calls["tokenizer"] = {
@@ -156,7 +159,7 @@ def test_self_improve_runs_all_four_local_stages_and_uses_holdout_seed(tmp_path,
     assert calls["evaluation"]["seed"] == 1235
     assert calls["train"].seed == 1234
     assert calls["train"].d_model == 128
-    assert calls["train"].sequence_length == 256
+    assert calls["train"].sequence_length == 1_024
     assert calls["prepare"]["validation_percent"] == 5
 
     state = json.loads((run_dir / "run_state.json").read_text(encoding="utf-8"))
@@ -278,3 +281,19 @@ def test_self_improve_validates_that_training_and_holdout_seeds_are_distinct(tmp
             seed=2**63 - 1,
             preflight_result=hardware(),
         )
+
+
+
+def test_self_improve_rejects_context_too_small_for_local_tool_use(tmp_path):
+    small_context = hardware()
+    small_context["recommendation"]["config"]["sequence_length"] = 512
+    run_dir = tmp_path / "small-context"
+    with pytest.raises(self_improve.SelfImproveError, match="less than 1024 context tokens"):
+        self_improve.run_self_improve(
+            run_dir=run_dir,
+            curriculum_count=10,
+            evaluation_count=5,
+            steps=1,
+            preflight_result=small_context,
+        )
+    assert not run_dir.exists()
