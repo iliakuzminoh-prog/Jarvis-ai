@@ -581,6 +581,8 @@ class MainActivity : Activity() {
             return
         }
 
+        if (executeMobileCommand(prompt)) return
+
         val endpoint = preferences.getString("endpoint", "").orEmpty().trim()
         val model = preferences.getString("model", "").orEmpty().trim()
         val apiKey = try {
@@ -640,6 +642,34 @@ class MainActivity : Activity() {
                 setControlsEnabled(true)
                 scrollToBottom()
             }
+        }
+    }
+
+    /**
+     * Handles supported phone actions locally. Unrecognized requests continue to the AI endpoint.
+     */
+    private fun executeMobileCommand(prompt: String): Boolean {
+        val command = MobileCommandParser.parse(prompt) ?: return false
+        val response = try {
+            PhoneActionExecutor.execute(this, command)
+        } catch (error: Exception) {
+            "Не удалось выполнить Android-команду: " +
+                (error.message ?: "неизвестная ошибка")
+        }
+
+        return try {
+            conversationMemory.append(ChatMessage("assistant", response))
+            addMessage("assistant", response)
+            status.text = "Ответ Android-команды сформирован локально"
+            true
+        } catch (error: Exception) {
+            addMessage(
+                "assistant",
+                response + "\n\nНе удалось сохранить результат в защищённую историю: " +
+                    (error.message ?: "неизвестная ошибка")
+            )
+            status.text = "Ошибка сохранения истории"
+            true
         }
     }
 
