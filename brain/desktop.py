@@ -1933,6 +1933,8 @@ class JarvisDesktop:
         controls=tk.Frame(listing,bg=COLORS["surface"])
         controls.pack(fill="x",pady=(9,8))
         self._action_button(controls,"Обновить",self._refresh_custom_commands).pack(side="left")
+        self.command_toggle_button=self._action_button(controls,"Вкл./выкл.",self._toggle_custom_command)
+        self.command_toggle_button.pack(side="left",padx=(7,0))
         self._action_button(controls,"Удалить выбранную",self._delete_custom_command).pack(side="left",padx=(7,0))
         list_frame=tk.Frame(listing,bg=COLORS["surface"])
         list_frame.pack(fill="both",expand=True)
@@ -1984,9 +1986,15 @@ class JarvisDesktop:
             parent=self.root,
         ):
             return
+        selected_item=next(
+            (item for item in self.custom_commands if item.get("id")==self.selected_command_id),
+            None,
+        )
         payload={
             "name":name,"description":description,"examples":examples,
-            "instructions":instructions,"enabled":True,"confirmed":True,
+            "instructions":instructions,
+            "enabled":bool(selected_item.get("enabled",True)) if selected_item else True,
+            "confirmed":True,
         }
         if self.selected_command_id:
             payload["command_id"]=self.selected_command_id
@@ -2007,6 +2015,36 @@ class JarvisDesktop:
         self.command_instructions_text.delete("1.0","end")
         self.command_instructions_text.insert("1.0",str(item["instructions"]))
         self.command_status_var.set("Выбрана команда для редактирования: "+str(item["name"]))
+
+    def _toggle_custom_command(self) -> None:
+        selected=self.command_listbox.curselection()
+        if not selected or selected[0]>=len(self.custom_commands):
+            self.command_status_var.set("Сначала выбери команду")
+            return
+        item=self.custom_commands[selected[0]]
+        enabled=not bool(item.get("enabled",True))
+        from tkinter import messagebox
+        action="включить" if enabled else "отключить"
+        if not messagebox.askyesno(
+            "Изменить состояние команды",
+            "Действительно "+action+" команду «"+str(item["name"])+"»?\n\n"
+            "Отключённые команды сохраняются, но больше не участвуют в распознавании.",
+            parent=self.root,
+        ):
+            return
+        self._submit_api_action(
+            "Сохранение команды",
+            "/api/v1/commands/save",
+            {
+                "command_id":item["id"],
+                "name":item["name"],
+                "description":item["description"],
+                "instructions":item["instructions"],
+                "examples":item["examples"],
+                "enabled":enabled,
+                "confirmed":True,
+            },
+        )
 
     def _delete_custom_command(self) -> None:
         selected=self.command_listbox.curselection()

@@ -272,6 +272,24 @@ def test_custom_command_api_save_update_match_and_delete_requires_confirmation(
     assert semantic["selection_mode"] == "local_model_semantic_review"
     assert semantic["selected_command"]["id"] == command_id
 
+    _, disabled = _request(
+        base + "/api/v1/commands/save",
+        method="POST",
+        payload={
+            **updated_command,
+            "enabled": False,
+        },
+    )
+    assert disabled["command"]["enabled"] is False
+    _, no_match = _request(
+        base + "/api/v1/commands/match",
+        method="POST",
+        payload={"query": "изучи проект", "limit": 5},
+    )
+    assert no_match["selected_command"] is None
+    assert no_match["count"] == 0
+    assert no_match["selection_mode"] == "no_commands"
+
     with pytest.raises(HTTPError) as denied_delete:
         _request(
             base + "/api/v1/commands/delete",

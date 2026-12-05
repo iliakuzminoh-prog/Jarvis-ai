@@ -78,9 +78,11 @@ files, existing files no larger than about 1.2 KiB, and 512 output tokens per st
 Sessions remain in process memory and expire after 30 minutes. The My Commands
 page stores up to 100 user-authored command recipes in a separate SQLite database.
 Each can include a short description, up to eight trigger examples and a bounded
-instruction. Candidate retrieval uses lexical/fuzzy matching and provides a small
-fallback set for model-based semantic selection when there is no useful word overlap.
-Recipes are contextual user instructions only; they do not execute arbitrary OS commands. This is a bounded
+instruction. Recipes can be edited, disabled/enabled and deleted; disabled entries
+remain stored but are excluded from matching. Candidate retrieval uses lexical/fuzzy
+matching and provides a small fallback set for model-based semantic selection when
+there is no useful word overlap. Recipes are contextual user instructions only; they
+do not execute arbitrary OS commands. This is a bounded
 first coding-agent workflow, not an autonomous repair loop or IDE replacement.
 
 Acceptance evidence for this stage:

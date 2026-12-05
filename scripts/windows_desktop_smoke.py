@@ -103,6 +103,7 @@ def main() -> None:
 
         required_controls = (
             "command_name_entry",
+            "command_toggle_button",
             "command_examples_text",
             "command_instructions_text",
             "coding_task",
