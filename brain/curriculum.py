@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator
 from .tool_protocol import CURRICULUM_TOOL_SYSTEM_PROMPT
 
 CURRICULUM_VERSION = 2
-SOURCE_NAME = "jarvis-offline-procedural-curriculum-v1"
+SOURCE_NAME = "jarvis-offline-procedural-curriculum-v2"
 SOURCE_LICENSE = "CC0-1.0"
 MAX_CASES = 1_000_000_000
 _FAMILIES = (
@@ -259,17 +259,7 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
             },
         }
 
-    protocol_ru = (
-        "Выбери только подходящий локальный инструмент. Верни один JSON-объект "
-        'без Markdown: {"action":"tool_call","tool":"ИМЯ","arguments":{...}}. '
-        "Не утверждай, что действие уже выполнено."
-    )
-    protocol_en = (
-        "Choose only the appropriate local tool. Return one JSON object with no Markdown: "
-        '{"action":"tool_call","tool":"NAME","arguments":{...}}. '
-        "Do not claim that the action has already succeeded."
-    )
-    question = _format(lang, request_ru, request_en) + "\n" + _format(lang, protocol_ru, protocol_en)
+    question = _format(lang, request_ru, request_en)
     answer = json.dumps(action, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return question, answer, "json"
 
@@ -321,7 +311,7 @@ def make_task(index: int, *, seed: int = 20261205, families: tuple[str, ...] = _
         "difficulty": level,
         "language": language,
         "answer_type": answer_type,
-        "verification": "deterministic_generator_v1",
+        "verification": "deterministic_generator_v2",
         "seed": seed,
         "index": index,
     }
