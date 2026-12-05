@@ -30,6 +30,23 @@ class FakeRuntime:
         answer = "Jarvis local test reply: " + last_message
         return answer, 17, 6
 
+    def route_question(self, question, *, messages=None, **options):
+        assert messages
+        assert messages[-1]["role"] == "user"
+        assert messages[-1]["content"] == question
+        return {
+            "answer": "Jarvis local test reply: " + question,
+            "engine": "test-runtime",
+            "prompt_tokens": 17 + len(messages),
+            "completion_tokens": 6,
+            "knowledge_available": False,
+            "knowledge_found": False,
+            "knowledge_confidence": 0.0,
+            "supporting_source_count": 0,
+            "knowledge_reason": "knowledge_index_not_configured",
+            "sources": [],
+        }
+
 
 @pytest.fixture
 def local_api():
@@ -82,6 +99,11 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert "/api/v1/ask" in spec["paths"]
     assert "/api/v1/knowledge/search" in spec["paths"]
     assert "/api/v1/knowledge/answer" in spec["paths"]
+    ask_schema = spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert {
+        tuple(sorted(item["required"]))
+        for item in ask_schema["oneOf"]
+    } == {("messages",), ("question",)}
 
 
 def test_native_chat_and_generate_endpoints(local_api: str) -> None:
@@ -121,6 +143,51 @@ def test_openai_shaped_compatibility_route_is_only_a_local_adapter(local_api: st
     assert status == 200
     assert response["object"] == "chat.completion"
     assert response["choices"][0]["message"]["role"] == "assistant"
+
+
+def test_ask_accepts_conversation_history_and_rejects_ambiguous_payloads(
+    local_api: str,
+) -> None:
+    history = [
+        {"role": "user", "content": "Первый вопрос"},
+        {"role": "assistant", "content": "Первый ответ"},
+        {"role": "user", "content": "Проверь сохранение контекста"},
+    ]
+    status, response = _request(
+        local_api + "/api/v1/ask",
+        method="POST",
+        payload={"messages": history, "max_tokens": 16},
+    )
+    assert status == 200
+    assert response["message"]["content"] == (
+        "Jarvis local test reply: Проверь сохранение контекста"
+    )
+    assert response["engine"] == "test-runtime"
+    assert response["usage"]["prompt_tokens"] == 20
+
+    with pytest.raises(HTTPError) as both_inputs:
+        _request(
+            local_api + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Вопрос",
+                "messages": history,
+            },
+        )
+    assert both_inputs.value.code == 400
+
+    with pytest.raises(HTTPError) as invalid_history:
+        _request(
+            local_api + "/api/v1/ask",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Вопрос"},
+                    {"role": "assistant", "content": "Ответ"},
+                ],
+            },
+        )
+    assert invalid_history.value.code == 400
 
 
 def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None:
@@ -183,6 +250,7 @@ def test_console_sends_messages_only_to_loopback_api(local_api: str) -> None:
     )
     assert response["message"]["content"] == "Jarvis local test reply: Проверь локальный API"
     assert response["usage"]["completion_tokens"] == 6
+    assert response["engine"] == "test-runtime"
 
 
 @pytest.mark.parametrize(
@@ -202,7 +270,10 @@ def test_console_refuses_non_local_or_ambiguous_urls(url: str) -> None:
 
 def test_console_normalizes_ipv4_local_url() -> None:
     assert validate_local_api_url("http://127.0.0.1:8765") == (
-        "http://127.0.0.1:8765/api/v1/chat"
+        "http://127.0.0.1:8765/api/v1/ask"
+    )
+    assert validate_local_api_url("http://127.0.0.1:8765/api/v1/chat") == (
+        "http://127.0.0.1:8765/api/v1/ask"
     )
 
 
