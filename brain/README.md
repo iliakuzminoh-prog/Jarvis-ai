@@ -19,7 +19,7 @@ The HTTP API is only a transport for the Android application. It forwards reques
 
 The model starts with random weights. It is not a knowledgeable assistant before training. The default configuration is a small architecture experiment, not a GPT-class model. Passing unit tests proves that software components work; it does not prove that the model understands language or can solve the benchmark.
 
-The procedural curriculum can generate up to one billion indexed questions, but generating or evaluating one billion examples is a major compute and storage job. The generator is streaming and resumable; it does not store a billion questions in RAM. The default output cap is 50 GB. A task count is not a result: only the local evaluator's saved predictions and exact-match score show how the current checkpoint performed.
+The nine-family procedural curriculum can generate up to one billion indexed questions, including local file/Excel/Word/PDF tool selection, but generating or evaluating one billion examples is a major compute and storage job. The generator is streaming and resumable; it does not store a billion questions in RAM. The default output cap is 50 GB. A task count is not a result: only the local evaluator's saved predictions and exact-match score show how the current checkpoint performed.
 
 These generated tasks cover arithmetic, linear equations, number sequences, boolean logic, proportions, code tracing, modular arithmetic and combinatorics. They are valuable for teaching and measuring those specific skills. They do not provide broad factual knowledge, natural conversation, image understanding, speech or general world knowledge. For that, add a large, diverse, legally usable local corpus and separate human-reviewed benchmarks.
 
@@ -190,6 +190,40 @@ The case limit is mandatory. A task can involve multiple local tool steps. The s
 - Binary artifacts are written atomically, and existing files require explicit overwrite.
 - EXE/APK builds are disabled by default. When enabled, they run with fixed build/test recipes in a disposable, resource-limited container.
 - The HTTP development server does not terminate TLS. For access beyond localhost, use a trusted HTTPS reverse proxy and a long random JARVIS_API_KEY. Do not expose plain HTTP directly to the internet.
+
+## 9. Hardware check and one complete improvement cycle
+
+Check the local computer before training:
+
+    python -m brain.preflight --workspace runs
+
+The preflight reads system RAM, available disk, CPU count and locally installed PyTorch accelerator information. It makes a conservative recommendation and does not start a benchmark or training run. It does not install drivers or download packages.
+
+Run one complete, finite local cycle:
+
+    python -m brain.self_improve --run-dir runs/jarvis-cycle-001 --curriculum-count 100000 --evaluation-count 1000 --steps 1000 --seed 20261205
+
+Preview the current hardware recommendation without training:
+
+    python -m brain.self_improve --run-dir runs/jarvis-cycle-001 --dry-run
+
+Optionally add a previously imported, rights-confirmed local JSONL corpus:
+
+    python -m brain.self_improve --run-dir runs/jarvis-cycle-002 --curriculum-count 100000 --evaluation-count 1000 --steps 1000 --seed 20261206 --data datasets/generated/local-knowledge.jsonl
+
+The pipeline creates a new run directory and performs four finite stages:
+1. Generate a deterministic training curriculum from the training seed.
+2. Prepare a deduplicated corpus, train a tokenizer and tokenize train/validation text.
+3. Train Jarvis's local checkpoint with the conservative hardware profile.
+4. Evaluate the checkpoint on a different holdout seed and save exact-match results.
+
+The training seed and holdout seed are different, so the exact generated evaluation questions are not copied from the training curriculum. The run manifest records both seeds, dataset hashes, hardware recommendation, training settings, phase status and output paths. If a stage fails, the state file records the failed stage and error type. Resume the same run with the exact same arguments and --resume:
+
+    python -m brain.self_improve --run-dir runs/jarvis-cycle-001 --curriculum-count 100000 --evaluation-count 1000 --steps 1000 --seed 20261205 --resume
+
+Changing the run settings, local JSONL input content, hardware profile or input hashes prevents accidental mixing with an existing run. Training resumes from jarvis-last.pt when a checkpoint is present; completed stages are not repeated. The pipeline refuses to train when hardware preflight reports insufficient resources or when the model context cannot fit the shared local tool protocol plus response space.
+
+The first run is not expected to create a powerful general assistant. It is a measured experiment. Review self_improve_report.json, especially exact-match accuracy by category, difficulty and language. Low scores mean the checkpoint needs more/better training data, training time or a better architecture. They do not mean "generate more questions and claim success."
 
 ## What is still missing
 
