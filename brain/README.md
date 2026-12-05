@@ -138,3 +138,45 @@ For phone access over a network, do not expose the plain HTTP server directly to
 ## Quality gates
 
 Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
+
+
+## 8. Assistant-only supervised fine-tuning
+
+The base trainer above performs next-token pretraining over the entire text
+stream. For a chat dataset, use the separate SFT stage below: the user prompt
+is visible as context, but its tokens are masked from the training loss. Loss
+is applied only to the assistant response, the end marker and EOS.
+
+Prepare a JSONL file containing reviewed prompt/answer pairs. Every approved
+row must include \`prompt\`, \`answer\`, \`source\`, \`license\`, and
+\`approved: true\`. Rows explicitly marked \`approved: false\` are skipped.
+Rows with missing or unknown rights metadata are rejected rather than silently
+treated as usable.
+
+Example row:
+
+    {"prompt":"What is 2 + 2?","answer":"4","source":"project-reviewed-dialogues","license":"CC0-1.0","approved":true}
+
+Run SFT from an existing Jarvis pretraining checkpoint:
+
+    python -m brain.sft --data datasets/reviewed-dialogues.jsonl --tokenizer datasets/processed/tokenizer.model --base-checkpoint runs/pretraining/jarvis-best.pt --output runs/jarvis-sft-01 --sequence-length 512 --steps 1000
+
+The SFT loader creates a deterministic, content-hash-based train/validation
+split from approved pairs and removes duplicate prompt/answer content. The
+same pair cannot appear in both partitions. If a prompt is too long, its
+oldest tokens are removed so the end of the question is retained. An answer
+that cannot fit without truncation is excluded and counted in the run summary.
+Source data is never rewritten.
+
+The trainer supports CUDA mixed precision, token-weighted gradient
+accumulation, assistant-token-weighted validation loss, best/latest checkpoints,
+and resume. Checkpoints retain the standard Jarvis format version 2, so the
+normal local inference server can load the SFT result. Resume verifies that the
+data file, tokenizer, sequence length and validation split are unchanged:
+
+    python -m brain.sft --data datasets/reviewed-dialogues.jsonl --tokenizer datasets/processed/tokenizer.model --output runs/jarvis-sft-01 --sequence-length 512 --steps 2000 --resume runs/jarvis-sft-01/jarvis-last.pt
+
+This is a supervised fine-tuning stage, not a substitute for broad next-token
+pretraining and not proof of reasoning or AGI. Quality must be checked with the
+fixed held-out benchmark and a broader independent evaluation set. Do not put
+benchmark questions or answers into the SFT training file.
