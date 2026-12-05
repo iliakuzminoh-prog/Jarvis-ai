@@ -76,7 +76,7 @@ def test_local_provider_parses_allowed_tool_call_and_emits_agent_protocol():
     assert json.loads(call["function"]["arguments"]) == {"path": "README.md"}
     assert runtime.calls[0]["temperature"] == 0.1
     assert runtime.calls[0]["top_k"] == 1
-    assert "LOCAL TOOL PROTOCOL" in runtime.calls[0]["messages"][0]["content"]
+    assert "LOCAL TOOL PROTOCOL" in runtime.calls[0]["messages"][-1]["content"]
 
 
 def test_local_provider_never_emits_an_unregistered_tool_call():
@@ -178,16 +178,33 @@ def test_local_provider_executes_a_real_registered_tool_through_agent_loop(tmp_p
 
 def test_local_provider_rejects_oversized_tool_schemas_before_inference():
     runtime = FakeRuntime(["unused"])
-    provider = LocalJarvisToolProvider(runtime, max_tool_schema_chars=1_000)
-    tools = tool_schema()
-    tools[0]["function"]["description"] = "x" * 2_000
+    provider = LocalJarvisToolProvider(runtime, max_tool_schema_chars=500)
+    tools = []
+    for index in range(12):
+        tools.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": f"tool_{index}",
+                    "description": "A" * 180,
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "directory": {"type": "string"},
+                        },
+                        "required": ["path"],
+                        "additionalProperties": False,
+                    },
+                },
+            }
+        )
     with pytest.raises(LocalProviderError, match="prompt budget"):
         provider.complete(
             [{"role": "user", "content": "Use a tool"}],
             tools,
         )
     assert runtime.calls == []
-
 
 @pytest.mark.parametrize(
     "raw",
