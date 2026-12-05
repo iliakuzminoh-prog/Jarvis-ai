@@ -55,6 +55,62 @@ class MobileCommandParserTest {
     }
 
     @Test
+    fun parsesExplicitScreenLockAndPowerMenuCommands() {
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.LOCK_SCREEN),
+            MobileCommandParser.parse("заблокируй экран")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.LOCK_SCREEN),
+            MobileCommandParser.parse("lock phone")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.POWER_DIALOG),
+            MobileCommandParser.parse("открой меню питания")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.POWER_DIALOG),
+            MobileCommandParser.parse("open power menu")
+        )
+    }
+
+    @Test
+    fun parsesDirectScreenshotAndSplitScreenCommands() {
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.TAKE_SCREENSHOT),
+            MobileCommandParser.parse("сделай скриншот")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.TAKE_SCREENSHOT),
+            MobileCommandParser.parse("take a screenshot")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.SPLIT_SCREEN),
+            MobileCommandParser.parse("включи разделенный экран")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.SPLIT_SCREEN),
+            MobileCommandParser.parse("enable split screen")
+        )
+    }
+
+    @Test
+    fun newSystemCommandsRequireDirectImperativeWording() {
+        assertNull(MobileCommandParser.parse("как сделать скриншот на Android"))
+        assertNull(MobileCommandParser.parse("что такое разделённый экран"))
+        assertNull(MobileCommandParser.parse("как заблокировать телефон"))
+        assertNull(MobileCommandParser.parse("выключи телефон"))
+    }
+
+    @Test
+    fun globalActionsExposeTheirMinimumAndroidApiRequirement() {
+        assertEquals(21, DeviceNavigationAction.POWER_DIALOG.minimumApi)
+        assertEquals(28, DeviceNavigationAction.LOCK_SCREEN.minimumApi)
+        assertEquals(28, DeviceNavigationAction.TAKE_SCREENSHOT.minimumApi)
+        assertEquals(30, DeviceNavigationAction.SPLIT_SCREEN.minimumApi)
+    }
+
+    @Test
     fun navigationCommandsMustBeExplicitAndDoNotCaptureGeneralQuestions() {
         assertNull(MobileCommandParser.parse("расскажи про быстрые настройки Android"))
         assertNull(MobileCommandParser.parse("как вернуться на главный экран"))
