@@ -312,6 +312,8 @@ def evaluate_checkpoint(
                     "knowledge_available": routed["knowledge_available"],
                     "knowledge_found": routed["knowledge_found"],
                     "knowledge_confidence": routed["knowledge_confidence"],
+                    "supporting_source_count": routed["supporting_source_count"],
+                    "knowledge_reason": routed["knowledge_reason"],
                     "sources": routed["sources"],
                     "source": item["source"],
                     "license": item["license"],
