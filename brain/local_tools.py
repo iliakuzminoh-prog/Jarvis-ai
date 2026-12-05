@@ -298,7 +298,7 @@ def run_local_tool(messages: list[dict[str, Any]]) -> LocalToolResult | None:
     if not isinstance(messages, list):
         return None
     for message in reversed(messages):
-        if not isinstance(message, dict) or message.get("role") != "user":
+        if not isinstance(message, dict) or str(message.get("role", "")).strip().lower() != "user":
             continue
         content = message.get("content")
         if isinstance(content, str):
