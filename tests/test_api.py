@@ -307,6 +307,8 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         )
         assert evidence["found"] is True
         assert evidence["policy"] == "extractive_local_evidence"
+        assert evidence["reason"] == "local_source_passage_found"
+        assert evidence["supporting_source_count"] == 1
         assert "Берлин" in evidence["answer"]
         assert evidence["sources"][0]["source_url"] == "https://example.org/germany-capital"
 
@@ -317,6 +319,8 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         )
         assert answer["engine"] == "local_retrieval"
         assert answer["knowledge_found"] is True
+        assert answer["supporting_source_count"] == 1
+        assert answer["knowledge_reason"] == "local_source_passage_found"
         assert "Берлин" in answer["message"]["content"]
         assert answer["sources"][0]["source_url"] == "https://example.org/germany-capital"
 
@@ -336,6 +340,8 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         assert unknown["knowledge_found"] is False
         assert unknown["knowledge_available"] is True
         assert unknown["engine"] == "local_retrieval"
+        assert unknown["supporting_source_count"] == 0
+        assert unknown["knowledge_reason"] == "no_matching_passages"
         assert "не найдено достаточно подтверждений" in unknown["message"]["content"].lower()
         assert unknown["sources"] == []
 
