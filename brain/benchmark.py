@@ -214,6 +214,8 @@ def evaluate_checkpoint(
     output: Path,
     max_tokens: int = 128,
     limit: int | None = None,
+    knowledge_index: Path | None = None,
+    allow_transformer_fallback: bool = False,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     if max_tokens < 1:
@@ -224,13 +226,20 @@ def evaluate_checkpoint(
         raise FileNotFoundError(checkpoint)
     if not tokenizer.is_file():
         raise FileNotFoundError(tokenizer)
+    if knowledge_index is not None and not knowledge_index.is_file():
+        raise FileNotFoundError(knowledge_index)
+    if not isinstance(allow_transformer_fallback, bool):
+        raise ValueError("allow_transformer_fallback must be a boolean")
 
     checkpoint = checkpoint.resolve()
     tokenizer = tokenizer.resolve()
     benchmark = benchmark.resolve()
+    knowledge_index = knowledge_index.resolve() if knowledge_index is not None else None
     output = output.resolve()
     summary_path = output.with_suffix(output.suffix + ".summary.json")
     protected_paths = {checkpoint, tokenizer, benchmark}
+    if knowledge_index is not None:
+        protected_paths.add(knowledge_index)
     if output in protected_paths or summary_path in protected_paths:
         raise ValueError("Evaluation outputs must not overwrite input files")
     if (output.exists() or summary_path.exists()) and not overwrite:
@@ -243,6 +252,9 @@ def evaluate_checkpoint(
     selected_items = items[:limit] if limit is not None else items
     checkpoint_hash = sha256_file(checkpoint)
     benchmark_hash = sha256_file(benchmark)
+    knowledge_index_hash = (
+        sha256_file(knowledge_index) if knowledge_index is not None else None
+    )
 
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -253,7 +265,15 @@ def evaluate_checkpoint(
     by_engine: dict[str, dict[str, int]] = defaultdict(
         lambda: {"total": 0, "passed": 0}
     )
-    runtime = JarvisRuntime(checkpoint, tokenizer)
+    runtime = (
+        JarvisRuntime(checkpoint, tokenizer)
+        if knowledge_index is None
+        else JarvisRuntime(
+            checkpoint,
+            tokenizer,
+            knowledge_index_path=knowledge_index,
+        )
+    )
 
     try:
         with tempfile.NamedTemporaryFile(
@@ -262,24 +282,23 @@ def evaluate_checkpoint(
         ) as destination:
             temporary_path = Path(destination.name)
             for item in selected_items:
-                prediction, prompt_tokens, completion_tokens = runtime.complete(
-                    [
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are Jarvis. Follow output constraints exactly. "
-                                "Do not claim to have used tools that were not called."
-                            ),
-                        },
-                        {"role": "user", "content": item["question"]},
-                    ],
+                routed = runtime.route_question(
+                    item["question"],
+                    system_prompt=(
+                        "You are Jarvis. Follow output constraints exactly. "
+                        "Do not claim to have used tools that were not called."
+                    ),
+                    allow_transformer_fallback=allow_transformer_fallback,
                     max_tokens=max_tokens,
                     temperature=0.1,
                     top_p=1.0,
                     top_k=1,
                 )
+                prediction = routed["answer"]
+                prompt_tokens = routed["prompt_tokens"]
+                completion_tokens = routed["completion_tokens"]
+                engine = routed["engine"]
                 result = check_answer(item["check"], prediction)
-                engine = getattr(runtime, "completion_engine", "transformer")
                 category = item.get("category", "uncategorized")
                 result_record = {
                     "id": item["id"],
@@ -290,6 +309,10 @@ def evaluate_checkpoint(
                     "check": result,
                     "passed": result["passed"],
                     "engine": engine,
+                    "knowledge_available": routed["knowledge_available"],
+                    "knowledge_found": routed["knowledge_found"],
+                    "knowledge_confidence": routed["knowledge_confidence"],
+                    "sources": routed["sources"],
                     "source": item["source"],
                     "license": item["license"],
                     "checkpoint_sha256": checkpoint_hash,
@@ -341,6 +364,9 @@ def evaluate_checkpoint(
         "tokenizer": str(tokenizer),
         "benchmark": str(benchmark),
         "benchmark_sha256": benchmark_hash,
+        "knowledge_index": str(knowledge_index) if knowledge_index is not None else None,
+        "knowledge_index_sha256": knowledge_index_hash,
+        "allow_transformer_fallback": allow_transformer_fallback,
         "output": str(output),
         "max_tokens": max_tokens,
         "scoring": "local deterministic checks; no hosted model or external judge",
@@ -365,6 +391,12 @@ def main() -> None:
     parser.add_argument("--output", required=True)
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--knowledge-index", type=Path, default=None)
+    parser.add_argument(
+        "--allow-transformer-fallback",
+        action="store_true",
+        help="Allow generation when a configured knowledge index has insufficient evidence",
+    )
     parser.add_argument(
         "--overwrite", action="store_true",
         help="Replace both output files only after a successful evaluation",
@@ -377,6 +409,8 @@ def main() -> None:
         output=Path(args.output),
         max_tokens=args.max_tokens,
         limit=args.limit,
+        knowledge_index=args.knowledge_index,
+        allow_transformer_fallback=args.allow_transformer_fallback,
         overwrite=args.overwrite,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
