@@ -1,0 +1,95 @@
+package com.pruffyfy.jarvis
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class MobileCommandParserTest {
+
+    @Test
+    fun parsesRussianTimersIntoSeconds() {
+        assertEquals(MobileCommand.SetTimer(300), MobileCommandParser.parse("поставь таймер на 5 минут"))
+        assertEquals(MobileCommand.SetTimer(45), MobileCommandParser.parse("таймер на 45 секунд"))
+        assertEquals(MobileCommand.SetTimer(7_200), MobileCommandParser.parse("таймер на 2 часа"))
+    }
+
+    @Test
+    fun parsesEnglishTimers() {
+        assertEquals(MobileCommand.SetTimer(90), MobileCommandParser.parse("set a timer for 90 seconds"))
+        assertEquals(MobileCommand.SetTimer(600), MobileCommandParser.parse("set timer in 10 minutes"))
+    }
+
+    @Test
+    fun rejectsInvalidTimerDurations() {
+        assertNull(MobileCommandParser.parse("таймер на 0 минут"))
+        assertNull(MobileCommandParser.parse("таймер на 25 часов"))
+        assertNull(MobileCommandParser.parse("таймер на 10 дней"))
+    }
+
+    @Test
+    fun parsesRussianAndEnglishAlarmTimes() {
+        assertEquals(MobileCommand.SetAlarm(7, 30), MobileCommandParser.parse("поставь будильник на 7:30"))
+        assertEquals(MobileCommand.SetAlarm(19, 5), MobileCommandParser.parse("будильник на 7:05 вечера"))
+        assertEquals(MobileCommand.SetAlarm(0, 0), MobileCommandParser.parse("set alarm for 12:00 am"))
+        assertEquals(MobileCommand.SetAlarm(13, 15), MobileCommandParser.parse("set alarm at 1:15 pm"))
+    }
+
+    @Test
+    fun rejectsInvalidAlarmTimes() {
+        assertNull(MobileCommandParser.parse("будильник на 25:00"))
+        assertNull(MobileCommandParser.parse("будильник на 7:75"))
+        assertNull(MobileCommandParser.parse("будильник на 13 утра"))
+    }
+
+    @Test
+    fun dialCommandOnlyAcceptsPhoneNumbers() {
+        assertEquals(
+            MobileCommand.DialNumber("+49123456789"),
+            MobileCommandParser.parse("позвони +49 (123) 456-789")
+        )
+        assertNull(MobileCommandParser.parse("позвони маме"))
+        assertNull(MobileCommandParser.parse("позвони ++491234"))
+    }
+
+    @Test
+    fun parsesWebSearchWithoutLosingTheQuery() {
+        assertEquals(
+            MobileCommand.SearchWeb("погода во Франкфурте"),
+            MobileCommandParser.parse("найди в интернете погода во Франкфурте")
+        )
+        assertEquals(
+            MobileCommand.SearchWeb("android accessibility"),
+            MobileCommandParser.parse("search the web for android accessibility")
+        )
+    }
+
+    @Test
+    fun recognizesHttpsSitesAndApplicationNamesSeparately() {
+        assertEquals(
+            MobileCommand.OpenWebsite("https://example.com/help"),
+            MobileCommandParser.parse("открой https://example.com/help")
+        )
+        assertEquals(
+            MobileCommand.OpenWebsite("www.example.com"),
+            MobileCommandParser.parse("открой сайт www.example.com")
+        )
+        assertEquals(
+            MobileCommand.OpenApplication("WhatsApp"),
+            MobileCommandParser.parse("открой приложение WhatsApp")
+        )
+    }
+
+    @Test
+    fun parsesBatteryStatusAndLeavesGeneralQuestionsAlone() {
+        assertEquals(MobileCommand.BatteryStatus, MobileCommandParser.parse("сколько заряда?"))
+        assertEquals(MobileCommand.BatteryStatus, MobileCommandParser.parse("battery status"))
+        assertNull(MobileCommandParser.parse("объясни, как работает Android"))
+        assertNull(MobileCommandParser.parse(""))
+    }
+
+    @Test
+    fun rejectsOverlongSearchAndApplicationRequests() {
+        assertNull(MobileCommandParser.parse("найди в интернете " + "x".repeat(501)))
+        assertNull(MobileCommandParser.parse("открой приложение " + "x".repeat(81)))
+    }
+}
