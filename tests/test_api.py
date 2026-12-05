@@ -428,6 +428,42 @@ def test_workspace_api_previews_writes_and_requires_confirmation_for_checks(
     assert checked["shell_used"] is False
 
 
+def test_ask_api_forwards_selected_custom_command_to_desktop_client() -> None:
+    class RuntimeWithSelectedCommand(FakeRuntime):
+        def route_question(self, question, *, messages=None, **options):
+            result = super().route_question(
+                question,
+                messages=messages,
+                **options,
+            )
+            result["custom_command"] = {
+                "id": "test-command-id",
+                "name": "Проверка проекта",
+                "selection_mode": "local_model_semantic_review",
+            }
+            return result
+
+    server = create_server(RuntimeWithSelectedCommand(), host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        _, response = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={"question": "Разберись с проектом.", "max_tokens": 16},
+        )
+        assert response["custom_command"] == {
+            "id": "test-command-id",
+            "name": "Проверка проекта",
+            "selection_mode": "local_model_semantic_review",
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def test_local_health_models_and_openapi(local_api: str) -> None:
     status, health = _request(local_api + "/api/v1/health")
     assert status == 200

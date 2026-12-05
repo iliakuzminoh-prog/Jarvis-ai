@@ -1561,6 +1561,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("the final compatibility chat message must be a non-empty user message")
 
             sources: list[dict[str, Any]] = []
+            custom_command: dict[str, Any] | None = None
             evidence_found = False
             evidence_confidence = 0.0
 
@@ -1603,6 +1604,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 evidence_found = routed["knowledge_found"]
                 evidence_confidence = routed["knowledge_confidence"]
                 sources = routed["sources"]
+                custom_command = routed.get("custom_command")
             else:
                 answer, prompt_tokens, completion_tokens = self.runtime.complete(
                     messages,
@@ -1632,6 +1634,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "engine": engine,
                     "knowledge_found": evidence_found,
                     "sources": sources,
+                    "custom_command": custom_command,
                     "choices": [{
                         "index": 0,
                         "message": {"role": "assistant", "content": answer},
@@ -1662,6 +1665,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "supporting_source_count": routed["supporting_source_count"],
                     "knowledge_reason": routed["knowledge_reason"],
                     "sources": sources,
+                    "custom_command": custom_command,
                     "finish_reason": finish_reason,
                     "usage": usage,
                 }
