@@ -1,8 +1,14 @@
 package com.pruffyfy.jarvis
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -378,8 +385,14 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var scrollView: ScrollView
     private lateinit var sendButton: Button
+    private lateinit var voiceButton: Button
+    private lateinit var autoSpeakButton: Button
     private lateinit var settingsButton: Button
     private lateinit var newChatButton: Button
+    private var welcomePanel: View? = null
+    private var speechOutput: AssistantSpeechOutput? = null
+    private var activeSpeakButton: Button? = null
+    private var autoSpeakReplies = false
 
     private val preferences by lazy {
         getSharedPreferences("jarvis", MODE_PRIVATE)
@@ -390,14 +403,21 @@ class MainActivity : Activity() {
     private val conversationMemory by lazy {
         ConversationMemory(applicationContext)
     }
+    private val taskAgent by lazy {
+        AndroidTaskAgent()
+    }
     private val executor = Executors.newSingleThreadExecutor()
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var speechActive = false
 
     @Volatile
     private var requestInProgress = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        autoSpeakReplies = preferences.getBoolean(AUTO_SPEAK_KEY, false)
         buildUi()
+        initializeSpeechOutput()
         val migrationStatus = migrateLegacyApiKey()
         restoreConversation()
         migrationStatus?.let { status.text = it }
@@ -440,10 +460,16 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
+        window.statusBarColor = Color.rgb(9, 12, 19)
+        window.navigationBarColor = Color.rgb(9, 12, 19)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 16, 20, 14)
-            setBackgroundColor(Color.rgb(13, 15, 21))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(10, 13, 21), Color.rgb(13, 17, 28), Color.rgb(10, 13, 20))
+            )
         }
 
         val header = LinearLayout(this).apply {
@@ -451,50 +477,122 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        header.addView(
-            TextView(this).apply {
-                text = "JARVIS"
-                textSize = 27f
-                setTextColor(Color.WHITE)
-                typeface = Typeface.DEFAULT_BOLD
-                letterSpacing = 0.08f
-            },
-            LinearLayout.LayoutParams(0, 52, 1f)
-        )
+        val brandMark = TextView(this).apply {
+            text = "J"
+            textSize = 25f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(88, 130, 255), Color.rgb(110, 82, 224))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), Color.rgb(135, 157, 255))
+            }
+            elevation = dp(5).toFloat()
+        }
+        header.addView(brandMark, LinearLayout.LayoutParams(dp(46), dp(46)).apply {
+            rightMargin = dp(12)
+        })
+
+        val brandText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brandText.addView(makeLabel("JARVIS", 20f, Color.WHITE, true))
+        brandText.addView(makeLabel("PERSONAL AI ASSISTANT", 9.5f, Color.rgb(130, 151, 190), true))
+        header.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
+
+        autoSpeakButton = Button(this).apply {
+            textSize = 17f
+            setTextColor(Color.rgb(224, 232, 249))
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            background = rounded(Color.rgb(24, 31, 47), 15)
+            contentDescription = "Автоозвучивание ответов"
+            setOnClickListener { toggleAutoSpeakReplies() }
+        }
+        updateAutoSpeakButton()
+        header.addView(autoSpeakButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            rightMargin = dp(7)
+        })
+
+        settingsButton = Button(this).apply {
+            text = "⚙"
+            textSize = 19f
+            setTextColor(Color.rgb(224, 232, 249))
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            background = rounded(Color.rgb(24, 31, 47), 15)
+            contentDescription = "Настройки подключения модели"
+            setOnClickListener { showSettings() }
+        }
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            rightMargin = dp(7)
+        })
 
         newChatButton = Button(this).apply {
-            text = "Новый чат"
-            textSize = 12f
-            setTextColor(Color.LTGRAY)
-            background = rounded(Color.rgb(34, 38, 49), 18)
+            text = "＋"
+            textSize = 22f
+            setTextColor(Color.rgb(224, 232, 249))
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            background = rounded(Color.rgb(24, 31, 47), 15)
+            contentDescription = "Начать новый диалог"
             setOnClickListener { confirmNewChat() }
         }
-        header.addView(
-            newChatButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                44
-            )
-        )
+        header.addView(newChatButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         root.addView(header)
 
         status = TextView(this).apply {
-            text = "Локальная история защищена"
-            textSize = 12f
-            setTextColor(Color.rgb(145, 155, 174))
+            text = "●  Готов к работе  ·  Локальная история защищена"
+            textSize = 11.5f
+            setTextColor(Color.rgb(163, 180, 207))
+            setPadding(dp(13), dp(9), dp(13), dp(9))
+            maxLines = 2
+            background = rounded(Color.rgb(18, 25, 39), 13)
         }
-        root.addView(status, LinearLayout.LayoutParams(-1, 28))
+        root.addView(status, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(14)
+            bottomMargin = dp(12)
+        })
 
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(2, 8, 2, 12)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
         }
-
         scrollView = ScrollView(this).apply {
             isFillViewport = true
-            addView(messages)
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            background = rounded(Color.rgb(13, 18, 29), 22)
+            addView(messages, FrameLayout.LayoutParams(-1, -2))
         }
-        root.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            bottomMargin = dp(12)
+        })
+
+        showWelcomePanel()
+
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(8))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(23, 31, 47), Color.rgb(17, 23, 36))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(48, 62, 88))
+            }
+            elevation = dp(3).toFloat()
+        }
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -502,59 +600,215 @@ class MainActivity : Activity() {
         }
 
         input = EditText(this).apply {
-            hint = "Напиши Jarvis…"
-            setHintTextColor(Color.rgb(120, 128, 144))
-            setTextColor(Color.WHITE)
-            textSize = 15f
+            hint = "Сообщение для Jarvis…"
+            setHintTextColor(Color.rgb(117, 132, 158))
+            setTextColor(Color.rgb(242, 245, 251))
+            textSize = 15.5f
             maxLines = 4
             minLines = 1
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(18, 8, 18, 8)
-            background = rounded(Color.rgb(29, 33, 43), 22)
+            setPadding(dp(14), dp(11), dp(10), dp(11))
+            background = rounded(Color.rgb(13, 19, 31), 16)
+            contentDescription = "Текст сообщения"
         }
-        inputRow.addView(input, LinearLayout.LayoutParams(0, 58, 1f))
+        inputRow.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+            rightMargin = dp(8)
+        })
+
+        voiceButton = Button(this).apply {
+            text = "🎙"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            contentDescription = "Голосовой ввод"
+            background = rounded(Color.rgb(36, 48, 70), 16)
+            setOnClickListener { requestVoiceInput() }
+        }
+        inputRow.addView(voiceButton, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+            rightMargin = dp(8)
+        })
 
         sendButton = Button(this).apply {
             text = "➤"
-            textSize = 19f
+            textSize = 20f
             setTextColor(Color.WHITE)
-            background = rounded(Color.rgb(54, 105, 242), 22)
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            contentDescription = "Отправить сообщение"
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(81, 127, 255), Color.rgb(105, 88, 235))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            elevation = dp(3).toFloat()
             setOnClickListener { sendMessage() }
         }
-        inputRow.addView(
-            sendButton,
-            LinearLayout.LayoutParams(62, 58).apply { leftMargin = 9 }
-        )
-        root.addView(inputRow)
+        inputRow.addView(sendButton, LinearLayout.LayoutParams(dp(50), dp(48)))
+        composer.addView(inputRow)
 
-        settingsButton = Button(this).apply {
-            text = "Настройки подключения модели"
-            setTextColor(Color.LTGRAY)
-            background = rounded(Color.rgb(29, 33, 43), 18)
-            setOnClickListener { showSettings() }
-        }
-        root.addView(
-            settingsButton,
-            LinearLayout.LayoutParams(-1, 48).apply { topMargin = 10 }
+        val composerHint = makeLabel(
+            "МИКРОФОН ЗАПУСКАЕТСЯ ТОЛЬКО ПО НАЖАТИЮ",
+            9f,
+            Color.rgb(116, 135, 169),
+            true
         )
+        composerHint.gravity = Gravity.CENTER
+        composerHint.setPadding(0, dp(7), 0, 0)
+        composer.addView(composerHint)
+        root.addView(composer, LinearLayout.LayoutParams(-1, -2))
 
         setContentView(root)
     }
 
+    private fun showWelcomePanel() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(26), dp(20), dp(24))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(22, 32, 54), Color.rgb(16, 23, 39), Color.rgb(19, 24, 43))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.rgb(47, 64, 101))
+            }
+        }
+
+        val orb = TextView(this).apply {
+            text = "J"
+            textSize = 35f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(94, 151, 255), Color.rgb(117, 86, 239), Color.rgb(62, 93, 197))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.rgb(151, 176, 255))
+            }
+            elevation = dp(9).toFloat()
+        }
+        panel.addView(orb, LinearLayout.LayoutParams(dp(82), dp(82)).apply {
+            bottomMargin = dp(19)
+        })
+
+        val eyebrow = makeLabel("ВАШ МОБИЛЬНЫЙ AI-ПОМОЩНИК", 9.5f, Color.rgb(143, 169, 226), true)
+        eyebrow.gravity = Gravity.CENTER
+        panel.addView(eyebrow)
+
+        val heading = makeLabel("Привет. Я Jarvis.", 25f, Color.WHITE, true)
+        heading.gravity = Gravity.CENTER
+        heading.setPadding(0, dp(9), 0, dp(7))
+        panel.addView(heading)
+
+        val description = makeLabel(
+            "Задавай вопросы, разбирай идеи и сложные темы. Подключи совместимую AI-модель в настройках, чтобы получать ответы от неё.",
+            14f,
+            Color.rgb(177, 190, 214)
+        )
+        description.gravity = Gravity.CENTER
+        description.setLineSpacing(dp(4).toFloat(), 1f)
+        panel.addView(description)
+
+        val capabilityTitle = makeLabel("УЖЕ ДОСТУПНО НА УСТРОЙСТВЕ", 9f, Color.rgb(143, 169, 226), true)
+        capabilityTitle.gravity = Gravity.CENTER
+        capabilityTitle.setPadding(0, dp(21), 0, dp(10))
+        panel.addView(capabilityTitle)
+
+        val capabilityText = makeLabel(
+            "Таймеры и будильники · сайты и приложения · заряд батареи · настройки Wi-Fi, Bluetooth, геолокации и звука · блокировка · меню питания · снимок экрана по команде · разделённый экран при поддержке Android",
+            12f,
+            Color.rgb(190, 202, 224)
+        )
+        capabilityText.gravity = Gravity.CENTER
+        capabilityText.setLineSpacing(dp(3).toFloat(), 1f)
+        panel.addView(capabilityText)
+
+        val promptTitle = makeLabel("БЫСТРЫЙ СТАРТ", 9f, Color.rgb(143, 169, 226), true)
+        promptTitle.gravity = Gravity.CENTER
+        promptTitle.setPadding(0, dp(22), 0, dp(10))
+        panel.addView(promptTitle)
+
+        val firstSuggestions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        firstSuggestions.addView(promptChip("Объясни термин", "Объясни простыми словами: "))
+        firstSuggestions.addView(promptChip("Помоги с Android", "Помоги разобраться с Android: "))
+        panel.addView(firstSuggestions)
+
+        val secondSuggestions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        secondSuggestions.addView(promptChip("Разбери идею", "Помоги оценить эту идею: "))
+        panel.addView(secondSuggestions)
+
+        messages.addView(panel, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(12)
+        })
+        welcomePanel = panel
+    }
+
+    private fun promptChip(title: String, prompt: String): TextView {
+        return TextView(this).apply {
+            text = title
+            textSize = 10.5f
+            setTextColor(Color.rgb(205, 218, 243))
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(29, 42, 66))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(55, 75, 111))
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Подставить запрос: $title"
+            setOnClickListener {
+                input.setText(prompt)
+                input.setSelection(input.text.length)
+                input.requestFocus()
+                status.text = "Запрос добавлен в поле ввода. Проверь его перед отправкой."
+            }
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply {
+                rightMargin = dp(5)
+                leftMargin = dp(5)
+                bottomMargin = dp(7)
+            }
+        }
+    }
+
+    private fun makeLabel(value: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            includeFontPadding = false
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
     private fun restoreConversation() {
         try {
             val saved = conversationMemory.load()
-            saved.forEach { addMessage(it.role, it.content) }
-
             if (saved.isEmpty()) {
-                addMessage(
-                    "assistant",
-                    "Я готов. История диалога хранится на устройстве в зашифрованном виде. " +
-                        "Подключение модели настраивается отдельно."
-                )
-            } else {
-                status.text = "Восстановлено сообщений: ${saved.size}"
+                status.text = "Готов к работе  ·  Подключи AI-модель в настройках"
+                return
             }
+
+            saved.forEach { addMessage(it.role, it.content) }
+            status.text = "Восстановлено сообщений: ${saved.size}  ·  История защищена"
         } catch (error: Exception) {
             status.text = "Ошибка чтения защищённой истории"
             addMessage(
@@ -565,8 +819,219 @@ class MainActivity : Activity() {
         scrollToBottom()
     }
 
-    private fun sendMessage() {
+    /**
+     * Starts one user-requested recognition session. Nothing is recorded in the background.
+     * Recognized words are placed in the input field and are not sent automatically.
+     */
+    private fun requestVoiceInput() {
         if (requestInProgress) return
+        if (speechActive) {
+            cancelVoiceRecognition("Голосовой ввод остановлен пользователем.")
+            return
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setVoiceButtonListening(false)
+            status.text = "На устройстве нет доступной службы распознавания речи."
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            voiceButton.isEnabled = false
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                REQUEST_AUDIO_PERMISSION
+            )
+            return
+        }
+
+        startVoiceRecognition()
+    }
+
+    private fun startVoiceRecognition() {
+        if (isFinishing || isDestroyed) return
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setVoiceButtonListening(false)
+            voiceButton.isEnabled = true
+            status.text = "Служба распознавания речи недоступна."
+            return
+        }
+
+        val recognizer = try {
+            speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { created ->
+                created.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        if (speechActive) status.text = "Слушаю один запрос…"
+                    }
+
+                    override fun onBeginningOfSpeech() {
+                        if (speechActive) status.text = "Говори…"
+                    }
+
+                    override fun onRmsChanged(rmsdB: Float) = Unit
+
+                    override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                    override fun onEndOfSpeech() {
+                        if (speechActive) status.text = "Распознаю речь…"
+                    }
+
+                    override fun onError(error: Int) {
+                        finishVoiceRecognition(
+                            recognizedText = null,
+                            message = speechErrorMessage(error)
+                        )
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val recognized = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                        finishVoiceRecognition(
+                            recognizedText = recognized,
+                            message = if (recognized.isBlank()) {
+                                "Не удалось распознать речь. Попробуй ещё раз."
+                            } else {
+                                "Речь распознана."
+                            }
+                        )
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) = Unit
+
+                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                })
+                speechRecognizer = created
+            }
+        } catch (error: Exception) {
+            setVoiceButtonListening(false)
+            voiceButton.isEnabled = true
+            status.text = "Не удалось запустить распознавание: " +
+                (error.message ?: "служба речи недоступна")
+            return
+        }
+
+        val recognitionIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажи запрос для Jarvis")
+        }
+
+        speechActive = true
+        setVoiceButtonListening(true)
+        voiceButton.isEnabled = true
+        voiceButton.alpha = 1f
+        sendButton.isEnabled = false
+        sendButton.alpha = 0.55f
+        status.text = "Слушаю один запрос. Нажми «Стоп», чтобы отменить."
+
+        try {
+            recognizer.startListening(recognitionIntent)
+        } catch (error: Exception) {
+            speechActive = false
+            setVoiceButtonListening(false)
+            voiceButton.isEnabled = true
+            voiceButton.alpha = 1f
+            sendButton.isEnabled = true
+            sendButton.alpha = 1f
+            status.text = "Не удалось начать запись: " +
+                (error.message ?: "служба речи недоступна")
+        }
+    }
+
+    private fun finishVoiceRecognition(recognizedText: String?, message: String) {
+        if (!speechActive || isFinishing || isDestroyed) return
+
+        speechActive = false
+        setVoiceButtonListening(false)
+        voiceButton.isEnabled = !requestInProgress
+        voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
+        sendButton.isEnabled = !requestInProgress
+        sendButton.alpha = if (sendButton.isEnabled) 1f else 0.55f
+
+        if (!recognizedText.isNullOrBlank()) {
+            input.setText(recognizedText)
+            input.setSelection(input.text.length)
+            status.text = "Текст распознан. Проверь его и нажми «Отправить»."
+        } else {
+            status.text = message
+        }
+    }
+
+    private fun cancelVoiceRecognition(message: String) {
+        if (!speechActive) return
+        speechActive = false
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+            // The recognition service may already have released its audio session.
+        }
+        setVoiceButtonListening(false)
+        voiceButton.isEnabled = !requestInProgress
+        voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
+        sendButton.isEnabled = !requestInProgress
+        sendButton.alpha = if (sendButton.isEnabled) 1f else 0.55f
+        status.text = message
+    }
+
+    private fun setVoiceButtonListening(listening: Boolean) {
+        voiceButton.text = if (listening) "■" else "🎙"
+        voiceButton.contentDescription = if (listening) {
+            "Остановить голосовой ввод"
+        } else {
+            "Голосовой ввод"
+        }
+    }
+
+    private fun speechErrorMessage(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_AUDIO -> "Ошибка аудиозаписи. Проверь микрофон."
+        SpeechRecognizer.ERROR_CLIENT -> "Распознавание речи было остановлено."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+            "Android не предоставил разрешение на микрофон."
+        SpeechRecognizer.ERROR_NETWORK -> "Служба распознавания не смогла подключиться к сети."
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Истекло время ожидания распознавания речи."
+        SpeechRecognizer.ERROR_NO_MATCH -> "Речь не распознана. Попробуй сказать ещё раз."
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Служба распознавания уже занята."
+        SpeechRecognizer.ERROR_SERVER -> "Служба распознавания вернула ошибку."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Я не услышал речь. Попробуй ещё раз."
+        else -> "Не удалось распознать речь. Код ошибки: $error."
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_AUDIO_PERMISSION) return
+
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            startVoiceRecognition()
+        } else {
+            setVoiceButtonListening(false)
+            voiceButton.isEnabled = true
+            voiceButton.alpha = 1f
+            status.text = "Разрешение на микрофон не выдано. Голосовой ввод не запускался."
+        }
+    }
+
+    override fun onPause() {
+        if (speechActive) {
+            cancelVoiceRecognition("Голосовой ввод остановлен: Jarvis ушёл в фон.")
+        }
+        speechOutput?.stop()
+        super.onPause()
+    }
+
+    private fun sendMessage() {
+        if (requestInProgress || speechActive) return
 
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
@@ -580,6 +1045,8 @@ class MainActivity : Activity() {
             addMessage("assistant", error.message ?: "Ошибка защищённого хранилища.")
             return
         }
+
+        if (executeMobileCommand(prompt)) return
 
         val endpoint = preferences.getString("endpoint", "").orEmpty().trim()
         val model = preferences.getString("model", "").orEmpty().trim()
@@ -618,7 +1085,7 @@ class MainActivity : Activity() {
                     is EngineResult.Success -> {
                         try {
                             conversationMemory.append(ChatMessage("assistant", result.text))
-                            addMessage("assistant", result.text)
+                            addMessage("assistant", result.text, speakAutomatically = true)
                             status.text = "Готов • история сохранена"
                         } catch (error: Exception) {
                             addMessage(
@@ -640,6 +1107,97 @@ class MainActivity : Activity() {
                 setControlsEnabled(true)
                 scrollToBottom()
             }
+        }
+    }
+
+    /**
+     * Handles supported phone actions locally. Unrecognized requests continue to the AI endpoint.
+     */
+    private fun executeMobileCommand(prompt: String): Boolean {
+        val plan = taskAgent.plan(prompt) ?: return false
+
+        requestInProgress = true
+        setControlsEnabled(false)
+
+        if (plan.requiresUserReview) {
+            val steps = plan.steps.joinToString("\n") { step ->
+                "${step.index}. ${step.description}"
+            }
+            AlertDialog.Builder(this)
+                .setTitle("План Jarvis · ${plan.steps.size} шага")
+                .setMessage(
+                    steps + "\n\nЯ сначала проверил все команды. " +
+                        "Ни одно действие ещё не выполнялось. Подтверди запуск всей последовательности."
+                )
+                .setNegativeButton("Отмена") { _, _ ->
+                    finishAgentRequest(
+                        "План отменён до выполнения. Ни одна команда не запускалась.",
+                        "План отменён"
+                    )
+                }
+                .setPositiveButton("Выполнить план") { _, _ ->
+                    executeAgentPlan(plan)
+                }
+                .setOnCancelListener {
+                    finishAgentRequest(
+                        "План закрыт до выполнения. Ни одна команда не запускалась.",
+                        "План закрыт"
+                    )
+                }
+                .show()
+        } else {
+            executeAgentPlan(plan)
+        }
+        return true
+    }
+
+    private fun executeAgentPlan(plan: AgentTaskPlan) {
+        status.text = "Jarvis выполняет план: 0/${plan.steps.size}"
+
+        val result = taskAgent.execute(plan) { command ->
+            val action = PhoneActionExecutor.execute(this, command)
+            AgentActionOutcome(
+                succeeded = action.succeeded,
+                message = action.message
+            )
+        }
+
+        val detail = result.events.joinToString("\n\n") { event ->
+            val marker = if (event.succeeded) "✓" else "✕"
+            "$marker ${event.stepIndex}. ${event.description}\n${event.message}"
+        }
+        val summary = when {
+            result.succeeded ->
+                "План выполнен: ${result.completedSteps}/${plan.steps.size} шагов."
+            result.stoppedEarly ->
+                "План остановлен после ошибки. Следующие действия не запускались."
+            else ->
+                "План не выполнен. Проверь результат последнего шага."
+        }
+        val response = if (detail.isBlank()) summary else "$summary\n\n$detail"
+        val statusText = if (result.succeeded) {
+            "План завершён: ${result.completedSteps}/${plan.steps.size}"
+        } else {
+            "План остановлен: ${result.completedSteps}/${plan.steps.size}"
+        }
+        finishAgentRequest(response, statusText)
+    }
+
+    private fun finishAgentRequest(response: String, statusText: String) {
+        try {
+            conversationMemory.append(ChatMessage("assistant", response))
+            addMessage("assistant", response, speakAutomatically = true)
+            status.text = statusText
+        } catch (error: Exception) {
+            addMessage(
+                "assistant",
+                response + "\n\nНе удалось сохранить результат в защищённую историю: " +
+                    (error.message ?: "неизвестная ошибка")
+            )
+            status.text = "Ошибка сохранения истории"
+        } finally {
+            requestInProgress = false
+            setControlsEnabled(true)
         }
     }
 
@@ -729,11 +1287,9 @@ class MainActivity : Activity() {
                 try {
                     conversationMemory.clear()
                     messages.removeAllViews()
-                    addMessage(
-                        "assistant",
-                        "Новый диалог начат. Предыдущая история удалена из локального хранилища."
-                    )
-                    status.text = "Новый диалог"
+                    welcomePanel = null
+                    showWelcomePanel()
+                    status.text = "Новый диалог  ·  Локальная история очищена"
                 } catch (error: Exception) {
                     status.text = "Не удалось очистить историю"
                     addMessage("assistant", error.message ?: "Ошибка очистки.")
@@ -742,39 +1298,222 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun addMessage(role: String, text: String) {
+    private fun addMessage(
+        role: String,
+        messageText: String,
+        speakAutomatically: Boolean = false
+    ) {
+        welcomePanel?.let { panel ->
+            messages.removeView(panel)
+            welcomePanel = null
+        }
+
         val isUser = role == "user"
+        val messageColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+        }
+
+        if (isUser) {
+            val author = makeLabel("ВЫ", 9f, Color.rgb(130, 153, 191), true).apply {
+                gravity = Gravity.END
+                setPadding(0, 0, dp(4), dp(6))
+            }
+            messageColumn.addView(author)
+        } else {
+            val authorRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val avatar = TextView(this).apply {
+                text = "J"
+                textSize = 12f
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(83, 132, 255), Color.rgb(105, 83, 218))
+                ).apply { shape = GradientDrawable.OVAL }
+            }
+            authorRow.addView(avatar, LinearLayout.LayoutParams(dp(25), dp(25)).apply {
+                rightMargin = dp(8)
+            })
+            authorRow.addView(makeLabel("JARVIS", 10f, Color.rgb(155, 178, 224), true))
+            messageColumn.addView(authorRow, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(7)
+            })
+        }
+
         val bubble = TextView(this).apply {
-            this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + text
-            textSize = 14.5f
-            setTextColor(Color.rgb(239, 242, 248))
-            setPadding(16, 13, 16, 13)
-            background = rounded(
-                if (isUser) Color.rgb(42, 75, 145) else Color.rgb(29, 33, 43),
-                18
-            )
+            text = messageText
+            textSize = 15f
+            setTextColor(Color.rgb(238, 242, 250))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = if (isUser) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(43, 76, 134), Color.rgb(35, 57, 103))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.rgb(70, 105, 171))
+                }
+            } else {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(24, 32, 47), Color.rgb(20, 27, 40))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.rgb(47, 61, 84))
+                }
+            }
             setTextIsSelectable(true)
             gravity = Gravity.START
+            includeFontPadding = false
+            setLineSpacing(dp(4).toFloat(), 1f)
+        }
+        messageColumn.addView(
+            bubble,
+            LinearLayout.LayoutParams(-1, -2)
+        )
+
+        var messageSpeakButton: Button? = null
+        if (!isUser) {
+            messageSpeakButton = Button(this).apply {
+                text = "▶  Озвучить"
+                textSize = 10.5f
+                isAllCaps = false
+                minWidth = 0
+                minHeight = 0
+                setPadding(dp(10), 0, dp(10), 0)
+                setTextColor(Color.rgb(173, 192, 224))
+                background = rounded(Color.rgb(19, 27, 42), 13)
+                contentDescription = "Озвучить ответ Jarvis"
+                setOnClickListener {
+                    val output = speechOutput
+                    if (output?.isSpeaking == true && activeSpeakButton === this) {
+                        output.stop()
+                    } else {
+                        output?.stop()
+                        activeSpeakButton?.text = "▶  Озвучить"
+                        activeSpeakButton = this
+                        this.text = "…"
+                        if (output?.speak(messageText) != true) {
+                            this.text = "▶  Озвучить"
+                            activeSpeakButton = null
+                        }
+                    }
+                }
+            }
+            messageColumn.addView(
+                messageSpeakButton,
+                LinearLayout.LayoutParams(-2, dp(36)).apply {
+                    topMargin = dp(5)
+                }
+            )
         }
 
         val params = LinearLayout.LayoutParams(
-            if (isUser) (resources.displayMetrics.widthPixels * 0.82f).toInt()
-            else LinearLayout.LayoutParams.MATCH_PARENT,
+            if (isUser) {
+                minOf(
+                    (resources.displayMetrics.widthPixels * 0.84f).toInt(),
+                    dp(560)
+                )
+            } else {
+                LinearLayout.LayoutParams.MATCH_PARENT
+            },
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = 10
+            bottomMargin = dp(17)
             gravity = if (isUser) Gravity.END else Gravity.START
         }
-        messages.addView(bubble, params)
+        messages.addView(messageColumn, params)
+        messageColumn.alpha = 0f
+        messageColumn.translationY = dp(7).toFloat()
+        messageColumn.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(180L)
+            .start()
+
+        if (!isUser && speakAutomatically && autoSpeakReplies && messageSpeakButton != null) {
+            activeSpeakButton?.text = "▶  Озвучить"
+            activeSpeakButton = messageSpeakButton
+            messageSpeakButton.text = "…"
+            if (speechOutput?.speak(messageText) != true) {
+                messageSpeakButton.text = "▶  Озвучить"
+                activeSpeakButton = null
+            }
+        }
         scrollToBottom()
+    }
+
+    private fun initializeSpeechOutput() {
+        speechOutput = AssistantSpeechOutput(
+            context = applicationContext,
+            onReadyChanged = { ready ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    autoSpeakButton.isEnabled = ready
+                    autoSpeakButton.alpha = if (ready) 1f else 0.5f
+                    if (!ready) {
+                        status.text = "Системное озвучивание недоступно на устройстве."
+                    }
+                }
+            },
+            onSpeakingChanged = { speaking ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val button = activeSpeakButton
+                    if (button != null) {
+                        button.text = if (speaking) "■ Стоп" else "▶ Озвучить"
+                    }
+                    if (!speaking) activeSpeakButton = null
+                }
+            },
+            onError = { message ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    activeSpeakButton?.text = "▶ Озвучить"
+                    activeSpeakButton = null
+                    status.text = message
+                }
+            }
+        )
+    }
+
+    private fun toggleAutoSpeakReplies() {
+        autoSpeakReplies = !autoSpeakReplies
+        preferences.edit().putBoolean(AUTO_SPEAK_KEY, autoSpeakReplies).apply()
+        updateAutoSpeakButton()
+        if (!autoSpeakReplies) {
+            speechOutput?.stop()
+            status.text = "Автоозвучивание выключено."
+        } else {
+            status.text = "Новые ответы будут озвучиваться автоматически."
+        }
+    }
+
+    private fun updateAutoSpeakButton() {
+        if (!::autoSpeakButton.isInitialized) return
+        autoSpeakButton.text = if (autoSpeakReplies) "🔊" else "🔈"
+        autoSpeakButton.contentDescription = if (autoSpeakReplies) {
+            "Автоозвучивание включено"
+        } else {
+            "Автоозвучивание выключено"
+        }
     }
 
     private fun setControlsEnabled(enabled: Boolean) {
         input.isEnabled = enabled
-        sendButton.isEnabled = enabled
+        sendButton.isEnabled = enabled && !speechActive
+        voiceButton.isEnabled = enabled
+        autoSpeakButton.isEnabled = enabled && (speechOutput?.isReady == true)
         settingsButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
-        sendButton.alpha = if (enabled) 1f else 0.55f
+        sendButton.alpha = if (enabled && !speechActive) 1f else 0.55f
+        voiceButton.alpha = if (enabled) 1f else 0.55f
+        autoSpeakButton.alpha = if (autoSpeakButton.isEnabled) 1f else 0.55f
     }
 
     private fun scrollToBottom() {
@@ -784,19 +1523,30 @@ class MainActivity : Activity() {
     }
 
     private fun rounded(color: Int, radiusDp: Int): GradientDrawable {
-        val density = resources.displayMetrics.density
         return GradientDrawable().apply {
             setColor(color)
-            cornerRadius = radiusDp * density
+            cornerRadius = dp(radiusDp).toFloat()
         }
     }
 
     override fun onDestroy() {
+        speechActive = false
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+            // The recognition service may already have released its audio session.
+        }
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        speechOutput?.shutdown()
+        speechOutput = null
         executor.shutdownNow()
         super.onDestroy()
     }
 
     private companion object {
         const val API_KEY_NAME = "provider.api_key.v1"
+        const val AUTO_SPEAK_KEY = "auto_speak_replies.v1"
+        const val REQUEST_AUDIO_PERMISSION = 8102
     }
 }
