@@ -2,7 +2,7 @@ name: Jarvis Brain Tests
 
 on:
   push:
-    branches: [main, feature/jarvis-owned-brain, feature/brain-wikimedia-corpus-import, feature/brain-offline-capability-benchmark, feature/brain-assistant-only-sft]
+    branches: [main, feature/jarvis-owned-brain, feature/brain-wikimedia-corpus-import, feature/brain-offline-capability-benchmark, feature/brain-assistant-only-sft, feature/brain-pretrained-backbone-import]
     paths:
       - "brain/**"
       - "tests/**"
@@ -33,7 +33,7 @@ jobs:
       - name: Install CPU PyTorch
         run: python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4,<3.0"
       - name: Install project dependencies
-        run: python -m pip install "numpy>=1.26,<3.0" "sentencepiece>=0.2.0,<1.0" "mwparserfromhell>=0.6.6,<1.0" "pytest>=8.0,<10.0"
+        run: python -m pip install "numpy>=1.26,<3.0" "sentencepiece>=0.2.0,<1.0" "mwparserfromhell>=0.6.6,<1.0" "pytest>=8.0,<10.0" "huggingface_hub>=0.26,<1.0" "safetensors>=0.4,<1.0" "tokenizers>=0.20,<1.0"
       - name: Compile Python package
         run: python -m compileall -q brain
       - name: Run test suite
