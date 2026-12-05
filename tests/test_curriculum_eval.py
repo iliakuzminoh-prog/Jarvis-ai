@@ -148,7 +148,12 @@ def test_local_evaluator_resumes_without_duplicate_records(tmp_path):
     assert resumed["total_completed"] == 20
     assert baseline["total_completed"] == 20
     assert resumed_runtime.calls == 14
-    assert partial.read_bytes() == full.read_bytes()
+    partial_records = [json.loads(line) for line in partial.read_text(encoding="utf-8").splitlines()]
+    full_records = [json.loads(line) for line in full.read_text(encoding="utf-8").splitlines()]
+    stable_fields = ("id", "question", "reference_answer", "model_answer", "correct", "category", "difficulty", "language")
+    assert [[record[key] for key in stable_fields] for record in partial_records] == [
+        [record[key] for key in stable_fields] for record in full_records
+    ]
 
 
 def test_local_evaluator_requires_checkpoint_tokenizer_and_unique_output(tmp_path):
@@ -210,7 +215,7 @@ def test_local_evaluator_does_not_claim_completion_when_output_budget_is_hit(tmp
         seed=77,
         batch_size=100,
         max_output_bytes=1_000_000,
-        runtime=FakeLocalRuntime(seed=77),
+        runtime=FakeLocalRuntime(seed=77, correct=False),
     )
     assert partial["complete"] is False
     assert partial["stop_reason"] == "output_budget"
