@@ -20,6 +20,7 @@ from typing import Any
 
 import torch
 
+from .knowledge import LocalKnowledgeIndex
 from .local_tools import run_local_tool
 from .model import JarvisLanguageModel, ModelConfig
 from .tokenizer import JarvisTokenizer
@@ -75,6 +76,7 @@ class JarvisRuntime:
         tokenizer_path: str | Path,
         *,
         device: str | None = None,
+        knowledge_index_path: str | Path | None = None,
     ) -> None:
         self.checkpoint_path = Path(checkpoint_path).expanduser().resolve()
         tokenizer_file = Path(tokenizer_path).expanduser().resolve()
@@ -125,6 +127,11 @@ class JarvisRuntime:
         self.model_name = "jarvis-own-checkpoint"
         self.lock = threading.Lock()
         self._completion_state = threading.local()
+        self.knowledge_index = (
+            LocalKnowledgeIndex(knowledge_index_path)
+            if knowledge_index_path is not None
+            else None
+        )
         self.parameter_count = self.model.parameter_count()
 
     @property
@@ -297,6 +304,47 @@ def openapi_document() -> dict[str, Any]:
                     },
                 }
             },
+            "/api/v1/ask": {
+                "post": {
+                    "summary": "Route a question through local tools, local evidence, then the local Transformer",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "question": {"type": "string", "minLength": 1, "maxLength": 1000},
+                                        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
+                                    },
+                                    "required": ["question"],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {"200": {"description": "Answer with the engine and local sources identified"}},
+                }
+            },
+            "/api/v1/knowledge/search": {
+                "post": {
+                    "summary": "Search the configured local SQLite knowledge index",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, "required": ["query"]}}},
+                    },
+                    "responses": {"200": {"description": "Ranked local source passages"}, "503": {"description": "No local knowledge index configured"}},
+                }
+            },
+            "/api/v1/knowledge/answer": {
+                "post": {
+                    "summary": "Return an extractive answer only when local evidence is sufficient",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {"query": {"type": "string"}, "min_confidence": {"type": "number", "minimum": 0.1, "maximum": 1}}, "required": ["query"]}}},
+                    },
+                    "responses": {"200": {"description": "Evidence result or an explicit no-evidence response"}, "503": {"description": "No local knowledge index configured"}},
+                }
+            },
             "/api/v1/generate": {
                 "post": {
                     "summary": "Generate text from a single prompt",
@@ -435,6 +483,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "context_length": self.runtime.config.context_length,
                     "vocab_size": self.runtime.config.vocab_size,
                     "local_tools": list(getattr(self.runtime, "local_tool_names", ())),
+                    "knowledge_available": getattr(self.runtime, "knowledge_index", None) is not None,
+                    "knowledge_documents": getattr(getattr(self.runtime, "knowledge_index", None), "document_count", 0),
+                    "knowledge_chunks": getattr(getattr(self.runtime, "knowledge_index", None), "chunk_count", 0),
                 },
             )
             return
@@ -465,6 +516,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         supported_paths = {
             "/api/v1/chat",
             "/api/v1/generate",
+            "/api/v1/ask",
+            "/api/v1/knowledge/search",
+            "/api/v1/knowledge/answer",
             "/v1/chat/completions",
         }
         if path not in supported_paths:
@@ -480,22 +534,117 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         try:
             payload = self.request_payload()
             options = self._generation_options(payload)
+
+            if path in {"/api/v1/knowledge/search", "/api/v1/knowledge/answer"}:
+                knowledge = getattr(self.runtime, "knowledge_index", None)
+                if knowledge is None:
+                    self.send_json(
+                        503,
+                        {
+                            "error": {
+                                "message": "No local knowledge index is configured. Build one from reviewed approved JSONL sources and start Jarvis with --knowledge-index.",
+                                "type": "knowledge_index_unavailable",
+                            }
+                        },
+                    )
+                    return
+                query = payload.get("query")
+                if not isinstance(query, str) or not query.strip():
+                    raise ValueError("query must be non-empty text")
+
+                if path == "/api/v1/knowledge/search":
+                    limit = payload.get("limit", 5)
+                    results = knowledge.search(query, limit=limit)
+                    self.send_json(
+                        200,
+                        {
+                            "object": "jarvis.knowledge_search",
+                            "engine": "local_retrieval",
+                            "query": query,
+                            "results": results,
+                            "count": len(results),
+                        },
+                    )
+                    return
+
+                evidence = knowledge.answer(
+                    query,
+                    min_confidence=payload.get("min_confidence", 0.45),
+                )
+                self.send_json(
+                    200,
+                    {
+                        "object": "jarvis.knowledge_answer",
+                        "engine": "local_retrieval",
+                        "query": query,
+                        **evidence,
+                    },
+                )
+                return
+
             if path == "/api/v1/generate":
                 prompt = payload.get("prompt")
                 if not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("prompt must be non-empty text")
                 messages = [{"role": "user", "content": prompt}]
+            elif path == "/api/v1/ask":
+                question = payload.get("question")
+                if not isinstance(question, str) or not question.strip():
+                    raise ValueError("question must be non-empty text")
+                if len(question) > 1_000:
+                    raise ValueError("question must be at most 1000 characters")
+                messages = [{"role": "user", "content": question}]
             else:
                 messages = payload.get("messages")
                 if not isinstance(messages, list):
                     raise ValueError("messages must be a JSON array")
-                # Validate role structure before invoking model inference.
                 format_messages(messages)
 
-            answer, prompt_tokens, completion_tokens = self.runtime.complete(
-                messages,
-                **options,
-            )
+            sources: list[dict[str, Any]] = []
+            evidence_found = False
+            evidence_confidence = 0.0
+
+            if path == "/api/v1/ask":
+                local_tool_result = run_local_tool(messages)
+                if local_tool_result is not None:
+                    answer, prompt_tokens, completion_tokens = self.runtime.complete(
+                        messages,
+                        **options,
+                    )
+                    engine = self.runtime.completion_engine
+                else:
+                    knowledge = getattr(self.runtime, "knowledge_index", None)
+                    evidence = (
+                        knowledge.answer(question)
+                        if knowledge is not None
+                        else {"found": False, "confidence": 0.0, "sources": []}
+                    )
+                    evidence_found = bool(evidence["found"])
+                    evidence_confidence = float(evidence["confidence"])
+                    if evidence_found:
+                        answer = str(evidence["answer"])
+                        sources = evidence["sources"]
+                        engine = "local_retrieval"
+                        prompt_tokens = len(
+                            self.runtime.tokenizer.encode(
+                                format_messages(messages),
+                                add_bos=True,
+                            )
+                        )
+                        completion_tokens = len(self.runtime.tokenizer.encode(answer))
+                    else:
+                        answer, prompt_tokens, completion_tokens = self.runtime.complete(
+                            messages,
+                            **options,
+                        )
+                        engine = self.runtime.completion_engine
+            else:
+                answer, prompt_tokens, completion_tokens = self.runtime.complete(
+                    messages,
+                    **options,
+                )
+                engine = getattr(self.runtime, "completion_engine", "transformer")
+
             request_id = "jarvis-" + uuid.uuid4().hex
             finish_reason = (
                 "stop" if completion_tokens < options["max_tokens"] else "length"
@@ -524,8 +673,22 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "id": request_id,
                     "object": "jarvis.generation",
                     "model": self.runtime.model_name,
-                    "engine": getattr(self.runtime, "completion_engine", "transformer"),
+                    "engine": engine,
                     "text": answer,
+                    "finish_reason": finish_reason,
+                    "usage": usage,
+                }
+            elif path == "/api/v1/ask":
+                response = {
+                    "id": request_id,
+                    "object": "jarvis.answer",
+                    "model": self.runtime.model_name,
+                    "engine": engine,
+                    "message": {"role": "assistant", "content": answer},
+                    "knowledge_available": getattr(self.runtime, "knowledge_index", None) is not None,
+                    "knowledge_found": evidence_found,
+                    "knowledge_confidence": evidence_confidence,
+                    "sources": sources,
                     "finish_reason": finish_reason,
                     "usage": usage,
                 }
@@ -534,7 +697,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "id": request_id,
                     "object": "jarvis.chat",
                     "model": self.runtime.model_name,
-                    "engine": getattr(self.runtime, "completion_engine", "transformer"),
+                    "engine": engine,
                     "message": {"role": "assistant", "content": answer},
                     "finish_reason": finish_reason,
                     "usage": usage,
@@ -551,7 +714,6 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 500,
                 {"error": {"message": "Internal Jarvis inference error", "type": "server_error"}},
             )
-
 
 def create_server(
     runtime: JarvisRuntime,
@@ -580,6 +742,11 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
+    parser.add_argument(
+        "--knowledge-index",
+        default=None,
+        help="Optional local SQLite FTS5 index built by python -m brain.knowledge",
+    )
     args = parser.parse_args()
     if not 1 <= args.port <= 65_535:
         raise SystemExit("port must be between 1 and 65535")
@@ -596,6 +763,7 @@ def main() -> None:
         args.checkpoint,
         args.tokenizer,
         device=args.device,
+        knowledge_index_path=args.knowledge_index,
     )
     server = create_server(
         runtime,
@@ -609,7 +777,8 @@ def main() -> None:
         f"parameters={runtime.parameter_count:,}\n"
         "Local inference does not call any external model service.\n"
         "Endpoints: GET /api/v1/health, GET /api/v1/models, "
-        "POST /api/v1/chat, POST /api/v1/generate"
+        "POST /api/v1/chat, POST /api/v1/ask, POST /api/v1/generate, "
+        "POST /api/v1/knowledge/search, POST /api/v1/knowledge/answer"
     )
     try:
         server.serve_forever()
