@@ -315,7 +315,7 @@ def openapi_document() -> dict[str, Any]:
                                     "type": "object",
                                     "properties": {
                                         "question": {"type": "string", "minLength": 1, "maxLength": 1000},
-                                        "allow_transformer_fallback": {"type": "boolean", "default": false},
+                                        "allow_transformer_fallback": {"type": "boolean", "default": False},
                                         "max_tokens": {"type": "integer", "minimum": 1, "maximum": 512},
                                     },
                                     "required": ["question"],
