@@ -1025,7 +1025,7 @@ class MainActivity : Activity() {
 
     private fun addMessage(
         role: String,
-        text: String,
+        messageText: String,
         speakAutomatically: Boolean = false
     ) {
         val isUser = role == "user"
@@ -1034,7 +1034,7 @@ class MainActivity : Activity() {
             gravity = if (isUser) Gravity.END else Gravity.START
         }
         val bubble = TextView(this).apply {
-            this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + text
+            this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + messageText
             textSize = 14.5f
             setTextColor(Color.rgb(239, 242, 248))
             setPadding(16, 13, 16, 13)
@@ -1069,7 +1069,7 @@ class MainActivity : Activity() {
                         output?.stop()
                         activeSpeakButton = this
                         this.text = "…"
-                        if (output?.speak(text) != true) {
+                        if (output?.speak(messageText) != true) {
                             this.text = "▶ Озвучить"
                             activeSpeakButton = null
                         }
