@@ -63,16 +63,16 @@ class LocalJarvisToolProvider:
                 value = value[:12]
             compact[key] = value
 
-        if depth < 2 and isinstance(schema.get("properties"), dict):
+        if depth < 3 and isinstance(schema.get("properties"), dict):
             compact["properties"] = {
                 name: LocalJarvisToolProvider._compact_schema(value, depth=depth + 1)
                 for name, value in list(schema["properties"].items())[:16]
             }
-        if depth < 2 and isinstance(schema.get("items"), dict):
+        if depth < 4 and isinstance(schema.get("items"), dict):
             compact["items"] = LocalJarvisToolProvider._compact_schema(
                 schema["items"], depth=depth + 1
             )
-        if depth < 1 and isinstance(schema.get("anyOf"), list):
+        if depth < 3 and isinstance(schema.get("anyOf"), list):
             compact["anyOf"] = [
                 LocalJarvisToolProvider._compact_schema(value, depth=depth + 1)
                 for value in schema["anyOf"][:3]
