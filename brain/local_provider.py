@@ -7,7 +7,8 @@ import uuid
 from typing import Any, Protocol
 
 from .server import JarvisRuntime
-from .tool_protocol import build_tool_instruction
+from .server import format_messages
+from .tool_protocol import build_tool_instruction, compact_tool_definitions
 
 
 class LocalRuntimeProtocol(Protocol):
@@ -47,39 +48,6 @@ class LocalJarvisToolProvider:
         self.model_name = str(getattr(runtime, "model_name", "jarvis-local-checkpoint"))
 
     @staticmethod
-    def _compact_schema(schema: Any, *, depth: int = 0) -> dict[str, Any]:
-        if not isinstance(schema, dict):
-            return {"type": "object"}
-        compact: dict[str, Any] = {}
-        for key in ("type", "enum", "description", "required", "additionalProperties"):
-            if key not in schema:
-                continue
-            value = schema[key]
-            if key == "description" and isinstance(value, str):
-                value = value[:100]
-            elif key == "enum" and isinstance(value, list):
-                value = value[:6]
-            elif key == "required" and isinstance(value, list):
-                value = value[:12]
-            compact[key] = value
-
-        if depth < 3 and isinstance(schema.get("properties"), dict):
-            compact["properties"] = {
-                name: LocalJarvisToolProvider._compact_schema(value, depth=depth + 1)
-                for name, value in list(schema["properties"].items())[:16]
-            }
-        if depth < 4 and isinstance(schema.get("items"), dict):
-            compact["items"] = LocalJarvisToolProvider._compact_schema(
-                schema["items"], depth=depth + 1
-            )
-        if depth < 3 and isinstance(schema.get("anyOf"), list):
-            compact["anyOf"] = [
-                LocalJarvisToolProvider._compact_schema(value, depth=depth + 1)
-                for value in schema["anyOf"][:3]
-            ]
-        return compact
-
-    @staticmethod
     def _tool_definitions(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
         definitions: list[dict[str, Any]] = []
         for item in tools:
@@ -101,10 +69,10 @@ class LocalJarvisToolProvider:
                 {
                     "name": name,
                     "description": str(description)[:180],
-                    "parameters": LocalJarvisToolProvider._compact_schema(parameters),
+                    "parameters": parameters,
                 }
             )
-        return definitions
+        return compact_tool_definitions(definitions)
 
     @staticmethod
     def _adapt_messages(
@@ -159,6 +127,97 @@ class LocalJarvisToolProvider:
             adapted.append({"role": "system", "content": tool_instruction})
         return adapted
 
+    def _context_limit(self) -> int | None:
+        config = getattr(self.runtime, "config", None)
+        value = getattr(config, "context_length", None)
+        if isinstance(value, int) and value > 0:
+            return value
+        return None
+
+    def _prompt_tokens(self, messages: list[dict[str, str]]) -> int | None:
+        tokenizer = getattr(self.runtime, "tokenizer", None)
+        encode = getattr(tokenizer, "encode", None)
+        if not callable(encode):
+            return None
+        try:
+            return len(encode(format_messages(messages), add_bos=True))
+        except Exception as error:
+            raise LocalProviderError(
+                f"Could not measure local prompt length: {error.__class__.__name__}"
+            ) from None
+
+    def _fit_context(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        tool_instruction: str | None,
+    ) -> list[dict[str, str]]:
+        context_limit = self._context_limit()
+        if context_limit is None:
+            return messages
+        token_count = self._prompt_tokens(messages)
+        if token_count is None or token_count <= context_limit:
+            return messages
+
+        system_messages = [
+            item for item in messages
+            if item["role"] == "system" and item["content"] != tool_instruction
+        ]
+        latest_system = system_messages[0] if system_messages else None
+        user_messages = [
+            item for item in messages
+            if item["role"] == "user" and not item["content"].startswith("[Tool result ")
+        ]
+        tool_results = [
+            item for item in messages
+            if item["role"] == "user" and item["content"].startswith("[Tool result ")
+        ]
+        latest_user = user_messages[-1] if user_messages else None
+        latest_tool_result = tool_results[-1] if tool_results else None
+
+        # Keep the actual user request and latest tool result. Older chat turns
+        # are dropped first; large content is then clipped with an explicit marker.
+        for user_limit, result_limit, system_limit in (
+            (4_000, 4_000, 1_500),
+            (2_000, 2_000, 1_000),
+            (1_000, 1_000, 750),
+            (600, 600, 500),
+            (300, 300, 300),
+            (150, 150, 200),
+        ):
+            candidate: list[dict[str, str]] = []
+            if latest_system is not None:
+                candidate.append({
+                    "role": "system",
+                    "content": latest_system["content"][:system_limit],
+                })
+            if latest_user is not None:
+                user_text = latest_user["content"]
+                if len(user_text) > user_limit:
+                    user_text = user_text[:user_limit] + "\n[Earlier request text truncated to fit the local context.]"
+                candidate.append({"role": "user", "content": user_text})
+            if latest_tool_result is not None:
+                result_text = latest_tool_result["content"]
+                if len(result_text) > result_limit:
+                    result_text = (
+                        result_text[:result_limit]
+                        + "\n[Tool output truncated to fit the local context.]"
+                    )
+                candidate.append({"role": "user", "content": result_text})
+            if tool_instruction:
+                candidate.append({"role": "system", "content": tool_instruction})
+
+            measured = self._prompt_tokens(candidate)
+            if measured is not None and measured <= context_limit:
+                return candidate
+
+        measured = self._prompt_tokens(messages)
+        raise LocalProviderError(
+            "The local checkpoint context is too small for the registered tool schemas "
+            f"and latest request (context={context_limit}, prompt={measured or 'unknown'} tokens). "
+            "Use a checkpoint trained with a context length of at least 1024 tokens."
+        )
+
     @staticmethod
     def _parse_action(raw: str) -> dict[str, Any] | None:
         candidate = raw.strip()
@@ -194,6 +253,7 @@ class LocalJarvisToolProvider:
             tool_instruction = build_tool_instruction(definitions)
 
         adapted = self._adapt_messages(messages, tool_instruction)
+        adapted = self._fit_context(adapted, tool_instruction=tool_instruction)
         try:
             raw, _prompt_tokens, _completion_tokens = self.runtime.complete(
                 adapted,
