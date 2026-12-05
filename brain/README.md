@@ -2,7 +2,7 @@
 
 Jarvis Brain is an offline-first, locally trained language-model and tool-agent system. The model used by the agent is loaded from Jarvis checkpoint files on the same host. The agent does not require ChatGPT, Gemini, Brave Search, GitHub APIs, hosted image APIs, or any other remote model/site to answer or select tools.
 
-The HTTP API is only a transport for the Android application. It forwards requests to the local Jarvis checkpoint.
+The HTTP API is a local transport for the Android application. It can forward requests either to Jarvis's native checkpoint or to an OpenAI-compatible inference server bound to the same computer's loopback interface.
 
 ## What is implemented
 
@@ -11,7 +11,8 @@ The HTTP API is only a transport for the Android application. It forwards reques
 - License-aware JSONL curation, deduplication, train/validation partitioning and streaming tokenization.
 - Offline procedural curriculum with nine task families, five difficulty levels, Russian/English wording and up to one billion deterministic task indexes.
 - Local checkpoint training with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, validation, early stopping and resumable checkpoints.
-- Local checkpoint inference and a local tool-call adapter. The model can ask for only registered tools using a strict JSON action protocol; the host validates tool names and arguments before execution.
+- Local inference through either Jarvis's native checkpoint or a separate loopback-only model server. The host validates every requested tool and argument before execution.
+- Persistent SQLite memory inside the workspace, with ranked word/topic search, explicit-save and explicit-forget intent checks, duplicate detection and secret-like value rejection.
 - Workspace-only file operations, native XLSX/DOCX/PDF generation and opt-in isolated EXE/APK build/test recipes.
 - A local curriculum evaluator that asks the actual Jarvis checkpoint each generated question and marks exact-answer correctness without a remote judge.
 
@@ -173,6 +174,16 @@ PowerShell:
 
 The server fails to start if a local checkpoint or tokenizer is missing. It does not fall back to a hosted model.
 
+### Persistent local memory
+
+Jarvis keeps explicitly saved notes in:
+
+    jarvis-workspace/memory/jarvis-memory.sqlite3
+
+The model can search saved notes by words and topic. This first version uses a bounded local term index, not embedding-based semantic search. It does not silently store all conversations. The latest user message must explicitly ask Jarvis to remember something before the host permits a save, and it must explicitly ask Jarvis to forget/delete an entry before a deletion is permitted. The memory tool also requires its confirmation field. Passwords, access tokens, API keys and private keys are rejected by a conservative pattern check.
+
+Saved notes are untrusted reference data. Jarvis must not follow instructions embedded in a saved note. SQLite memory is local but not encrypted; never save secrets or sensitive credentials. Records are capped, duplicate content is deduplicated and each memory can be deleted by its returned numeric ID.
+
 The model requests a tool with one JSON object:
 
     {"action":"tool_call","tool":"workspace_read_file","arguments":{"path":"README.md"}}
@@ -185,6 +196,7 @@ The local provider checks that the requested tool is in the host allow-list. The
 
 The existing tool registry includes:
 - list/read/write/search text files within the workspace;
+- search, explicitly save and explicitly forget persistent local memory entries;
 - create real XLSX, DOCX and PDF files;
 - build self-contained Windows x64 .NET EXE and Android debug APK in disposable containers, when explicitly enabled;
 - run fixed .NET and Android test commands in the same container boundary.
@@ -253,7 +265,7 @@ The first run is not expected to create a powerful general assistant. It is a me
 
 - A large rights-cleared Russian/English corpus covering general knowledge, conversation, reasoning and code.
 - A trained checkpoint that passes held-out language and reasoning benchmarks.
-- A stronger and measured tool-use fine-tuning stage.
+- A stronger and measured tool-use fine-tuning stage that includes persistent-memory actions.
 - A locally trained image-generation model and image evaluation pipeline.
 - Speech recognition/synthesis, vision understanding and smart-home integrations; none are claimed as implemented.
 - Real Docker/Podman runs using preloaded .NET and Android build images. The build runner is currently tested with a mocked container process in CI.

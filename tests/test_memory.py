@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from brain.agent import ToolRegistry
@@ -142,3 +144,94 @@ def test_memory_directory_symlink_is_rejected(tmp_path):
         pytest.skip("Symlink creation is not supported on this platform")
     with pytest.raises(MemoryError, match="symbolic link"):
         MemoryStore(workspace)
+
+
+def test_agent_requires_explicit_latest_user_intent_before_memory_save(tmp_path):
+    from brain.agent import Agent, AgentConfig
+    from brain.memory import MemoryStore
+
+    class ScriptedProvider:
+        model_name = "memory-intent-test"
+
+        def __init__(self):
+            self.outputs = [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "save-1",
+                            "type": "function",
+                            "function": {
+                                "name": "jarvis_memory_save",
+                                "arguments": json.dumps(
+                                    {"content": "The selected theme is dark.", "user_confirmed": True}
+                                ),
+                            },
+                        }
+                    ],
+                },
+                {"role": "assistant", "content": "Done."},
+            ]
+
+        def complete(self, messages, tools):
+            return self.outputs.pop(0)
+
+    store = MemoryStore(tmp_path / "workspace")
+    registry = ToolRegistry()
+    store.register(registry)
+    result = Agent(ScriptedProvider(), registry, AgentConfig()).run(
+        [{"role": "user", "content": "What theme did I choose?"}]
+    )
+    assert result.content == "Done."
+    search = store.search({"query": "dark theme"})
+    assert search["results"] == []
+    assert result.tool_events[0]["ok"] is False
+    assert "explicitly ask" in result.tool_events[0].get("error", "")
+
+
+def test_agent_allows_memory_save_after_explicit_remember_request(tmp_path):
+    from brain.agent import Agent, AgentConfig
+    from brain.memory import MemoryStore
+
+    class ScriptedProvider:
+        model_name = "memory-intent-test"
+
+        def __init__(self):
+            self.outputs = [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "save-1",
+                            "type": "function",
+                            "function": {
+                                "name": "jarvis_memory_save",
+                                "arguments": json.dumps(
+                                    {
+                                        "content": "Use dark theme for the dashboard.",
+                                        "topic": "UI preference",
+                                        "user_confirmed": True,
+                                    }
+                                ),
+                            },
+                        }
+                    ],
+                },
+                {"role": "assistant", "content": "Saved."},
+            ]
+
+        def complete(self, messages, tools):
+            return self.outputs.pop(0)
+
+    store = MemoryStore(tmp_path / "workspace")
+    registry = ToolRegistry()
+    store.register(registry)
+    result = Agent(ScriptedProvider(), registry, AgentConfig()).run(
+        [{"role": "user", "content": "Запомни: используй тёмную тему для панели."}]
+    )
+    assert result.content == "Saved."
+    found = store.search({"query": "dark theme"})
+    assert found["total_matches"] == 1
+    assert result.tool_events[0]["ok"] is True
