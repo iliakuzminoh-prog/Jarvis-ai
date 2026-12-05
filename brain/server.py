@@ -757,6 +757,14 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 if not isinstance(messages, list):
                     raise ValueError("messages must be a JSON array")
                 format_messages(messages)
+                if path == "/v1/chat/completions" and (
+                    not messages
+                    or not isinstance(messages[-1], dict)
+                    or str(messages[-1].get("role", "")).strip().lower() != "user"
+                    or not isinstance(messages[-1].get("content"), str)
+                    or not messages[-1]["content"].strip()
+                ):
+                    raise ValueError("the final compatibility chat message must be a non-empty user message")
 
             sources: list[dict[str, Any]] = []
             evidence_found = False
