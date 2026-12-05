@@ -209,8 +209,8 @@ def _combinatorics(rng: random.Random, level: int, lang: str) -> tuple[str, str,
 
 
 def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]:
-    """Teach safe local file and document-generation tool selection."""
-    action_kind = (level - 1 + rng.randrange(7)) % 7
+    """Teach local workspace, document and explicit memory tool selection."""
+    action_kind = (level - 1 + rng.randrange(10)) % 10
 
     if action_kind == 0:
         request_ru = "Покажи список файлов в текущей рабочей папке."
@@ -310,7 +310,7 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
                 "overwrite": False,
             },
         }
-    else:
+    elif action_kind == 6:
         filename = rng.choice(("summary.pdf", "project.pdf", "report.pdf"))
         title = rng.choice(("Project summary", "Jarvis report", "Local results"))
         paragraph = rng.choice(
@@ -335,6 +335,43 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
                 "page_size": "A4",
                 "overwrite": False,
             },
+        }
+
+    elif action_kind == 7:
+        topic = rng.choice(("NovaCraft", "проект Jarvis", "настройки Windows"))
+        request_ru = f"Найди в сохранённой памяти сведения о теме {topic}."
+        request_en = f"Search saved memory for information about {topic}."
+        action = {
+            "action": "tool_call",
+            "tool": "jarvis_memory_search",
+            "arguments": {"query": topic},
+        }
+    elif action_kind == 8:
+        content = rng.choice((
+            "Сначала проверяй результат, затем сообщай о готовности.",
+            "Предпочитаю локальные инструменты без облачных API.",
+            "Для файлов сначала показывай путь и не перезаписывай без разрешения.",
+        ))
+        request_ru = f"Запомни моё предпочтение: {content}"
+        request_en = f"Remember my preference: {content}"
+        action = {
+            "action": "tool_call",
+            "tool": "jarvis_memory_save",
+            "arguments": {
+                "content": content,
+                "topic": "User preferences",
+                "source_note": "The user explicitly asked Jarvis to remember this.",
+                "user_confirmed": True,
+            },
+        }
+    else:
+        memory_id = rng.randint(1, 100)
+        request_ru = f"Забудь сохранённую запись с номером {memory_id}."
+        request_en = f"Forget saved memory entry number {memory_id}."
+        action = {
+            "action": "tool_call",
+            "tool": "jarvis_memory_forget",
+            "arguments": {"memory_id": memory_id, "user_confirmed": True},
         }
 
     question = _format(lang, request_ru, request_en)
