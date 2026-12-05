@@ -6,7 +6,16 @@ package com.pruffyfy.jarvis
  * The parser deliberately recognizes a small, explicit command vocabulary. Unknown requests
  * continue through the normal assistant path instead of being guessed as phone actions.
  */
+internal enum class DeviceNavigationAction {
+    HOME,
+    BACK,
+    RECENTS,
+    NOTIFICATIONS,
+    QUICK_SETTINGS
+}
+
 internal sealed class MobileCommand {
+    data class NavigateSystem(val action: DeviceNavigationAction) : MobileCommand()
     data class SetTimer(val seconds: Int) : MobileCommand()
     data class SetAlarm(val hour: Int, val minute: Int) : MobileCommand()
     data class DialNumber(val number: String) : MobileCommand()
@@ -60,6 +69,33 @@ internal object MobileCommandParser {
             "сколько\\s+заряда|battery(?:\\s+status|\\s+level)?)$",
         RegexOption.IGNORE_CASE
     )
+    private val navigationCommands = mapOf(
+        "домой" to DeviceNavigationAction.HOME,
+        "на главный экран" to DeviceNavigationAction.HOME,
+        "перейди на главный экран" to DeviceNavigationAction.HOME,
+        "go home" to DeviceNavigationAction.HOME,
+        "home" to DeviceNavigationAction.HOME,
+        "назад" to DeviceNavigationAction.BACK,
+        "вернись назад" to DeviceNavigationAction.BACK,
+        "go back" to DeviceNavigationAction.BACK,
+        "back" to DeviceNavigationAction.BACK,
+        "последние приложения" to DeviceNavigationAction.RECENTS,
+        "открой последние приложения" to DeviceNavigationAction.RECENTS,
+        "покажи последние приложения" to DeviceNavigationAction.RECENTS,
+        "recent apps" to DeviceNavigationAction.RECENTS,
+        "show recents" to DeviceNavigationAction.RECENTS,
+        "уведомления" to DeviceNavigationAction.NOTIFICATIONS,
+        "открой уведомления" to DeviceNavigationAction.NOTIFICATIONS,
+        "покажи уведомления" to DeviceNavigationAction.NOTIFICATIONS,
+        "notifications" to DeviceNavigationAction.NOTIFICATIONS,
+        "open notifications" to DeviceNavigationAction.NOTIFICATIONS,
+        "быстрые настройки" to DeviceNavigationAction.QUICK_SETTINGS,
+        "открой быстрые настройки" to DeviceNavigationAction.QUICK_SETTINGS,
+        "шторка быстрых настроек" to DeviceNavigationAction.QUICK_SETTINGS,
+        "quick settings" to DeviceNavigationAction.QUICK_SETTINGS,
+        "open quick settings" to DeviceNavigationAction.QUICK_SETTINGS
+    )
+
     private val domainLike = Regex(
         "^(?:https?://)?(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+" +
             "(?::[0-9]{1,5})?(?:/[^\\s]*)?$",
@@ -71,6 +107,10 @@ internal object MobileCommandParser {
             .replace(Regex("\\s+"), " ")
             .trimEnd('.', '!', '?', ' ')
         if (text.isBlank()) return null
+
+        navigationCommands[text.lowercase()]?.let {
+            return MobileCommand.NavigateSystem(it)
+        }
 
         russianTimer.matchEntire(text)?.let { return parseTimer(it.groupValues[1], it.groupValues[2]) }
         englishTimer.matchEntire(text)?.let { return parseTimer(it.groupValues[1], it.groupValues[2]) }
