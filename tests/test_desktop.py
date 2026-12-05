@@ -5,6 +5,7 @@ import pytest
 from brain.desktop import (
     desktop_sections,
     engine_description,
+    normalize_local_api_urls,
     safe_source_url,
     select_history_window,
 )
@@ -111,6 +112,20 @@ def test_engine_description_distinguishes_evidence_and_generation() -> None:
     )
     assert "локальный инструмент" in engine_description("local_calculator", None).casefold()
     assert "библиотека документов" in engine_description("document_library+transformer", True)
+
+
+def test_desktop_keeps_api_base_separate_from_chat_endpoint() -> None:
+    base, chat = normalize_local_api_urls("http://127.0.0.1:8765")
+    assert base == "http://127.0.0.1:8765"
+    assert chat == "http://127.0.0.1:8765/api/v1/ask"
+
+    base, chat = normalize_local_api_urls("http://localhost:9000/api/v1/chat")
+    assert base == "http://localhost:9000"
+    assert chat == "http://localhost:9000/api/v1/ask"
+
+    base, chat = normalize_local_api_urls("http://[::1]:8765/")
+    assert base == "http://[::1]:8765"
+    assert chat == "http://[::1]:8765/api/v1/ask"
 
 
 def test_desktop_shell_exposes_windows_workspace_sections() -> None:

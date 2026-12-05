@@ -111,6 +111,15 @@ def desktop_sections() -> tuple[str, ...]:
     return tuple(item[0] for item in NAV_ITEMS)
 
 
+def normalize_local_api_urls(value: str) -> tuple[str, str]:
+    """Return (API base URL, chat endpoint URL) from a loopback-only input."""
+    chat_url = validate_local_api_url(value)
+    suffix = "/api/v1/ask"
+    if not chat_url.endswith(suffix):
+        raise ValueError("validated chat API URL has an unexpected endpoint path")
+    return chat_url[:-len(suffix)], chat_url
+
+
 def select_history_window(
     messages: list[dict[str, str]],
     *,
@@ -239,7 +248,7 @@ class JarvisDesktop:
 
         self.tk = tk
         self.font = font
-        self.api_url = validate_local_api_url(api_url)
+        self.api_base_url, self.api_url = normalize_local_api_urls(api_url)
         self.max_tokens = max_tokens
         self.api_key = api_key
         self.allow_transformer_fallback = False
@@ -904,7 +913,7 @@ class JarvisDesktop:
         ).pack(anchor="w")
         self.chat_api_state = tk.StringVar(value="Проверяем API…")
         self._context_value(context, "Подключение", self.chat_api_state)
-        self._context_value(context, "Адрес API", self.api_url)
+        self._context_value(context, "Адрес API", self.api_base_url)
         self._context_value(context, "Последний движок", self.last_engine_var)
         self._context_value(context, "История", "В памяти текущего окна")
 
@@ -1072,7 +1081,7 @@ class JarvisDesktop:
         self.global_status_var.set("Jarvis выполняет: " + action)
 
         def execute() -> dict[str, Any]:
-            endpoint_url = self.api_url.rstrip("/") + endpoint
+            endpoint_url = self.api_base_url.rstrip("/") + endpoint
             headers = {"Content-Type": "application/json", "Accept": "application/json"}
             if self.api_key:
                 headers["Authorization"] = "Bearer " + self.api_key
@@ -2051,7 +2060,7 @@ class JarvisDesktop:
                 fg=COLORS["subtle"], font=self._font(8, "bold"),
             ).pack(anchor="w")
             tk.Label(
-                panel, text=self.api_url, bg=COLORS["surface"],
+                panel, text=self.api_base_url, bg=COLORS["surface"],
                 fg=COLORS["accent_bright"], font=("Consolas", 10),
             ).pack(anchor="w", pady=(6, 0))
             tk.Label(
@@ -2220,7 +2229,7 @@ class JarvisDesktop:
 
     def _probe_api(self) -> None:
         def check() -> dict[str, Any]:
-            endpoint = self.api_url.rstrip("/") + "/api/v1/health"
+            endpoint = self.api_base_url.rstrip("/") + "/api/v1/health"
             request = urllib.request.Request(
                 endpoint, headers={"Accept": "application/json"}, method="GET"
             )
@@ -2313,7 +2322,7 @@ class JarvisDesktop:
                     state = "Не отвечает"
                     status = "Локальный API недоступен"
                     color = COLORS["amber"]
-                self.sidebar_api_var.set(state + "\n" + self.api_url)
+                self.sidebar_api_var.set(state + "\n" + self.api_base_url)
                 self.overview_api_var.set(state)
                 health_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
                 if self.api_connected:
