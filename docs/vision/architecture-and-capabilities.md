@@ -30,12 +30,18 @@ Agent orchestrator
   ├─ Web research and source verification
   └─ Artifact and media job manager
           |
-          +── Model adapters
-          |     ├─ OpenAI Responses
-          |     ├─ Anthropic Messages
-          |     ├─ Google Gemini Interactions
-          |     ├─ Local model servers
-          |     └─ User-configured compatible endpoints
+          +── Jarvis-owned intelligence core
+          |     ├─ Own tokenizer, language model and inference runtime
+          |     ├─ Task planner, working memory and tool selector
+          |     ├─ Evaluation, regression and self-diagnostic harness
+          |     └─ Optional specialist adapters only when deliberately approved
+          |
+          +── Capability providers
+                ├─ Browser research and source verification
+                ├─ Android system and app integrations
+                ├─ Files, coding, builds and document tools
+                ├─ Image/audio/video processing jobs
+                └─ Device-native speech input and output
           |
           +── Capability providers
                 ├─ Search, browser and URL extraction
@@ -46,7 +52,7 @@ Agent orchestrator
                 └─ Document and spreadsheet tools
 ```
 
-Provider credentials belong on the trusted Jarvis host, not in the Android APK. The phone should authenticate to Jarvis; the host selects providers and keeps their keys in server-side secret storage. Local-only deployments may keep all of this on the user's own computer or phone where the hardware allows it.
+Jarvis's primary intelligence path is its own inference runtime. A hosted specialist model is not a requirement for ordinary operation and no Gemini API integration is part of the current roadmap. Optional external services may be added later only as separately approved capabilities; they must never silently replace the Jarvis core. Any optional service credential must be kept in the trusted runtime's secret storage, never embedded in the APK. The phone communicates with the Jarvis runtime through an authenticated local or HTTPS session.
 
 ## Capability contract
 
@@ -59,7 +65,7 @@ A capability record should include:
 - Measured quality on Jarvis's own evaluation tasks, latency, reliability and estimated cost.
 - Data handling and retention notes where the provider publishes them.
 
-The router should choose by task fit, quality evidence, availability, user preference, latency and budget. A model that can write code is not automatically suitable for video generation; a model that can read images is not automatically an image generator.
+The Jarvis core should choose capabilities by task fit, measured reliability, permission availability, user preference and resource limits. A code tool is not automatically a browser; an image reader is not automatically an image generator. No capability should be advertised as working until its execution path and tests exist.
 
 ## Planned capability areas
 
@@ -136,7 +142,15 @@ A build is not successful merely because code was written. It is successful only
 
 ### 7. Phone tools and automation
 
-Phone commands should be registered tools with typed arguments, explicit permissions, result states and audit records. Android intents are preferred when the operating system provides a safe system UI. Irreversible actions need a separate confirmation step. Unknown requests must not be guessed into a phone action.
+Phone capabilities are a first-class part of Jarvis, not a short hard-coded demo list. They are discovered and registered as typed tools, each with its own permission, capability probe, result state and audit record. Use the narrowest Android API that can perform the task: intents and system panels first, then app-specific official integration, and only then other user-enabled Android capabilities.
+
+The user must be able to inspect and revoke every permission. Ask only when a specific task needs it, never request every device permission at startup. Android system permissions do not grant root, access to protected app sandboxes, permission to bypass authentication, or the ability to rewrite the operating system.
+
+The current AccessibilityService foundation is intentionally narrow. It exposes five direct, deterministic global navigation commands: Home, Back, Recents, Notifications and Quick Settings. It does not retrieve the active window tree, read screen text, inspect password/payment fields, capture screenshots, or dispatch arbitrary gestures. The user must enable or disable it manually in Android settings. It is not labelled as a disability accessibility tool.
+
+Google Play's Accessibility API policy prohibits using that API for a general assistant that autonomously plans and executes UI actions. Jarvis must not disguise itself as a disability tool to bypass that rule. Broad app workflows should use supported app APIs, Android intents and user-driven confirmation steps. If an app exposes no supported integration, Jarvis must state the limitation rather than pretend it can control the app.
+
+Actions with money, booking, purchases, account changes, message sending or other meaningful consequences require a preview of the exact target, amount/details and a separate user confirmation before commit. Credentials, payment PINs and one-time codes stay in the app's own trusted UI; Jarvis must not collect or store them. Unknown requests must never be guessed into a consequential phone action.
 
 ### 8. Visual identity and usability
 
@@ -167,26 +181,30 @@ Use deterministic tests where possible, held-out human-reviewed tasks for qualit
 
 ## Delivery sequence
 
-1. **Android voice foundation:** one-shot speech input plus device-native spoken responses and manual/automatic playback controls.
-2. **Mobile UI foundation:** replace the primitive screen with a tested custom Android design and rich message components.
-3. **Provider router:** stable server-side adapters, provider profiles, model discovery, capability checks and safe fallback.
-4. **Research tools:** browser/search pipeline with source verification, dates and citations.
-5. **Artifact workflow:** create, preview, export and validate files on the phone.
-6. **Multimodal media:** image generation/editing and video generation/editing with job tracking and a result gallery.
-7. **Agent runtime:** connect the mobile client to the checked Jarvis tool registry, memory, workspace and build runner.
-8. **Own model quality:** train or fine-tune on legally usable data, measure against held-out tasks and retain stronger external/local models as optional specialists.
+1. **Mobile foundation:** custom Android interface, push-to-talk, device-native speech output, encrypted local conversation history.
+2. **Android control foundation:** typed system-action registry, permission/disclosure screens, explicit navigation bridge and safe status/settings tools.
+3. **Phone capability expansion:** official Android APIs, intents and supported app integrations for contacts, calendar, files, notifications and other user-approved features.
+4. **Own agent runtime:** task decomposition, tool discovery, execution state, retries, cancellation, audit trail and permission checks around the Jarvis-owned core.
+5. **Research and browser:** official-site discovery, search/open/compare workflow, event/publication-date checking and citations.
+6. **Artifact workflow:** create, preview, export and validate files and project builds on the phone or trusted Jarvis host.
+7. **Multimodal media:** image/audio/video understanding and generation as separate verified capability jobs.
+8. **Own model quality:** legally curate a large Russian/English corpus, train the Jarvis model, run held-out reasoning/tool-use benchmarks and improve it based on measurable failures.
 
 Each stage must produce working code, tests and a reproducible build before the next stage is called complete.
 
 ## Current implementation boundary
 
 The current Android branch has:
-- Encrypted local conversation storage and encrypted API-key storage.
-- A configurable chat endpoint.
+- A redesigned native dark chat workspace, quick prompt chips and rich conversation bubbles.
+- Encrypted local conversation storage and encrypted legacy-compatible endpoint-key storage.
 - Russian/English one-shot voice input with explicit microphone permission.
-- Local Android commands for timer, alarm, dialler hand-off, browser search, HTTPS site opening, app launching and battery status.
+- Device-native TTS with per-message playback and an optional persisted auto-speak preference.
+- Local commands for timers, alarms, dialler hand-off, browser search, HTTPS site opening, installed-app launching and battery status.
+- A user-enabled AccessibilityService that supports only explicit Home, Back, Recents, Notifications and Quick Settings commands. It does not read active-window content or perform arbitrary app clicks.
 
-The current Android branch includes device-native speech output: individual assistant replies can be read aloud, and an optional auto-speak preference is persisted locally. Speech uses the installed Android TTS engine; actual voice availability and offline behavior still require validation on target devices. Image generation, video generation, citation-verified browser research, a provider router and a trained Jarvis-owned general-purpose model are not yet complete. Do not describe them as implemented until their adapters, UI, tests and runtime verification exist.
+The Jarvis-owned model code currently contains a decoder-only Transformer, tokenizer, corpus-preparation pipeline, trainer, benchmark and local inference server. The checkpoint starts with random weights; no capable pretrained Jarvis checkpoint or large reviewed training corpus is included. This is source code and a training pipeline, not yet a generally capable intelligence. A future AGI-level ambition must be assessed with independent, held-out tests and cannot be claimed from architecture diagrams or self-generated scores.
+
+Not yet complete: general autonomous planning, broad supported app integrations, reliable browser research with citations, file/build workflows from Android, image/video generation and a trained high-quality Jarvis-owned model. Do not describe these as implemented until the execution paths, permission flows, tests and runtime verification exist.
 
 ## Upstream API references
 
