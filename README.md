@@ -5,7 +5,7 @@ Jarvis is being developed as a mobile Android assistant with its own locally tra
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis host. Recent dialogue is encrypted locally and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — local Transformer training/inference, offline procedural curriculum, local checkpoint evaluation, tool orchestration and workspace artifact/build tools.
+- brain/ — local Transformer training/inference, nine-family offline procedural curriculum, rights-gated local document import, local checkpoint evaluation, tool orchestration and workspace artifact/build tools.
 - tests/ — automated checks for the model, training path, question generator, local evaluator, local tool protocol, file safety and artifact generation.
 - .github/workflows/ — Android APK build and Python brain regression CI. GitHub Actions is only the code CI host; Jarvis does not connect to GitHub during inference.
 
