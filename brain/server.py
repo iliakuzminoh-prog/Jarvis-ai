@@ -6,6 +6,7 @@ third-party model API is called during inference.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -76,6 +77,13 @@ class JarvisRuntime:
         self.model.load_state_dict(checkpoint["model_state"])
         self.model.eval()
         self.tokenizer = JarvisTokenizer(tokenizer_path)
+        expected_tokenizer_hash = checkpoint.get("tokenizer_sha256")
+        if expected_tokenizer_hash is not None:
+            actual_tokenizer_hash = hashlib.sha256(
+                Path(tokenizer_path).read_bytes()
+            ).hexdigest()
+            if not hmac.compare_digest(expected_tokenizer_hash, actual_tokenizer_hash):
+                raise ValueError("Tokenizer SHA-256 does not match the checkpoint")
         if self.tokenizer.vocab_size != self.config.vocab_size:
             raise ValueError("Tokenizer vocabulary does not match model checkpoint")
         self.end_token_id = self.tokenizer.id_for("<|end|>")
