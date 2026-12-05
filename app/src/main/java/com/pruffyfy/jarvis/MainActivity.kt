@@ -403,6 +403,9 @@ class MainActivity : Activity() {
     private val conversationMemory by lazy {
         ConversationMemory(applicationContext)
     }
+    private val taskAgent by lazy {
+        AndroidTaskAgent()
+    }
     private val executor = Executors.newSingleThreadExecutor()
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechActive = false
@@ -1111,19 +1114,80 @@ class MainActivity : Activity() {
      * Handles supported phone actions locally. Unrecognized requests continue to the AI endpoint.
      */
     private fun executeMobileCommand(prompt: String): Boolean {
-        val command = MobileCommandParser.parse(prompt) ?: return false
-        val response = try {
-            PhoneActionExecutor.execute(this, command)
-        } catch (error: Exception) {
-            "Не удалось выполнить Android-команду: " +
-                (error.message ?: "неизвестная ошибка")
+        val plan = taskAgent.plan(prompt) ?: return false
+
+        requestInProgress = true
+        setControlsEnabled(false)
+
+        if (plan.requiresUserReview) {
+            val steps = plan.steps.joinToString("\n") { step ->
+                "${step.index}. ${step.description}"
+            }
+            AlertDialog.Builder(this)
+                .setTitle("План Jarvis · ${plan.steps.size} шага")
+                .setMessage(
+                    steps + "\n\nЯ сначала проверил все команды. " +
+                        "Ни одно действие ещё не выполнялось. Подтверди запуск всей последовательности."
+                )
+                .setNegativeButton("Отмена") { _, _ ->
+                    finishAgentRequest(
+                        "План отменён до выполнения. Ни одна команда не запускалась.",
+                        "План отменён"
+                    )
+                }
+                .setPositiveButton("Выполнить план") { _, _ ->
+                    executeAgentPlan(plan)
+                }
+                .setOnCancelListener {
+                    finishAgentRequest(
+                        "План закрыт до выполнения. Ни одна команда не запускалась.",
+                        "План закрыт"
+                    )
+                }
+                .show()
+        } else {
+            executeAgentPlan(plan)
+        }
+        return true
+    }
+
+    private fun executeAgentPlan(plan: AgentTaskPlan) {
+        status.text = "Jarvis выполняет план: 0/${plan.steps.size}"
+
+        val result = taskAgent.execute(plan) { command ->
+            val action = PhoneActionExecutor.execute(this, command)
+            AgentActionOutcome(
+                succeeded = action.succeeded,
+                message = action.message
+            )
         }
 
-        return try {
+        val detail = result.events.joinToString("\n\n") { event ->
+            val marker = if (event.succeeded) "✓" else "✕"
+            "$marker ${event.stepIndex}. ${event.description}\n${event.message}"
+        }
+        val summary = when {
+            result.succeeded ->
+                "План выполнен: ${result.completedSteps}/${plan.steps.size} шагов."
+            result.stoppedEarly ->
+                "План остановлен после ошибки. Следующие действия не запускались."
+            else ->
+                "План не выполнен. Проверь результат последнего шага."
+        }
+        val response = if (detail.isBlank()) summary else "$summary\n\n$detail"
+        val statusText = if (result.succeeded) {
+            "План завершён: ${result.completedSteps}/${plan.steps.size}"
+        } else {
+            "План остановлен: ${result.completedSteps}/${plan.steps.size}"
+        }
+        finishAgentRequest(response, statusText)
+    }
+
+    private fun finishAgentRequest(response: String, statusText: String) {
+        try {
             conversationMemory.append(ChatMessage("assistant", response))
             addMessage("assistant", response, speakAutomatically = true)
-            status.text = "Ответ Android-команды сформирован локально"
-            true
+            status.text = statusText
         } catch (error: Exception) {
             addMessage(
                 "assistant",
@@ -1131,7 +1195,9 @@ class MainActivity : Activity() {
                     (error.message ?: "неизвестная ошибка")
             )
             status.text = "Ошибка сохранения истории"
-            true
+        } finally {
+            requestInProgress = false
+            setControlsEnabled(true)
         }
     }
 
