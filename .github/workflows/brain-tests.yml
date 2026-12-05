@@ -6,6 +6,7 @@ on:
     paths:
       - "brain/**"
       - "tests/**"
+      - "scripts/**"
       - "pyproject.toml"
       - "requirements*.txt"
       - ".github/workflows/brain-tests.yml"
@@ -13,6 +14,7 @@ on:
     paths:
       - "brain/**"
       - "tests/**"
+      - "scripts/**"
       - "pyproject.toml"
       - "requirements*.txt"
       - ".github/workflows/brain-tests.yml"
@@ -40,3 +42,13 @@ jobs:
         env:
           PYTHONPATH: .
         run: pytest -q
+  windows-desktop-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Construct and close the real Tkinter desktop
+        run: python scripts/windows_desktop_smoke.py
