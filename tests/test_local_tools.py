@@ -65,6 +65,14 @@ def test_arithmetic_parser_rejects_code_execution_and_unknown_nodes() -> None:
         evaluate_arithmetic_expression("[1, 2, 3]")
     with pytest.raises(ValueError):
         evaluate_arithmetic_expression("2 ** 100")
+    with pytest.raises(ValueError):
+        evaluate_arithmetic_expression("(-1) ** 0.5")
+
+
+def test_extreme_numeric_input_does_not_crash_tool_routing() -> None:
+    huge = "9" * 400
+    assert solve_local_question(f"{huge} percent of 200") is None
+    assert solve_local_question(f"{huge} + 1") is None
 
 
 def test_division_by_zero_returns_a_clear_local_answer() -> None:
