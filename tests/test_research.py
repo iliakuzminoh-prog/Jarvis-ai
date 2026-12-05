@@ -66,7 +66,8 @@ def test_wikipedia_provider_preserves_license_and_revision_metadata() -> None:
     assert results[0].license == "CC BY-SA 4.0"
     assert results[0].rights_status == "licensed_excerpt"
     assert results[0].attribution == "Wikipedia contributors"
-    assert results[0].published_at == "2026-12-01T10:00:00Z"
+    assert results[0].published_at is None
+    assert results[0].revised_at == "2026-12-01T10:00:00Z"
     assert parse_qs(urlsplit(calls[0]).query)["gsrsearch"] == ["столица Германии"]
 
 
@@ -113,6 +114,8 @@ def test_searxng_provider_parses_snippets_without_claiming_reuse_rights() -> Non
     assert results[0].title == "Python documentation"
     assert results[0].snippet == "Official & current documentation."
     assert results[0].rights_status == "snippet_only"
+    assert results[0].published_at == "2026-12-04"
+    assert results[0].revised_at is None
     assert results[0].license is None
     assert calls[0].startswith("http://127.0.0.1:8080/search?")
 

@@ -49,6 +49,7 @@ class SearchResult:
     url: str
     snippet: str
     published_at: str | None = None
+    revised_at: str | None = None
     rights_status: str = "snippet_only"
     license: str | None = None
     license_url: str | None = None
@@ -61,6 +62,7 @@ class SearchResult:
             "url": self.url,
             "snippet": self.snippet,
             "published_at": self.published_at,
+            "revised_at": self.revised_at,
             "rights_status": self.rights_status,
             "license": self.license,
             "license_url": self.license_url,
@@ -250,7 +252,7 @@ class WikipediaSearchProvider:
                     title=title,
                     url=page_url,
                     snippet=snippet,
-                    published_at=timestamp,
+                    revised_at=timestamp,
                     rights_status="licensed_excerpt",
                     license="CC BY-SA 4.0",
                     license_url=_WIKIPEDIA_LICENSE_URL,

@@ -37,7 +37,7 @@ third-party search instance or require a paid API key. The desktop checkbox is
 enabled only when the running API reports that research has been configured.
 Search is opt-in per message; normal local chat does not make outbound requests.
 
-Wikipedia excerpts carry CC BY-SA 4.0 and contributor attribution. SearXNG
+Wikipedia excerpts carry CC BY-SA 4.0 and contributor attribution. The API reports a Wikipedia page's last revision separately from a publication date. SearXNG
 results are short search snippets only: Jarvis does not claim that they are
 relicensable, does not copy them into the training corpus, and provides the
 original page URL so its terms can be checked. Search providers can be incomplete,

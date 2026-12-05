@@ -299,6 +299,7 @@ class JarvisRuntime:
                         "source": item.provider,
                         "source_url": item.url,
                         "published_at": item.published_at,
+                        "revised_at": item.revised_at,
                         "license": item.license,
                         "license_url": item.license_url,
                         "attribution": item.attribution,
