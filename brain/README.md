@@ -221,7 +221,7 @@ The training seed and holdout seed are different, so the exact generated evaluat
 
     python -m brain.self_improve --run-dir runs/jarvis-cycle-001 --curriculum-count 100000 --evaluation-count 1000 --steps 1000 --seed 20261205 --resume
 
-Changing the run settings, local JSONL input content, hardware profile or input hashes prevents accidental mixing with an existing run. Training resumes from jarvis-last.pt when a checkpoint is present; completed stages are not repeated. The pipeline refuses to train when hardware preflight reports insufficient resources or when the model context cannot fit the shared local tool protocol plus response space.
+Changing the run settings, local JSONL input content, hardware profile or input hashes prevents accidental mixing with an existing run. The one safe exception is --max-output-gb: when a curriculum stopped only because of its disk quota, you may increase that limit on resume, but never lower it. Training resumes from jarvis-last.pt when a checkpoint is present; completed stages are not repeated. The pipeline refuses to train when hardware preflight reports insufficient resources or when the model context cannot fit the shared local tool protocol plus response space.
 
 The first run is not expected to create a powerful general assistant. It is a measured experiment. Review self_improve_report.json, especially exact-match accuracy by category, difficulty and language. Low scores mean the checkpoint needs more/better training data, training time or a better architecture. They do not mean "generate more questions and claim success."
 
