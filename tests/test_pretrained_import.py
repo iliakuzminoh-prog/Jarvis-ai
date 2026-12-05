@@ -132,6 +132,14 @@ def test_huggingface_tokenizer_adapter_loads_qwen_chat_metadata(tmp_path) -> Non
         "user": 5,
         "assistant": 6,
         "hello": 7,
+        "unused-a": 8,
+        "unused-b": 9,
+        "unused-c": 10,
+        "unused-d": 11,
+        "unused-e": 12,
+        "unused-f": 13,
+        "unused-g": 14,
+        "unused-h": 15,
     }
     backend = Tokenizer(models.WordLevel(vocabulary, unk_token="[UNK]"))
     backend.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
@@ -159,7 +167,7 @@ def test_huggingface_tokenizer_adapter_loads_qwen_chat_metadata(tmp_path) -> Non
     assert tokenizer.bos_id == 1
     assert tokenizer.eos_id == 3
     assert tokenizer.pad_id == 1
-    assert tokenizer.vocab_size == 8
+    assert tokenizer.vocab_size == 16
     assert tokenizer.id_for("<|im_end|>") == 3
     assert tokenizer.role_prefix_ids("user")[0] == 2
     assert tokenizer.message_end_ids == [3]
