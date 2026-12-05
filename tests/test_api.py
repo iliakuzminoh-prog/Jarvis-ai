@@ -96,7 +96,7 @@ def local_api_with_capabilities(tmp_path: Path):
 
     class ApiFakeCommandSelector:
         def __call__(self, prompt: str, max_tokens: int) -> str:
-            payload_text = prompt.split("\n", 1)[-1]
+            payload_text = prompt.splitlines()[-1]
             candidates = json.loads(payload_text)["candidates"]
             return json.dumps({"command_id": candidates[0]["id"]})
 
