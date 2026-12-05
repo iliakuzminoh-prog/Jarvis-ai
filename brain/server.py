@@ -20,6 +20,7 @@ from typing import Any
 
 import torch
 
+from .local_tools import run_local_tool
 from .model import JarvisLanguageModel, ModelConfig
 from .tokenizer import JarvisTokenizer
 
@@ -123,7 +124,21 @@ class JarvisRuntime:
         self.end_token_id = self.tokenizer.id_for("<|end|>")
         self.model_name = "jarvis-own-checkpoint"
         self.lock = threading.Lock()
+        self._completion_state = threading.local()
         self.parameter_count = self.model.parameter_count()
+
+    @property
+    def completion_engine(self) -> str:
+        return getattr(self._completion_state, "engine", "transformer")
+
+    @property
+    def local_tool_names(self) -> tuple[str, ...]:
+        return (
+            "local_calculator",
+            "local_geometry",
+            "local_sequence_solver",
+            "local_unit_converter",
+        )
 
     def complete(
         self,
@@ -151,6 +166,16 @@ class JarvisRuntime:
         if len(prompt_ids) > self.config.context_length:
             prompt_ids = prompt_ids[-self.config.context_length:]
 
+        tool_result = run_local_tool(messages)
+        if tool_result is not None:
+            self._completion_state.engine = tool_result.tool_name
+            return (
+                tool_result.answer,
+                len(prompt_ids),
+                len(self.tokenizer.encode(tool_result.answer)),
+            )
+
+        self._completion_state.engine = "transformer"
         with self.lock:
             generated = self.model.generate(
                 prompt_ids,
@@ -409,6 +434,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "parameters": self.runtime.parameter_count,
                     "context_length": self.runtime.config.context_length,
                     "vocab_size": self.runtime.config.vocab_size,
+                    "local_tools": list(getattr(self.runtime, "local_tool_names", ())),
                 },
             )
             return
@@ -498,6 +524,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "id": request_id,
                     "object": "jarvis.generation",
                     "model": self.runtime.model_name,
+                    "engine": getattr(self.runtime, "completion_engine", "transformer"),
                     "text": answer,
                     "finish_reason": finish_reason,
                     "usage": usage,
@@ -507,6 +534,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "id": request_id,
                     "object": "jarvis.chat",
                     "model": self.runtime.model_name,
+                    "engine": getattr(self.runtime, "completion_engine", "transformer"),
                     "message": {"role": "assistant", "content": answer},
                     "finish_reason": finish_reason,
                     "usage": usage,
