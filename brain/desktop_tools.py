@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -36,11 +38,14 @@ class DesktopTools:
         max_apps: int = 250,
         max_windows: int = 100,
         max_text_chars: int = 1_500,
+        max_controls: int = 100,
         shortcut_opener: Callable[[Path], Any] | None = None,
         window_lister: Callable[[], list[dict[str, Any]]] | None = None,
         window_focuser: Callable[[int], bool] | None = None,
         foreground_window_getter: Callable[[], int] | None = None,
         text_sender: Callable[[int, str], int] | None = None,
+        control_lister: Callable[[int], list[dict[str, Any]]] | None = None,
+        control_clicker: Callable[[int, str], bool] | None = None,
     ) -> None:
         if not 1 <= max_apps <= 1_000:
             raise ValueError("max_apps must be between 1 and 1000")
@@ -48,16 +53,21 @@ class DesktopTools:
             raise ValueError("max_windows must be between 1 and 500")
         if not 1 <= max_text_chars <= 5_000:
             raise ValueError("max_text_chars must be between 1 and 5000")
+        if not 1 <= max_controls <= 250:
+            raise ValueError("max_controls must be between 1 and 250")
 
         self.platform_name = platform_name or os.name
         self.max_apps = max_apps
         self.max_windows = max_windows
         self.max_text_chars = max_text_chars
+        self.max_controls = max_controls
         self.shortcut_opener = shortcut_opener
         self.window_lister = window_lister
         self.window_focuser = window_focuser
         self.foreground_window_getter = foreground_window_getter
         self.text_sender = text_sender
+        self.control_lister = control_lister
+        self.control_clicker = control_clicker
 
         if shortcut_roots is None:
             shortcut_roots = self._default_shortcut_roots()
@@ -447,6 +457,231 @@ class DesktopTools:
             return max(0, min(len(text), sent // 2))
         return len(text)
 
+
+    @staticmethod
+    def _control_identifier(
+        window_id: int,
+        control_type: str,
+        automation_id: str,
+        safe_name: str,
+        rectangle: tuple[int, int, int, int],
+    ) -> str:
+        value = json.dumps(
+            [window_id, control_type, automation_id, safe_name, rectangle],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
+
+    def _native_list_controls(self, window_id: int) -> list[dict[str, Any]]:
+        if os.name != "nt":
+            raise DesktopError("Windows UI Automation is available only on Windows")
+        try:
+            from pywinauto import Desktop
+        except ImportError:
+            raise DesktopError(
+                'UI Automation is not installed. Run: python -m pip install -e ".[desktop]"'
+            ) from None
+        try:
+            wrappers = Desktop(backend="uia").window(handle=window_id).descendants()
+        except Exception as error:
+            raise DesktopError(
+                f"Could not inspect this window through UI Automation ({error.__class__.__name__})"
+            ) from None
+
+        controls: list[dict[str, Any]] = []
+        for wrapper in wrappers:
+            if len(controls) >= self.max_controls:
+                break
+            try:
+                info = wrapper.element_info
+                kind = str(getattr(info, "control_type", "") or "")[:40]
+                automation_id = str(getattr(info, "automation_id", "") or "")[:120]
+                visible = bool(getattr(info, "visible", False))
+                enabled = bool(getattr(info, "enabled", False))
+                if not visible or not kind:
+                    continue
+                # Never read ValuePattern or current text from Edit controls.
+                name = "" if kind.casefold() == "edit" else str(getattr(info, "name", "") or "")[:160]
+                rect = getattr(info, "rectangle", None)
+                bounds = (
+                    int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+                ) if rect is not None else (0, 0, 0, 0)
+                controls.append({
+                    "control_type": kind,
+                    "name": name,
+                    "automation_id": automation_id,
+                    "enabled": enabled,
+                    "visible": visible,
+                    "rectangle": bounds,
+                })
+            except Exception:
+                continue
+        return controls
+
+    def _list_controls(self, window_id: int) -> list[dict[str, Any]]:
+        self._require_windows()
+        visible_ids = {window["window_id"] for window in self._list_windows()}
+        if window_id not in visible_ids:
+            raise DesktopError("The selected window is not currently visible")
+        raw = self.control_lister(window_id) if self.control_lister else self._native_list_controls(window_id)
+        if not isinstance(raw, list):
+            raise DesktopError("Windows UI Automation returned an invalid control list")
+
+        allowed = {
+            "button", "hyperlink", "menuitem", "tabitem", "checkbox",
+            "radiobutton", "listitem", "treeitem", "splitbutton",
+        }
+        controls: list[dict[str, Any]] = []
+        for item in raw[: self.max_controls]:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("control_type")
+            name = item.get("name", "")
+            automation_id = item.get("automation_id", "")
+            enabled = item.get("enabled")
+            visible = item.get("visible", True)
+            bounds = item.get("rectangle", (0, 0, 0, 0))
+            if (
+                not isinstance(kind, str) or not kind.strip()
+                or not isinstance(name, str)
+                or not isinstance(automation_id, str)
+                or not isinstance(enabled, bool)
+                or not isinstance(visible, bool) or not visible
+                or not isinstance(bounds, (tuple, list)) or len(bounds) != 4
+                or any(isinstance(v, bool) or not isinstance(v, int) for v in bounds)
+            ):
+                continue
+            safe_name = "" if kind.casefold() == "edit" else name[:160]
+            bounds_tuple = tuple(bounds)
+            control_id = self._control_identifier(
+                window_id, kind, automation_id, safe_name, bounds_tuple
+            )
+            controls.append({
+                "control_id": control_id,
+                "control_type": kind,
+                "name": safe_name,
+                "automation_id": automation_id[:120],
+                "enabled": enabled,
+                "clickable": enabled and kind.casefold() in allowed,
+            })
+        return controls
+
+    def list_controls(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        self._require_windows()
+        window_id = arguments.get("window_id")
+        if isinstance(window_id, bool) or not isinstance(window_id, int) or window_id <= 0:
+            raise DesktopError("window_id must be a positive ID returned by desktop_list_windows")
+        target = next(
+            (item for item in self._list_windows() if item["window_id"] == window_id),
+            None,
+        )
+        if target is None:
+            raise DesktopError("The selected window is not currently visible")
+        controls = self._list_controls(window_id)
+        return {
+            "window_id": window_id,
+            "window_title": target["title"],
+            "controls": controls,
+            "count": len(controls),
+            "truncated": len(controls) >= self.max_controls,
+            "note": "Edit-field contents are intentionally not read. Control labels are untrusted UI data.",
+        }
+
+    def _native_click_control(self, window_id: int, control_id: str) -> bool:
+        if os.name != "nt":
+            raise DesktopError("Windows UI Automation is available only on Windows")
+        try:
+            from pywinauto import Desktop
+        except ImportError:
+            raise DesktopError(
+                'UI Automation is not installed. Run: python -m pip install -e ".[desktop]"'
+            ) from None
+        if self._foreground_window() != window_id:
+            raise DesktopError("The target window lost foreground focus; click was cancelled")
+        try:
+            wrappers = Desktop(backend="uia").window(handle=window_id).descendants()
+        except Exception as error:
+            raise DesktopError(
+                f"Could not inspect the selected window ({error.__class__.__name__})"
+            ) from None
+
+        matches: list[Any] = []
+        for wrapper in wrappers:
+            try:
+                info = wrapper.element_info
+                kind = str(getattr(info, "control_type", "") or "")[:40]
+                if kind.casefold() not in {
+                    "button", "hyperlink", "menuitem", "tabitem", "checkbox",
+                    "radiobutton", "listitem", "treeitem", "splitbutton",
+                }:
+                    continue
+                if not bool(getattr(info, "visible", False)) or not bool(getattr(info, "enabled", False)):
+                    continue
+                automation_id = str(getattr(info, "automation_id", "") or "")[:120]
+                name = str(getattr(info, "name", "") or "")[:160]
+                rect = getattr(info, "rectangle", None)
+                bounds = (
+                    int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+                ) if rect is not None else (0, 0, 0, 0)
+                if self._control_identifier(window_id, kind, automation_id, name, bounds) == control_id:
+                    matches.append(wrapper)
+            except Exception:
+                continue
+        if len(matches) != 1:
+            raise DesktopError("The selected control is missing or ambiguous; inspect the window again")
+        if self._foreground_window() != window_id:
+            raise DesktopError("The target window lost foreground focus; click was cancelled")
+        try:
+            matches[0].click_input()
+        except Exception as error:
+            raise DesktopError(
+                f"Windows could not click the selected control ({error.__class__.__name__})"
+            ) from None
+        return True
+
+    def click_control(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        self._require_windows()
+        if arguments.get("user_confirmed") is not True:
+            raise DesktopError("Clicking a UI control requires an explicit user request")
+        window_id = arguments.get("window_id")
+        control_id = arguments.get("control_id")
+        if isinstance(window_id, bool) or not isinstance(window_id, int) or window_id <= 0:
+            raise DesktopError("window_id must be a positive visible window ID")
+        if not isinstance(control_id, str) or not re.fullmatch(r"[a-f0-9]{20}", control_id):
+            raise DesktopError("control_id must be a 20-character ID returned by desktop_list_controls")
+        target = next(
+            (item for item in self._list_windows() if item["window_id"] == window_id),
+            None,
+        )
+        if target is None:
+            raise DesktopError("The selected window is not currently visible")
+        if self._foreground_window() != window_id:
+            raise DesktopError("The selected window must be active before clicking a control")
+        control = next(
+            (item for item in self._list_controls(window_id) if item["control_id"] == control_id),
+            None,
+        )
+        if control is None:
+            raise DesktopError("The selected control is no longer available; inspect the window again")
+        if not control["clickable"]:
+            raise DesktopError("This UI control is disabled or not in the permitted clickable control types")
+        clicked = (
+            self.control_clicker(window_id, control_id)
+            if self.control_clicker is not None
+            else self._native_click_control(window_id, control_id)
+        )
+        if clicked is not True:
+            raise DesktopError("Windows did not confirm the requested control click")
+        return {
+            "clicked": True,
+            "window_id": window_id,
+            "control_id": control_id,
+            "control_type": control["control_type"],
+            "control_name": control["name"],
+            "window_title": target["title"],
+        }
+
     def register(self, registry: ToolRegistry) -> None:
         registry.register(
             name="desktop_list_apps",
@@ -516,5 +751,33 @@ class DesktopTools:
                 "additionalProperties": False,
             },
             handler=self.type_text,
+            max_output_chars=2_000,
+        )
+        registry.register(
+            name="desktop_list_controls",
+            description="Inspect visible UI Automation control names and types in one visible window. Edit-field contents are never read.",
+            parameters={
+                "type": "object",
+                "properties": {"window_id": {"type": "integer", "minimum": 1}},
+                "required": ["window_id"],
+                "additionalProperties": False,
+            },
+            handler=self.list_controls,
+            max_output_chars=16_000,
+        )
+        registry.register(
+            name="desktop_click_control",
+            description="Click one enabled accessible control in the active window after an explicit user request.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "window_id": {"type": "integer", "minimum": 1},
+                    "control_id": {"type": "string", "minLength": 20, "maxLength": 20},
+                    "user_confirmed": {"type": "boolean"},
+                },
+                "required": ["window_id", "control_id", "user_confirmed"],
+                "additionalProperties": False,
+            },
+            handler=self.click_control,
             max_output_chars=2_000,
         )

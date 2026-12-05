@@ -232,3 +232,141 @@ def test_agent_does_not_open_an_app_when_user_says_not_to(tmp_path):
     assert result.content == "Я не открывал приложение."
     assert result.tool_events[0]["ok"] is False
     assert opened == []
+
+
+
+def _fake_accessible_controls():
+    return [
+        {
+            "control_type": "Button",
+            "name": "Save document",
+            "automation_id": "saveButton",
+            "enabled": True,
+            "visible": True,
+            "rectangle": (10, 10, 100, 40),
+        },
+        {
+            "control_type": "Edit",
+            "name": "private text must never leave the field",
+            "automation_id": "documentBody",
+            "enabled": True,
+            "visible": True,
+            "rectangle": (10, 50, 500, 300),
+        },
+        {
+            "control_type": "Button",
+            "name": "Disabled action",
+            "automation_id": "disabledButton",
+            "enabled": False,
+            "visible": True,
+            "rectangle": (10, 310, 100, 340),
+        },
+        {
+            "control_type": "Text",
+            "name": "Static label",
+            "automation_id": "labelText",
+            "enabled": True,
+            "visible": True,
+            "rectangle": (110, 10, 300, 40),
+        },
+        {
+            "control_type": "Button",
+            "name": "Invisible button",
+            "automation_id": "hiddenButton",
+            "enabled": True,
+            "visible": False,
+            "rectangle": (0, 0, 1, 1),
+        },
+    ]
+
+
+def test_list_controls_exposes_labels_but_never_edit_field_contents():
+    tools = DesktopTools(
+        platform_name="nt",
+        window_lister=lambda: [
+            {"window_id": 321, "title": "Editor", "process_id": 55}
+        ],
+        control_lister=lambda _window_id: _fake_accessible_controls(),
+    )
+    result = tools.list_controls({"window_id": 321})
+    serialized = json.dumps(result, ensure_ascii=False)
+
+    assert result["count"] == 4
+    assert "Save document" in serialized
+    assert "documentBody" in serialized
+    assert "private text must never leave the field" not in serialized
+    assert "Invisible button" not in serialized
+    save = next(item for item in result["controls"] if item["automation_id"] == "saveButton")
+    assert save["clickable"] is True
+    edit = next(item for item in result["controls"] if item["automation_id"] == "documentBody")
+    assert edit["name"] == ""
+    assert edit["clickable"] is False
+
+
+def test_click_control_requires_active_window_confirmation_and_enabled_target():
+    clicked = []
+    tools = DesktopTools(
+        platform_name="nt",
+        window_lister=lambda: [
+            {"window_id": 321, "title": "Editor", "process_id": 55}
+        ],
+        foreground_window_getter=lambda: 321,
+        control_lister=lambda _window_id: _fake_accessible_controls(),
+        control_clicker=lambda window_id, control_id: clicked.append((window_id, control_id)) is None,
+    )
+    controls = tools.list_controls({"window_id": 321})["controls"]
+    save = next(item for item in controls if item["automation_id"] == "saveButton")
+
+    with pytest.raises(DesktopError, match="explicit user request"):
+        tools.click_control(
+            {"window_id": 321, "control_id": save["control_id"], "user_confirmed": False}
+        )
+
+    result = tools.click_control(
+        {"window_id": 321, "control_id": save["control_id"], "user_confirmed": True}
+    )
+    assert result["clicked"] is True
+    assert clicked == [(321, save["control_id"])]
+
+    disabled = next(item for item in controls if item["automation_id"] == "disabledButton")
+    with pytest.raises(DesktopError, match="not in the permitted"):
+        tools.click_control(
+            {"window_id": 321, "control_id": disabled["control_id"], "user_confirmed": True}
+        )
+
+    static_text = next(item for item in controls if item["automation_id"] == "labelText")
+    with pytest.raises(DesktopError, match="not in the permitted"):
+        tools.click_control(
+            {"window_id": 321, "control_id": static_text["control_id"], "user_confirmed": True}
+        )
+
+
+def test_click_control_rejects_background_window_and_stale_id():
+    tools = DesktopTools(
+        platform_name="nt",
+        window_lister=lambda: [
+            {"window_id": 321, "title": "Editor", "process_id": 55}
+        ],
+        foreground_window_getter=lambda: 999,
+        control_lister=lambda _window_id: _fake_accessible_controls(),
+        control_clicker=lambda _window_id, _control_id: True,
+    )
+    control = tools.list_controls({"window_id": 321})["controls"][0]
+    with pytest.raises(DesktopError, match="must be active"):
+        tools.click_control(
+            {"window_id": 321, "control_id": control["control_id"], "user_confirmed": True}
+        )
+
+    active = DesktopTools(
+        platform_name="nt",
+        window_lister=lambda: [
+            {"window_id": 321, "title": "Editor", "process_id": 55}
+        ],
+        foreground_window_getter=lambda: 321,
+        control_lister=lambda _window_id: _fake_accessible_controls(),
+        control_clicker=lambda _window_id, _control_id: True,
+    )
+    with pytest.raises(DesktopError, match="no longer available"):
+        active.click_control(
+            {"window_id": 321, "control_id": "0" * 20, "user_confirmed": True}
+        )
