@@ -5,7 +5,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, deterministic CC0 curriculum generator, read-only dataset auditor, offline benchmark, local tools, SQLite FTS5 knowledge retrieval, local REST API and Python console.
+- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, deterministic CC0 curriculum generator, read-only dataset auditor, offline benchmark, local tools, SQLite FTS5 knowledge retrieval, local REST API, Python console and Tkinter desktop UI.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
@@ -42,8 +42,12 @@ Start the local API with that index:
 
     python -m brain.server --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite
 
-In another terminal:
+In another terminal, run the Python console:
 
     python -m brain.console --url http://127.0.0.1:8765
 
-The console connects only to localhost, keeps conversation context, prints the producing engine and lists local sources. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
+Or start the Windows desktop chat window:
+
+    python -m brain.desktop --url http://127.0.0.1:8765
+
+The desktop UI uses Tkinter from the standard Python installation. Both clients connect only to localhost, keep conversation context, print the producing engine and list local sources. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
