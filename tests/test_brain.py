@@ -412,9 +412,9 @@ def test_format_messages_uses_native_qwen_chatml_when_tokenizer_is_supplied() ->
         QwenTokenizer(),
     )
     assert formatted == (
-        "<|im_start|>system\\nFollow the rules.<|im_end|>\\n"
-        "<|im_start|>user\\nHello.<|im_end|>\\n"
-        "<|im_start|>assistant\\nHi.<|im_end|>\\n"
-        "<|im_start|>user\\nSecond question.<|im_end|>\\n"
-        "<|im_start|>assistant\\n"
+        "<|im_start|>system\nFollow the rules.<|im_end|>\n"
+        "<|im_start|>user\nHello.<|im_end|>\n"
+        "<|im_start|>assistant\nHi.<|im_end|>\n"
+        "<|im_start|>user\nSecond question.<|im_end|>\n"
+        "<|im_start|>assistant\n"
     )
