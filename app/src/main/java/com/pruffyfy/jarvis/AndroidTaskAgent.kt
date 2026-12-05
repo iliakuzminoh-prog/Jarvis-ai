@@ -177,6 +177,10 @@ internal class AndroidTaskAgent(
             DeviceNavigationAction.RECENTS -> "Открыть последние приложения"
             DeviceNavigationAction.NOTIFICATIONS -> "Открыть уведомления"
             DeviceNavigationAction.QUICK_SETTINGS -> "Открыть быстрые настройки"
+            DeviceNavigationAction.LOCK_SCREEN -> "Заблокировать экран"
+            DeviceNavigationAction.POWER_DIALOG -> "Открыть системное меню питания"
+            DeviceNavigationAction.TAKE_SCREENSHOT -> "Создать снимок экрана средствами Android"
+            DeviceNavigationAction.SPLIT_SCREEN -> "Включить разделённый экран, если он поддерживается"
         }
         is MobileCommand.OpenSystemSettings -> when (command.page) {
             DeviceSettingsPage.WIFI -> "Открыть настройки Wi-Fi"
