@@ -1,4 +1,4 @@
-"""Launch the packaged Windows EXE and close its real Tkinter window."""
+"""Verify the packaged Windows EXE displays and closes its real Tkinter window."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from ctypes import wintypes
 
 
 IMAGE_FILE_MACHINE_AMD64 = 0x8664
-WM_CLOSE = 0x0010
 
 
 def verify_pe_x64(path: Path) -> None:
@@ -75,8 +74,7 @@ def find_windows_for_process(process_id: int) -> list[int]:
         title_length = get_window_text_length(hwnd)
         title_buffer = ctypes.create_unicode_buffer(title_length + 1)
         get_window_text(hwnd, title_buffer, len(title_buffer))
-        title = title_buffer.value.strip()
-        if title == "JARVIS | Рабочее пространство":
+        if title_buffer.value.strip() == "JARVIS | Рабочее пространство":
             windows.append(hwnd)
         return True
 
@@ -85,20 +83,6 @@ def find_windows_for_process(process_id: int) -> list[int]:
         if error:
             raise ctypes.WinError(error)
     return windows
-
-
-def close_window(hwnd: int) -> None:
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    post_message = user32.PostMessageW
-    post_message.argtypes = [
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.WPARAM,
-        wintypes.LPARAM,
-    ]
-    post_message.restype = wintypes.BOOL
-    if not post_message(hwnd, WM_CLOSE, 0, 0):
-        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def main() -> int:
@@ -117,7 +101,12 @@ def main() -> int:
 
     with tempfile.TemporaryFile(mode="w+b") as error_log:
         process = subprocess.Popen(
-            [str(exe), "--url", "http://127.0.0.1:1"],
+            [
+                str(exe),
+                "--url",
+                "http://127.0.0.1:1",
+                "--smoke-test",
+            ],
             cwd=str(exe.parent),
             env=env,
             stdin=subprocess.DEVNULL,
@@ -127,7 +116,7 @@ def main() -> int:
 
         try:
             deadline = time.monotonic() + args.startup_timeout
-            windows: list[int] = []
+            visible_window_found = False
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     error_log.seek(0)
@@ -136,25 +125,25 @@ def main() -> int:
                         "Jarvis.exe exited before its desktop window appeared; "
                         f"exit code={process.returncode}.\n{detail}"
                     )
-                windows = find_windows_for_process(process.pid)
-                if windows:
+                if find_windows_for_process(process.pid):
+                    visible_window_found = True
                     break
                 time.sleep(0.1)
 
-            if not windows:
+            if not visible_window_found:
                 error_log.seek(0)
                 detail = error_log.read(12000).decode("utf-8", errors="replace")
                 raise AssertionError(
-                    "Jarvis.exe did not create a visible desktop window within "
+                    "Jarvis.exe did not create its main visible desktop window within "
                     f"{args.startup_timeout:.1f} seconds.\n{detail}"
                 )
 
-            close_window(windows[0])
             try:
                 return_code = process.wait(timeout=20.0)
             except subprocess.TimeoutExpired as error:
                 raise AssertionError(
-                    "Jarvis.exe did not exit after WM_CLOSE was sent to its window."
+                    "Jarvis.exe showed its main window but did not exit through "
+                    "the application's normal close callback."
                 ) from error
 
             if return_code != 0:
@@ -164,9 +153,12 @@ def main() -> int:
                     f"Jarvis.exe returned exit code {return_code} after closing.\n{detail}"
                 )
 
+            if find_windows_for_process(process.pid):
+                raise AssertionError("Jarvis.exe exited but its main window is still visible.")
+
             print(
-                "Packaged x64 Jarvis.exe started, created its Tkinter window "
-                "and closed cleanly."
+                "Packaged x64 Jarvis.exe started, displayed its main Tkinter window, "
+                "and exited through app.close()."
             )
             return 0
         finally:

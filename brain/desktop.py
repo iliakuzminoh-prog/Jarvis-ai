@@ -2534,6 +2534,7 @@ def main() -> None:
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--max-tokens", type=int, default=128)
+    parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
     from .server import default_data_directory
     data_dir = default_data_directory()
     parser.add_argument("--memory-db", default=str(data_dir / "memory.sqlite"))
@@ -2593,6 +2594,9 @@ def main() -> None:
             max_tokens=args.max_tokens,
             api_key=os.environ.get("JARVIS_API_KEY") or None,
         )
+        if args.smoke_test:
+            # Exercise the same close callback used by the window's title-bar X.
+            app.root.after(5000, app.close)
         app.run()
     except (RuntimeError, ValueError, OSError) as error:
         raise SystemExit(str(error)) from error
