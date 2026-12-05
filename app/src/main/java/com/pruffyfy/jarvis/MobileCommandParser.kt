@@ -1,0 +1,164 @@
+package com.pruffyfy.jarvis
+
+/**
+ * Deterministic Android commands that can be handled on the phone without a model connection.
+ *
+ * The parser deliberately recognizes a small, explicit command vocabulary. Unknown requests
+ * continue through the normal assistant path instead of being guessed as phone actions.
+ */
+internal sealed class MobileCommand {
+    data class SetTimer(val seconds: Int) : MobileCommand()
+    data class SetAlarm(val hour: Int, val minute: Int) : MobileCommand()
+    data class DialNumber(val number: String) : MobileCommand()
+    data class SearchWeb(val query: String) : MobileCommand()
+    data class OpenWebsite(val address: String) : MobileCommand()
+    data class OpenApplication(val name: String) : MobileCommand()
+    object BatteryStatus : MobileCommand()
+}
+
+internal object MobileCommandParser {
+    private val russianTimer = Regex(
+        "^(?:поставь\\s+)?таймер\\s+(?:на|через)\\s+(\\d{1,4})\\s*" +
+            "(секунд(?:у|ы)?|сек|минут(?:у|ы)?|мин|час(?:а|ов)?|ч)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val englishTimer = Regex(
+        "^set\\s+(?:a\\s+)?timer\\s+(?:for|in)\\s+(\\d{1,4})\\s*" +
+            "(seconds?|secs?|minutes?|mins?|hours?|hrs?)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val russianAlarm = Regex(
+        "^(?:(?:поставь|установи)\\s+)?будильник\\s+(?:на|в)\\s+" +
+            "(\\d{1,2})(?::(\\d{2}))?\\s*(утра|вечера)?$",
+        RegexOption.IGNORE_CASE
+    )
+    private val englishAlarm = Regex(
+        "^(?:set\\s+)?alarm\\s+(?:for|at)\\s+" +
+            "(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?$",
+        RegexOption.IGNORE_CASE
+    )
+    private val dialNumber = Regex(
+        "^(?:позвони|набери|call|dial)\\s+([0-9+().,\\-\\s]{3,30})$",
+        RegexOption.IGNORE_CASE
+    )
+    private val russianSearch = Regex(
+        "^(?:найди(?:\\s+в\\s+интернете)?|поищи(?:\\s+в\\s+интернете)?|" +
+            "поиск(?:\\s+в\\s+интернете)?)\\s+(.+)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val englishSearch = Regex(
+        "^search(?:\\s+the\\s+web)?\\s+for\\s+(.+)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val openCommand = Regex(
+        "^(?:открой(?:\\s+приложение)?|запусти(?:\\s+приложение)?|" +
+            "open(?:\\s+app)?)\\s+(.+)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val batteryCommand = Regex(
+        "^(?:покажи\\s+)?(?:заряд(?:\\s+батареи)?|уровень\\s+батареи|" +
+            "сколько\\s+заряда|battery(?:\\s+status|\\s+level)?)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val domainLike = Regex(
+        "^(?:https?://)?(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+" +
+            "(?::[0-9]{1,5})?(?:/[^\\s]*)?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun parse(input: String): MobileCommand? {
+        val text = input.trim()
+            .replace(Regex("\\s+"), " ")
+            .trimEnd('.', '!', '?', ' ')
+        if (text.isBlank()) return null
+
+        russianTimer.matchEntire(text)?.let { return parseTimer(it.groupValues[1], it.groupValues[2]) }
+        englishTimer.matchEntire(text)?.let { return parseTimer(it.groupValues[1], it.groupValues[2]) }
+
+        russianAlarm.matchEntire(text)?.let {
+            return parseAlarm(it.groupValues[1], it.groupValues[2], it.groupValues[3])
+        }
+        englishAlarm.matchEntire(text)?.let {
+            return parseAlarm(it.groupValues[1], it.groupValues[2], it.groupValues[3])
+        }
+
+        dialNumber.matchEntire(text)?.let { match ->
+            val raw = match.groupValues[1].trim()
+            val compact = raw.filter { it.isDigit() || it == '+' }
+            val digitCount = compact.count(Char::isDigit)
+            val plusIsValid = compact.count { it == '+' } <= 1 &&
+                (!compact.contains('+') || compact.startsWith('+'))
+            if (digitCount in 3..20 && plusIsValid) {
+                return MobileCommand.DialNumber(compact)
+            }
+        }
+
+        russianSearch.matchEntire(text)?.let {
+            return safeSearch(it.groupValues[1])
+        }
+        englishSearch.matchEntire(text)?.let {
+            return safeSearch(it.groupValues[1])
+        }
+
+        openCommand.matchEntire(text)?.let { match ->
+            val target = match.groupValues[1].trim().trimEnd('.', ',', ';')
+            if (target.isBlank()) return null
+            if (domainLike.matches(target)) return MobileCommand.OpenWebsite(target)
+            if (target.length <= MAX_APP_QUERY_LENGTH) {
+                return MobileCommand.OpenApplication(target)
+            }
+            return null
+        }
+
+        if (batteryCommand.matches(text)) return MobileCommand.BatteryStatus
+        return null
+    }
+
+    private fun parseTimer(amountText: String, unitText: String): MobileCommand? {
+        val amount = amountText.toIntOrNull() ?: return null
+        val unit = unitText.lowercase()
+        val multiplier = when {
+            unit.startsWith("сек") || unit.startsWith("sec") -> 1
+            unit.startsWith("мин") || unit.startsWith("min") -> 60
+            unit.startsWith("ч") || unit.startsWith("hour") || unit.startsWith("hr") -> 3_600
+            else -> return null
+        }
+        val seconds = amount.toLong() * multiplier
+        if (seconds !in 1L..MAX_TIMER_SECONDS) return null
+        return MobileCommand.SetTimer(seconds.toInt())
+    }
+
+    private fun parseAlarm(
+        hourText: String,
+        minuteText: String,
+        periodText: String
+    ): MobileCommand? {
+        var hour = hourText.toIntOrNull() ?: return null
+        val minute = minuteText.ifBlank { "0" }.toIntOrNull() ?: return null
+        if (minute !in 0..59) return null
+
+        when (periodText.lowercase()) {
+            "вечера", "pm" -> {
+                if (hour !in 1..12) return null
+                if (hour < 12) hour += 12
+            }
+            "утра", "am" -> {
+                if (hour !in 1..12) return null
+                if (hour == 12) hour = 0
+            }
+            else -> if (hour !in 0..23) return null
+        }
+
+        return MobileCommand.SetAlarm(hour, minute)
+    }
+
+    private fun safeSearch(rawQuery: String): MobileCommand? {
+        val query = rawQuery.trim()
+        if (query.isBlank() || query.length > MAX_SEARCH_LENGTH) return null
+        return MobileCommand.SearchWeb(query)
+    }
+
+    private const val MAX_TIMER_SECONDS = 86_400L
+    private const val MAX_APP_QUERY_LENGTH = 80
+    private const val MAX_SEARCH_LENGTH = 500
+}
