@@ -12,6 +12,7 @@ import pytest
 
 from brain.console import send_chat, validate_local_api_url
 from brain.knowledge import build_index
+from brain.research import ResearchService, SearchResult
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -94,6 +95,7 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     status, spec = _request(local_api + "/api/v1/openapi.json")
     assert status == 200
     assert spec["info"]["title"] == "Jarvis Local API"
+    assert "use_web_research" in spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]
     assert "/api/v1/ask" in spec["paths"]
@@ -227,6 +229,26 @@ def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None
             payload={"prompt": "test"},
         )
     assert unknown.value.code == 404
+
+
+def test_live_research_is_opt_in_and_disabled_by_default(local_api: str) -> None:
+    status, health = _request(local_api + "/api/v1/health")
+    assert status == 200
+    assert health["web_research_enabled"] is False
+    assert health["web_research_providers"] == []
+
+    with pytest.raises(HTTPError) as unavailable:
+        _request(
+            local_api + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Find recent public information",
+                "use_web_research": True,
+            },
+        )
+    assert unavailable.value.code == 503
+    error = json.loads(unavailable.value.read().decode("utf-8"))
+    assert error["error"]["type"] == "web_research_unavailable"
 
 
 def test_knowledge_routes_report_missing_local_index(local_api: str) -> None:
@@ -366,11 +388,25 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
     )
     knowledge_path = tmp_path / "knowledge.sqlite"
     build_index([source_path], knowledge_path)
+    class FixtureResearchProvider:
+        name = "fixture-web"
+
+        def search(self, query: str, *, limit: int):
+            return [
+                SearchResult(
+                    provider=self.name,
+                    title="Fixture source about the future match",
+                    url="https://example.org/fixture-match",
+                    snippet="A deterministic test excerpt. It is not a real-world claim.",
+                )
+            ][:limit]
+
     runtime = JarvisRuntime(
         checkpoint_path,
         tokenizer_path,
         device="cpu",
         knowledge_index_path=knowledge_path,
+        research_service=ResearchService([FixtureResearchProvider()]),
     )
     server = create_server(runtime, host="127.0.0.1", port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -479,6 +515,23 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         assert unknown["knowledge_reason"] == "no_matching_passages"
         assert "не найдено достаточно подтверждений" in unknown["message"]["content"].lower()
         assert unknown["sources"] == []
+
+        _, researched = _request(
+            base_url + "/api/v1/ask",
+            method="POST",
+            payload={
+                "question": "Кто выиграет футбольный матч завтра?",
+                "max_tokens": 2,
+                "use_web_research": True,
+            },
+        )
+        assert researched["engine"] == "web_research+transformer"
+        assert researched["knowledge_found"] is False
+        assert researched["supporting_source_count"] == 1
+        assert researched["sources"][0]["source"] == "fixture-web"
+        assert researched["sources"][0]["source_url"] == "https://example.org/fixture-match"
+        assert researched["sources"][0]["published_at"] is None
+        assert researched["sources"][0]["revised_at"] is None
 
         _, explicit_fallback = _request(
             base_url + "/api/v1/ask",
