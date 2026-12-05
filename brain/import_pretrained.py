@@ -318,7 +318,15 @@ def import_model(
             f"Output directory is not empty: {output}. Choose a new directory; "
             "the importer will not overwrite existing model files."
         )
-    output.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        output.rmdir()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    staging = output.with_name(output.name + ".tmp-import")
+    if staging.exists():
+        raise FileExistsError(
+            f"Import staging directory already exists: {staging}. "
+            "Inspect it before removing it manually."
+        )
 
     snapshot_path = Path(
         snapshot_download(
@@ -337,7 +345,6 @@ def import_model(
             ],
         )
     )
-
     config_path = snapshot_path / "config.json"
     if not config_path.is_file():
         raise FileNotFoundError("Downloaded model snapshot has no config.json")
@@ -346,87 +353,97 @@ def import_model(
         source_config, context_length=context_length
     )
 
-    for filename in TOKENIZER_FILES[:2]:
-        source_file = snapshot_path / filename
-        if not source_file.is_file():
-            raise FileNotFoundError(f"Downloaded model snapshot has no {filename}")
-        shutil.copy2(source_file, output / filename)
-
-    from .tokenizer import JarvisTokenizer
-
-    tokenizer = JarvisTokenizer(output / "tokenizer.json")
-    if tokenizer.chat_style != "qwen2":
-        raise ValueError("Downloaded tokenizer does not expose the expected Qwen2 ChatML markers")
-    if tokenizer.vocab_size != model_config.vocab_size:
-        raise ValueError(
-            f"Tokenizer vocabulary ({tokenizer.vocab_size}) does not match "
-            f"model config ({model_config.vocab_size})"
-        )
-
-    for filename in TOKENIZER_FILES[2:]:
-        source_file = snapshot_path / filename
-        if source_file.is_file():
-            shutil.copy2(source_file, output / filename)
-    license_source = snapshot_path / "LICENSE"
-    if license_source.is_file():
-        shutil.copy2(license_source, output / "LICENSE")
-
     source_state = _load_safe_weights(snapshot_path)
     model_state, tensor_summary = convert_qwen2_state_dict(source_state, model_config)
     del source_state
 
-    checkpoint_path = output / "jarvis-pretrained.pt"
-    provenance = {
-        "source_model_id": model_id,
-        "source_revision": revision,
-        "license": "Apache-2.0",
-        "model_card_url": f"https://huggingface.co/{model_id}",
-        "source_config_sha256": sha256_file(config_path),
-        "importer": "brain.import_pretrained",
-        "import_method": "explicit_qwen2_to_jarvis_tensor_mapping",
-    }
-    checkpoint = {
-        "format_version": 2,
-        "training_stage": "pretrained_import",
-        "config": model_config.to_dict(),
-        "model_state": model_state,
-        "tokenizer_path": str((output / "tokenizer.json").resolve()),
-        "tokenizer_sha256": sha256_file(output / "tokenizer.json"),
-        "model_provenance": provenance,
-        "import_summary": tensor_summary,
-    }
-    atomic_save(checkpoint, checkpoint_path)
-
-    summary = {
-        "status": "imported",
-        "checkpoint": str(checkpoint_path),
-        "tokenizer": str(output / "tokenizer.json"),
-        "model_id": model_id,
-        "revision": revision,
-        "license": "Apache-2.0",
-        "parameters": tensor_summary["parameters"],
-        "vocab_size": model_config.vocab_size,
-        "context_length": model_config.context_length,
-        "dtype": "float32",
-        "checkpoint_sha256": sha256_file(checkpoint_path),
-        "tokenizer_sha256": sha256_file(output / "tokenizer.json"),
-        "source_config_sha256": provenance["source_config_sha256"],
-        "tensor_mapping": tensor_summary,
-        "note": (
-            "This is a genuine pretrained Qwen checkpoint imported into Jarvis. "
-            "It is not a Jarvis model pretrained from scratch."
-        ),
-    }
-    temporary_summary = output / "import_summary.json.tmp"
+    staging.mkdir(parents=False, exist_ok=False)
     try:
-        temporary_summary.write_text(
-            json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-        temporary_summary.replace(output / "import_summary.json")
-    finally:
-        temporary_summary.unlink(missing_ok=True)
-    return checkpoint_path
+        for filename in TOKENIZER_FILES[:2]:
+            source_file = snapshot_path / filename
+            if not source_file.is_file():
+                raise FileNotFoundError(f"Downloaded model snapshot has no {filename}")
+            shutil.copy2(source_file, staging / filename)
+
+        from .tokenizer import JarvisTokenizer
+
+        tokenizer = JarvisTokenizer(staging / "tokenizer.json")
+        if tokenizer.chat_style != "qwen2":
+            raise ValueError(
+                "Downloaded tokenizer does not expose the expected Qwen2 ChatML markers"
+            )
+        if tokenizer.vocab_size != model_config.vocab_size:
+            raise ValueError(
+                f"Tokenizer vocabulary ({tokenizer.vocab_size}) does not match "
+                f"model config ({model_config.vocab_size})"
+            )
+
+        for filename in TOKENIZER_FILES[2:]:
+            source_file = snapshot_path / filename
+            if source_file.is_file():
+                shutil.copy2(source_file, staging / filename)
+        license_source = snapshot_path / "LICENSE"
+        if license_source.is_file():
+            shutil.copy2(license_source, staging / "LICENSE")
+
+        checkpoint_path = staging / "jarvis-pretrained.pt"
+        provenance = {
+            "source_model_id": model_id,
+            "source_revision": revision,
+            "license": "Apache-2.0",
+            "model_card_url": f"https://huggingface.co/{model_id}",
+            "source_config_sha256": sha256_file(config_path),
+            "importer": "brain.import_pretrained",
+            "import_method": "explicit_qwen2_to_jarvis_tensor_mapping",
+        }
+        checkpoint = {
+            "format_version": 2,
+            "training_stage": "pretrained_import",
+            "config": model_config.to_dict(),
+            "model_state": model_state,
+            "tokenizer_path": str((output / "tokenizer.json").resolve()),
+            "tokenizer_sha256": sha256_file(staging / "tokenizer.json"),
+            "model_provenance": provenance,
+            "import_summary": tensor_summary,
+        }
+        atomic_save(checkpoint, checkpoint_path)
+
+        summary = {
+            "status": "imported",
+            "checkpoint": str(output / checkpoint_path.name),
+            "tokenizer": str(output / "tokenizer.json"),
+            "model_id": model_id,
+            "revision": revision,
+            "license": "Apache-2.0",
+            "parameters": tensor_summary["parameters"],
+            "vocab_size": model_config.vocab_size,
+            "context_length": model_config.context_length,
+            "dtype": "float32",
+            "checkpoint_sha256": sha256_file(checkpoint_path),
+            "tokenizer_sha256": sha256_file(staging / "tokenizer.json"),
+            "source_config_sha256": provenance["source_config_sha256"],
+            "tensor_mapping": tensor_summary,
+            "note": (
+                "This is a genuine pretrained Qwen checkpoint imported into Jarvis. "
+                "It is not a Jarvis model pretrained from scratch."
+            ),
+        }
+        temporary_summary = staging / "import_summary.json.tmp"
+        try:
+            temporary_summary.write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+            temporary_summary.replace(staging / "import_summary.json")
+        finally:
+            temporary_summary.unlink(missing_ok=True)
+
+        staging.replace(output)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    return output / "jarvis-pretrained.pt"
 
 
 def build_parser() -> argparse.ArgumentParser:
