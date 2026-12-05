@@ -22,7 +22,7 @@ The corpus pipeline can import Russian and English Wikimedia `pages-articles` XM
 ## Data and security
 
 - Never commit API keys, personal data, private conversations, unlicensed text, datasets, or model checkpoints.
-- Gemini/teacher models are used only by the offline data-generation or optional evaluation tools. Jarvis inference generates from the checkpoint loaded by brain.server.
+- An optional synthetic-data generator can use a separate teacher/judge provider, but it is not part of Jarvis inference or the strict offline workflow. The local API itself runs from Jarvis checkpoint weights and does not call hosted models.
 - Remote inference must be exposed through HTTPS with a strong API key. The built-in inference server speaks HTTP and does not terminate TLS.
 - The Android application does not modify Android system files or device settings.
 
