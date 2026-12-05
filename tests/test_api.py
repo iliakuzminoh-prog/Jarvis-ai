@@ -464,16 +464,20 @@ def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
             ("Сколько часов в двух днях?", "48", "local_unit_converter"),
         ]
         for question, expected, engine in questions:
-            response = send_chat(
-                base_url,
-                [{"role": "user", "content": question}],
-                max_tokens=16,
-                temperature=0.7,
-                top_k=1,
+            _, response = _request(
+                base_url + "/api/v1/ask",
+                method="POST",
+                payload={
+                    "question": question,
+                    "max_tokens": 16,
+                    "temperature": 0.7,
+                    "top_k": 1,
+                },
             )
             assert response["message"]["content"] == expected
             assert response["engine"] == engine
             assert response["model"] == "jarvis-own-checkpoint"
+            assert response["knowledge_available"] is False
             assert response["usage"]["prompt_tokens"] > 0
 
         # Conversation history must not make an older tool result override
