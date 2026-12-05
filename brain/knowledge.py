@@ -379,6 +379,7 @@ class LocalKnowledgeIndex:
             rows = db.execute(
                 """
                 SELECT
+                    documents.id,
                     documents.source,
                     documents.source_id,
                     documents.title,
@@ -401,12 +402,16 @@ class LocalKnowledgeIndex:
             ).fetchall()
 
         results: list[dict[str, Any]] = []
+        seen_document_ids: set[int] = set()
         query_terms = set(terms)
         for row in rows:
             (
-                source, source_id, title, source_url, history_url, attribution,
+                document_id, source, source_id, title, source_url, history_url, attribution,
                 license_name, license_url, language, content, relevance,
             ) = row
+            if int(document_id) in seen_document_ids:
+                continue
+            seen_document_ids.add(int(document_id))
             content_terms = set(_tokens(f"{title} {content}"))
             matched = sorted(query_terms & content_terms)
             coverage = len(matched) / len(query_terms)
@@ -415,6 +420,7 @@ class LocalKnowledgeIndex:
             confidence = min(1.0, coverage + 0.15 * title_coverage)
             results.append(
                 {
+                    "document_id": int(document_id),
                     "title": title,
                     "text": content,
                     "source": source,
@@ -452,8 +458,19 @@ class LocalKnowledgeIndex:
         if not 0.1 <= float(min_confidence) <= 1.0:
             raise ValueError("min_confidence must be between 0.1 and 1.0")
 
+        query_terms = set(_tokens(query)) if isinstance(query, str) else set()
         results = self.search(query, limit=3)
         best = results[0] if results else None
+        if len(query_terms) < 2:
+            return {
+                "found": False,
+                "answer": None,
+                "confidence": best["confidence"] if best else 0.0,
+                "sources": results,
+                "supporting_source_count": 0,
+                "policy": "insufficient_local_evidence",
+                "reason": "query_too_short",
+            }
         found = best is not None and best["confidence"] >= float(min_confidence)
         if not found:
             return {
@@ -461,7 +478,9 @@ class LocalKnowledgeIndex:
                 "answer": None,
                 "confidence": best["confidence"] if best else 0.0,
                 "sources": results,
+                "supporting_source_count": 0,
                 "policy": "insufficient_local_evidence",
+                "reason": "no_matching_passages" if best is None else "low_lexical_overlap",
             }
 
         sources = [
@@ -481,7 +500,9 @@ class LocalKnowledgeIndex:
             "answer": best["text"],
             "confidence": best["confidence"],
             "sources": sources,
+            "supporting_source_count": len(sources),
             "policy": "extractive_local_evidence",
+            "reason": "local_source_passage_found",
         }
 
 
