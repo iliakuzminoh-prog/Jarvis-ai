@@ -138,14 +138,19 @@ def run_console(
         answer = result["message"]["content"]
         history.append({"role": "assistant", "content": answer})
         usage = result.get("usage", {})
+        engine = result.get("engine", "transformer")
+        if engine == "transformer":
+            engine_label = "локальный Transformer"
+        else:
+            engine_label = f"локальный инструмент: {engine}"
         print(f"Jarvis: {answer}")
         if isinstance(usage, dict):
             print(
-                f"[локальная модель | токенов запроса: {usage.get('prompt_tokens', '?')} | "
+                f"[источник: {engine_label} | токенов запроса: {usage.get('prompt_tokens', '?')} | "
                 f"токенов ответа: {usage.get('completion_tokens', '?')}]\n"
             )
         else:
-            print()
+            print(f"[источник: {engine_label}]\n")
 
 
 def main() -> None:
