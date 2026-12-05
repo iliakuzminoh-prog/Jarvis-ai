@@ -74,6 +74,10 @@ def test_division_by_zero_returns_a_clear_local_answer() -> None:
 
 
 def test_only_the_latest_user_message_is_used() -> None:
+    uppercase_role = run_local_tool([{"role": " USER ", "content": "19 + 23"}])
+    assert uppercase_role is not None
+    assert uppercase_role.answer == "42"
+
     result = run_local_tool(
         [
             {"role": "user", "content": "19 + 23"},
