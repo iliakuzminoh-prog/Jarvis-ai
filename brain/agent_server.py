@@ -1,7 +1,7 @@
-"""HTTP endpoint for the Jarvis tool-using agent.
+"""Local HTTP endpoint for Jarvis's own checkpoint-backed tool-using agent.
 
-The configured foundation model must support OpenAI-compatible function/tool calls.
-Provider credentials stay on this server and are never sent to the Android client.
+The request/response shape is OpenAI-compatible for the Android transport only.
+Model inference and tool-call selection run locally using Jarvis checkpoint weights.
 """
 from __future__ import annotations
 
@@ -15,14 +15,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .agent import Agent, AgentConfig, AgentError, ToolRegistry
-from .providers import OpenAICompatibleProvider, ProviderError
-from .workspace import WorkspaceTools
-from .web_search import BraveContextSearch
-from .artifacts import SpreadsheetTools
-from .document_artifacts import DocumentTools
+from .agent import Agent, AgentConfig, AgentError, ChatProvider, ToolRegistry
 from .build_runner import ContainerBuildTools
-from .image_generation import build_image_tool
+from .document_artifacts import DocumentTools
+from .local_provider import LocalJarvisToolProvider, LocalProviderError
+from .server import JarvisRuntime
+from .workspace import WorkspaceTools
+from .artifacts import SpreadsheetTools
 
 
 class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
@@ -65,6 +64,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                 "max_steps": self.agent.config.max_steps,
                 "max_tool_calls": self.agent.config.max_tool_calls,
                 "max_calls_per_tool": self.agent.config.max_calls_per_tool,
+                "inference": "local-checkpoint",
             },
         )
 
@@ -107,6 +107,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                     ],
                     "jarvis_agent": {
                         "usage_available": False,
+                        "inference": "local-checkpoint",
                         "steps": result.steps,
                         "tool_calls": result.tool_calls,
                         "stop_reason": result.stop_reason,
@@ -119,13 +120,13 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                 400,
                 {"error": {"message": str(error)[:1_000], "type": "invalid_request_error"}},
             )
-        except ProviderError as error:
+        except LocalProviderError as error:
             self.send_json(
-                502,
-                {"error": {"message": str(error)[:500], "type": "model_provider_error"}},
+                500,
+                {"error": {"message": str(error)[:500], "type": "local_model_error"}},
             )
         except Exception:
-            # Do not expose stack traces, local paths, provider URLs or secrets.
+            # Do not expose stack traces, local paths, or private file contents.
             self.send_json(
                 500,
                 {"error": {"message": "Internal Jarvis agent error", "type": "server_error"}},
@@ -134,31 +135,36 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
 
 def build_agent(
     *,
-    base_url: str,
-    model_name: str,
-    provider_api_key: str | None,
     workspace: str | Path,
+    checkpoint_path: str | Path | None = None,
+    tokenizer_path: str | Path | None = None,
     max_steps: int = 8,
     max_tool_calls: int = 12,
-    brave_api_key: str | None = None,
+    provider: ChatProvider | None = None,
 ) -> Agent:
-    provider = OpenAICompatibleProvider(
-        base_url=base_url,
-        model=model_name,
-        api_key=provider_api_key,
-    )
+    """Build the agent. Production inference is always local; provider injection is for tests."""
+    if provider is None:
+        checkpoint = Path(
+            checkpoint_path or os.environ.get("JARVIS_CHECKPOINT", "")
+        ).expanduser()
+        tokenizer = Path(
+            tokenizer_path or os.environ.get("JARVIS_TOKENIZER", "")
+        ).expanduser()
+        if not str(checkpoint) or not str(tokenizer):
+            raise ValueError(
+                "Set JARVIS_CHECKPOINT and JARVIS_TOKENIZER to local trained model files"
+            )
+        if not checkpoint.is_file() or not tokenizer.is_file():
+            raise FileNotFoundError("Jarvis checkpoint or tokenizer file does not exist")
+        runtime = JarvisRuntime(checkpoint, tokenizer)
+        provider = LocalJarvisToolProvider(runtime)
+
     registry = ToolRegistry()
     workspace_tools = WorkspaceTools(workspace)
     workspace_tools.register(registry)
     SpreadsheetTools(workspace_tools).register(registry)
     DocumentTools(workspace_tools).register(registry)
     ContainerBuildTools(workspace_tools).register(registry)
-    image_tools = build_image_tool(workspace_tools)
-    if image_tools is not None:
-        image_tools.register(registry)
-    search_key = brave_api_key or os.environ.get("BRAVE_SEARCH_API_KEY", "")
-    if search_key.strip():
-        BraveContextSearch(search_key).register(registry)
     return Agent(
         provider,
         registry,
@@ -167,21 +173,23 @@ def build_agent(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Jarvis's bounded tool-using agent API")
+    parser = argparse.ArgumentParser(description="Run Jarvis's local checkpoint-backed agent")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--workspace", default="./jarvis-workspace")
+    parser.add_argument("--checkpoint", default=None)
+    parser.add_argument("--tokenizer", default=None)
     parser.add_argument("--max-steps", type=int, default=8)
     parser.add_argument("--max-tool-calls", type=int, default=12)
     args = parser.parse_args()
     if not 1 <= args.port <= 65_535:
         raise SystemExit("port must be between 1 and 65535")
 
-    base_url = os.environ.get("JARVIS_MODEL_BASE_URL", "").strip()
-    model_name = os.environ.get("JARVIS_MODEL_NAME", "").strip()
-    if not base_url or not model_name:
+    checkpoint_path = args.checkpoint or os.environ.get("JARVIS_CHECKPOINT", "")
+    tokenizer_path = args.tokenizer or os.environ.get("JARVIS_TOKENIZER", "")
+    if not checkpoint_path or not tokenizer_path:
         raise SystemExit(
-            "Set JARVIS_MODEL_BASE_URL and JARVIS_MODEL_NAME to a function-calling model endpoint"
+            "Set JARVIS_CHECKPOINT and JARVIS_TOKENIZER to local trained model files"
         )
 
     api_key = os.environ.get("JARVIS_API_KEY", "").strip()
@@ -194,16 +202,16 @@ def main() -> None:
 
     try:
         agent = build_agent(
-            base_url=base_url,
-            model_name=model_name,
-            provider_api_key=os.environ.get("JARVIS_MODEL_API_KEY"),
+            checkpoint_path=checkpoint_path,
+            tokenizer_path=tokenizer_path,
             workspace=args.workspace,
             max_steps=args.max_steps,
             max_tool_calls=args.max_tool_calls,
         )
-    except ValueError as error:
+    except (ValueError, FileNotFoundError) as error:
         raise SystemExit(str(error)) from None
 
+    model_name = getattr(agent.provider, "model_name", "jarvis-local-checkpoint")
     handler = type(
         "ConfiguredJarvisAgentHandler",
         (JarvisAgentRequestHandler,),
@@ -212,7 +220,7 @@ def main() -> None:
     server = ThreadingHTTPServer((args.host, args.port), handler)
     server.daemon_threads = True
     print(
-        f"Jarvis agent listening on http://{args.host}:{args.port}; "
+        f"Jarvis local agent listening on http://{args.host}:{args.port}; "
         f"model={model_name}; tools={len(agent.registry.names())}"
     )
     try:
