@@ -76,7 +76,6 @@ class JarvisRuntime:
         self.model = JarvisLanguageModel(self.config).to(self.device)
         self.model.load_state_dict(checkpoint["model_state"])
         self.model.eval()
-        self.tokenizer = JarvisTokenizer(tokenizer_path)
         expected_tokenizer_hash = checkpoint.get("tokenizer_sha256")
         if expected_tokenizer_hash is not None:
             actual_tokenizer_hash = hashlib.sha256(
@@ -84,6 +83,7 @@ class JarvisRuntime:
             ).hexdigest()
             if not hmac.compare_digest(expected_tokenizer_hash, actual_tokenizer_hash):
                 raise ValueError("Tokenizer SHA-256 does not match the checkpoint")
+        self.tokenizer = JarvisTokenizer(tokenizer_path)
         if self.tokenizer.vocab_size != self.config.vocab_size:
             raise ValueError("Tokenizer vocabulary does not match model checkpoint")
         self.end_token_id = self.tokenizer.id_for("<|end|>")
