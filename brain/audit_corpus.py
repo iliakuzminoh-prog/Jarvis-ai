@@ -303,6 +303,19 @@ def audit_corpus(
     }
 
 
+def write_audit_report(
+    report: dict[str, Any],
+    output_path: str | Path,
+    input_paths: list[str | Path],
+) -> None:
+    """Atomically write a report without ever replacing a source dataset."""
+    destination = Path(output_path).expanduser().resolve()
+    protected = {Path(path).expanduser().resolve() for path in input_paths}
+    if destination in protected:
+        raise ValueError("Audit report output must not overwrite a source dataset")
+    _atomic_json_write(destination, report)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Audit local Jarvis JSONL data before training"
@@ -324,7 +337,7 @@ def main() -> None:
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output is not None:
-        _atomic_json_write(args.output, report)
+        write_audit_report(report, args.output, args.data)
     print(rendered)
     if args.strict and report["warnings"]:
         raise SystemExit(2)
