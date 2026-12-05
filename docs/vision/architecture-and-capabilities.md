@@ -150,9 +150,19 @@ Phone capabilities are a first-class part of Jarvis, not a short hard-coded demo
 
 The user must be able to inspect and revoke every permission. Ask only when a specific task needs it, never request every device permission at startup. Android system permissions do not grant root, access to protected app sandboxes, permission to bypass authentication, or the ability to rewrite the operating system.
 
-Android's native intents also open the Wi-Fi, Bluetooth, Location, Display, Sound, Notifications and Battery Saver settings pages; Android keeps the actual switches under the user's control. The current AccessibilityService foundation is intentionally narrow. It exposes five direct, deterministic global navigation commands: Home, Back, Recents, Notifications and Quick Settings. It does not retrieve the active window tree, read screen text, inspect password/payment fields, capture screenshots, or dispatch arbitrary gestures. The user must enable or disable it manually in Android settings. It is not labelled as a disability accessibility tool.
+Android's native intents also open the Wi-Fi, Bluetooth, Location, Display, Sound, Notifications and Battery Saver settings pages; Android keeps the actual switches under the user's control.
 
-Google Play's Accessibility API policy prohibits using that API for a general assistant that autonomously plans and executes UI actions. Jarvis must not disguise itself as a disability tool to bypass that rule. Broad app workflows should use supported app APIs, Android intents and user-driven confirmation steps. If an app exposes no supported integration, Jarvis must state the limitation rather than pretend it can control the app.
+The current AccessibilityService foundation is intentionally narrow and deterministic. It exposes only direct, user-requested global actions:
+- Home, Back, Recents, Notifications and Quick Settings (Android API 16–17+).
+- Power long-press dialog (API 21+); the user still chooses whether to power off or restart.
+- Lock Screen and Take Screenshot (API 28+). A screenshot is created by Android's normal local screenshot flow only after an explicit command. Jarvis does not retrieve screenshot pixels or upload the image.
+- Split Screen only when the device reports that system action as currently available through `getSystemActions()` (the runtime availability check is used on API 30+).
+
+The service does not retrieve the active window tree, inspect screen text, password/payment fields, notification content or typed input, and it does not dispatch arbitrary gestures or clicks. It subscribes only to window-state-change events and discards them without reading or retaining their contents. An in-app disclosure explains this behavior and requires affirmative consent before opening Android's Accessibility Settings. The user manually enables and can disable the service there. Jarvis is not labelled as a disability accessibility tool.
+
+Google Play's current Accessibility API guidance explicitly permits deterministic, rule-based automation that follows a static, human-defined script, while prohibiting autonomous initiation/planning/execution and requiring prominent disclosure and consent for general apps. Jarvis therefore keeps this service limited to exact, direct commands and never uses it to inspect other apps or autonomously operate their interfaces. The app does not set `isAccessibilityTool=true`.
+
+The AccessibilityService is not a general app-automation engine. Broad app workflows should use supported app APIs, Android intents and app-specific integrations. If an app exposes no supported integration, Jarvis must state the limitation rather than pretending it can control the app.
 
 Actions with money, booking, purchases, account changes, message sending or other meaningful consequences require a preview of the exact target, amount/details and a separate user confirmation before commit. Credentials, payment PINs and one-time codes stay in the app's own trusted UI; Jarvis must not collect or store them. Unknown requests must never be guessed into a consequential phone action.
 
@@ -218,4 +228,11 @@ The current Android branch has:
 The Jarvis-owned model code currently contains a decoder-only Transformer, tokenizer, corpus-preparation pipeline, trainer, benchmark and local inference server. The checkpoint starts with random weights; no capable pretrained Jarvis checkpoint or large reviewed training corpus is included. This is source code and a training pipeline, not yet a generally capable intelligence. A future AGI-level ambition must be assessed with independent, held-out tests and cannot be claimed from architecture diagrams or self-generated scores.
 
 Not yet complete: model-driven general planning, broad supported app integrations, reliable browser research with citations, file/build workflows from Android, image/video generation and a trained high-quality Jarvis-owned model. The current native task planner executes only the deterministic Android commands it recognizes. Do not describe broader autonomy as implemented until the execution paths, permission flows, tests and runtime verification exist.
+
+
+## Android policy and system-action references
+
+- Android AccessibilityService global actions, API levels and `getSystemActions()`: https://developer.android.com/reference/android/accessibilityservice/AccessibilityService
+- Google Play AccessibilityService automation, deterministic scripts, disclosure and consent policy: https://support.google.com/googleplay/android-developer/answer/10964491
+- Google Play Developer Program Policy, Accessibility API restrictions: https://support.google.com/googleplay/android-developer/answer/18265346
 
