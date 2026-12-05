@@ -31,7 +31,7 @@ def test_all_curriculum_families_produce_deterministic_verifiable_tasks():
     assert all(task["source"] == SOURCE_NAME for task in tasks)
     assert all(task["license"] == SOURCE_LICENSE for task in tasks)
     assert all(task["approved"] is True for task in tasks)
-    assert all(task["verification"] == "deterministic_generator_v1" for task in tasks)
+    assert all(task["verification"] == "deterministic_generator_v2" for task in tasks)
 
 
 def test_curriculum_indexing_is_reproducible_without_prior_generation():
