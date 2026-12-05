@@ -93,19 +93,25 @@ Every exported row retains the page title, page/revision IDs, revision timestamp
 
 This adds a sizeable factual-text source, not reasoning ability by itself. Encyclopedia text is not a substitute for reviewed instruction data, mathematical/code reasoning examples, current verified sources, or a held-out capability benchmark. It also does not mean that Jarvis has downloaded or trained on any dump: the user must supply the local input file and run the importer.
 
-## 4. Audit, curate, tokenize and split
+## 4. Generate a small verified offline curriculum, audit, then prepare data
 
-Before training, inspect the local JSONL files without changing them:
+Generate project-authored bilingual exercises without any hosted teacher, network call, or API key:
 
-    python -m brain.audit_corpus --data datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output runs/data-audit.json
+    python -m brain.curriculum --output datasets/generated/curriculum-ru-en.jsonl --count 10000 --seed 42
+
+The generator balances nine narrow categories: arithmetic, percentages, linear equations, sequences, unit conversion, chained-premise logic, strict JSON output, vocabulary translation and small Python functions. Each generated answer is independently checked by a deterministic local validator before it is written. Records include project provenance and CC0-1.0 metadata. The fixed seed makes the file reproducible. This is deliberately a limited skills curriculum, not general knowledge, open-ended reasoning, or evidence that the model has become intelligent.
+
+Audit every local source before including it in training:
+
+    python -m brain.audit_corpus --data datasets/generated/curriculum-ru-en.jsonl datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output runs/data-audit.json
 
 The report includes explicit approval counts, source/license/language distribution, exact duplicates, conflicting answers for identical prompts, short/oversized samples, source concentration, and heuristic email/phone matches. It stores file hashes, not the underlying training text. This is a technical audit only: it does not verify facts, grant legal approval, or detect all personal data. `--strict` exits non-zero if any warning is found; review warnings instead of automatically approving records.
 
-Then curate, tokenize and split the approved material:
+Curate, tokenize and split the approved material:
 
-    python -m brain.prepare --data datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
+    python -m brain.prepare --data datasets/generated/curriculum-ru-en.jsonl datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
 
-The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically.
+The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically. For instruction tuning, retain the original prompt/answer JSONL file and train the assistant-only objective from it after a base checkpoint exists.
 
 ## 5. Train Jarvis weights
 
@@ -124,6 +130,12 @@ A fresh run refuses to overwrite an existing output directory containing run art
 Create a benchmark JSONL with id, question, reference_answer, source, license, approved, and optionally category:
 
     {"id":"science-001","question":"Example question?","reference_answer":"Reference answer.","source":"project-owned-benchmark","license":"CC0-1.0","approved":true,"category":"science"}
+
+For a reviewed instruction dataset or the generated project curriculum, run assistant-only SFT after a base checkpoint exists:
+
+    python -m brain.sft --data datasets/generated/curriculum-ru-en.jsonl --tokenizer datasets/processed/tokenizer.model --base-checkpoint runs/jarvis-experiment-01/jarvis-best.pt --output runs/jarvis-sft-01 --sequence-length 512 --steps 1000
+
+SFT supervises only the assistant response tokens. Its train/validation split groups full OASST conversations together and, when explicit group IDs are absent, keeps identical final user prompts in the same split. The test suite also verifies that at least one model weight really changes during SFT.
 
 Run Jarvis-generated predictions through the same local tool / retrieval / Transformer router used by the API:
 
