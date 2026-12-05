@@ -261,3 +261,37 @@ def test_json_tool_answer_checker_ignores_object_key_order_but_not_arguments():
     assert not check_answer(task, "Here is the tool call: " + task["reference_answer"])
     fence = chr(96) * 3
     assert check_answer(task, fence + "json\n" + task["reference_answer"] + "\n" + fence)
+
+
+
+def test_curriculum_v2_ids_and_provenance_are_versioned():
+    task = make_task(123, seed=456)
+    assert task["id"].startswith("jpc2-")
+    assert task["source"] == SOURCE_NAME
+    assert task["verification"] == "deterministic_generator_v2"
+
+
+def test_tool_use_task_training_prompt_matches_agent_shared_protocol():
+    from brain.tool_protocol import CURRICULUM_TOOL_SYSTEM_PROMPT
+
+    task = make_task(7, seed=88, families=("tool_use",))
+    assert task["system_prompt"] == CURRICULUM_TOOL_SYSTEM_PROMPT
+    assert "workspace_write_file" in task["system_prompt"]
+    assert '"action":"tool_call"' in task["system_prompt"]
+
+
+def test_json_tool_answer_checker_is_case_sensitive_inside_argument_values():
+    task = make_task(1, seed=1, families=("tool_use",))
+    expected = json.loads(task["reference_answer"])
+    if expected["tool"] == "workspace_read_file":
+        expected["arguments"]["path"] = expected["arguments"]["path"].swapcase()
+    elif expected["tool"] == "workspace_search_text":
+        expected["arguments"]["query"] = expected["arguments"]["query"].swapcase()
+    elif expected["tool"] == "workspace_write_file":
+        expected["arguments"]["content"] = expected["arguments"]["content"].swapcase()
+    else:
+        expected["arguments"]["directory"] = "OTHER"
+    assert not check_answer(
+        task,
+        json.dumps(expected, ensure_ascii=False, sort_keys=True),
+    )
