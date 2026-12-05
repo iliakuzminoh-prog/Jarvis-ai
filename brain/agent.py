@@ -33,6 +33,32 @@ _DESKTOP_TYPE_INTENT = re.compile(
     r"(?iu)(?:\bнапечатай\b|\bвведи\b|\bнабери\b|\bвставь\b|"
     r"\btype\b|\bpaste\b|\benter\s+text\b)"
 )
+_INTENT_NEGATION = re.compile(
+    r"(?iu)(?:\bне\b|\bнельзя\b|\bdon't\b|\bdo\s+not\b|\bnever\b|\bnot\b)"
+)
+
+
+def _has_explicit_intent(pattern: re.Pattern[str], text: str) -> bool:
+    """Match an action request only when its local phrase is not negated."""
+    if not isinstance(text, str):
+        return False
+    for match in pattern.finditer(text):
+        prefix_start = max(
+            text.rfind(".", 0, match.start()),
+            text.rfind("!", 0, match.start()),
+            text.rfind("?", 0, match.start()),
+            text.rfind(";", 0, match.start()),
+            text.rfind("\\n", 0, match.start()),
+        ) + 1
+        prefix = text[max(prefix_start, match.start() - 100):match.start()]
+        # A contrastive clause can introduce a new positive request.
+        contrast = max(prefix.casefold().rfind(" но "), prefix.casefold().rfind(" but "))
+        if contrast >= 0:
+            prefix = prefix[contrast + 4:]
+        if _INTENT_NEGATION.search(prefix):
+            continue
+        return True
+    return False
 
 
 class AgentError(RuntimeError):
@@ -414,27 +440,27 @@ class Agent:
                         False,
                         error="The task reached Jarvis's total tool-output budget.",
                     )
-                elif name == "jarvis_memory_save" and not _MEMORY_SAVE_INTENT.search(latest_user_request):
+                elif name == "jarvis_memory_save" and not _has_explicit_intent(_MEMORY_SAVE_INTENT, latest_user_request):
                     outcome = ToolOutcome(
                         False,
                         error="Saving memory was blocked: the latest user message did not explicitly ask Jarvis to remember information.",
                     )
-                elif name == "jarvis_memory_forget" and not _MEMORY_FORGET_INTENT.search(latest_user_request):
+                elif name == "jarvis_memory_forget" and not _has_explicit_intent(_MEMORY_FORGET_INTENT, latest_user_request):
                     outcome = ToolOutcome(
                         False,
                         error="Deleting memory was blocked: the latest user message did not explicitly ask Jarvis to forget an entry.",
                     )
-                elif name == "desktop_open_app" and not _DESKTOP_OPEN_INTENT.search(latest_user_request):
+                elif name == "desktop_open_app" and not _has_explicit_intent(_DESKTOP_OPEN_INTENT, latest_user_request):
                     outcome = ToolOutcome(
                         False,
                         error="Opening an application was blocked: the latest user message did not explicitly request it.",
                     )
-                elif name == "desktop_focus_window" and not _DESKTOP_FOCUS_INTENT.search(latest_user_request):
+                elif name == "desktop_focus_window" and not _has_explicit_intent(_DESKTOP_FOCUS_INTENT, latest_user_request):
                     outcome = ToolOutcome(
                         False,
                         error="Changing the active window was blocked: the latest user message did not explicitly request it.",
                     )
-                elif name == "desktop_type_text" and not _DESKTOP_TYPE_INTENT.search(latest_user_request):
+                elif name == "desktop_type_text" and not _has_explicit_intent(_DESKTOP_TYPE_INTENT, latest_user_request):
                     outcome = ToolOutcome(
                         False,
                         error="Typing was blocked: the latest user message did not explicitly request text entry.",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -173,3 +174,61 @@ def test_start_menu_symlink_root_is_not_scanned(tmp_path):
     tools = DesktopTools(platform_name="nt", shortcut_roots=[alias])
     result = tools.list_apps({})
     assert result["apps"] == []
+
+
+
+def test_agent_does_not_open_an_app_when_user_says_not_to(tmp_path):
+    from brain.agent import Agent, AgentConfig
+
+    opened = []
+
+    class ScriptedProvider:
+        model_name = "desktop-negation-test"
+
+        def __init__(self):
+            self.outputs = [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "open-negative",
+                            "type": "function",
+                            "function": {
+                                "name": "desktop_open_app",
+                                "arguments": json.dumps(
+                                    {"app_id": "known-app", "user_confirmed": True}
+                                ),
+                            },
+                        }
+                    ],
+                },
+                {"role": "assistant", "content": "Я не открывал приложение."},
+            ]
+
+        def complete(self, messages, tools):
+            return self.outputs.pop(0)
+
+    root = tmp_path / "Start Menu"
+    root.mkdir()
+    (root / "Editor.lnk").write_text("fixture", encoding="utf-8")
+    desktop = DesktopTools(
+        platform_name="nt",
+        shortcut_roots=[root],
+        shortcut_opener=opened.append,
+    )
+    registry = ToolRegistry()
+    desktop.register(registry)
+    app_id = desktop.list_apps({})["apps"][0]["app_id"]
+
+    provider = ScriptedProvider()
+    provider.outputs[0]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+        {"app_id": app_id, "user_confirmed": True}
+    )
+    result = Agent(provider, registry, AgentConfig()).run(
+        [{"role": "user", "content": "Не открывай Editor."}]
+    )
+
+    assert result.content == "Я не открывал приложение."
+    assert result.tool_events[0]["ok"] is False
+    assert opened == []

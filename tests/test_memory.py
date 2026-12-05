@@ -235,3 +235,46 @@ def test_agent_allows_memory_save_after_explicit_remember_request(tmp_path):
     found = store.search({"query": "dark theme"})
     assert found["total_matches"] == 1
     assert result.tool_events[0]["ok"] is True
+
+
+
+def test_agent_does_not_save_memory_when_user_explicitly_forbids_it(tmp_path):
+    from brain.agent import Agent, AgentConfig
+    from brain.memory import MemoryStore
+
+    class ScriptedProvider:
+        model_name = "memory-negation-test"
+
+        def __init__(self):
+            self.outputs = [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "save-negative",
+                            "type": "function",
+                            "function": {
+                                "name": "jarvis_memory_save",
+                                "arguments": json.dumps(
+                                    {"content": "Do not retain this.", "user_confirmed": True}
+                                ),
+                            },
+                        }
+                    ],
+                },
+                {"role": "assistant", "content": "Understood."},
+            ]
+
+        def complete(self, messages, tools):
+            return self.outputs.pop(0)
+
+    store = MemoryStore(tmp_path / "workspace")
+    registry = ToolRegistry()
+    store.register(registry)
+    result = Agent(ScriptedProvider(), registry, AgentConfig()).run(
+        [{"role": "user", "content": "Не запоминай эту информацию."}]
+    )
+    assert result.content == "Understood."
+    assert result.tool_events[0]["ok"] is False
+    assert store.search({"query": "retain"} )["results"] == []
