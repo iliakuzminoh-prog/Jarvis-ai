@@ -64,7 +64,7 @@ class JarvisTokenizer:
         except ImportError as error:
             raise RuntimeError(
                 "Loading tokenizer.json requires the optional 'tokenizers' package. "
-                "Install the project with: pip install -e ".[pretrained]""
+                "Install the project with: pip install -e '.[pretrained]' "
             ) from error
 
         config_path = self.model_path.with_name("tokenizer_config.json")
