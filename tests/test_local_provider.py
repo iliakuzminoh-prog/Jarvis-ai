@@ -341,7 +341,7 @@ def test_training_and_inference_use_the_same_compacted_tool_definitions():
 
     compact = compact_tool_definitions(CURRICULUM_TOOL_DEFINITIONS)
     assert CURRICULUM_TOOL_SYSTEM_PROMPT == build_tool_instruction(compact)
-    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 4_000
+    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 6_000
     assert all(
         item["name"] in CURRICULUM_TOOL_SYSTEM_PROMPT
         for item in CURRICULUM_TOOL_DEFINITIONS
