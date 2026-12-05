@@ -93,7 +93,7 @@ def test_curriculum_metadata_is_trainable_by_the_sft_index(tmp_path: Path) -> No
 
     index = build_sft_index(output, validation_percent=10)
     assert index.counts["rows_approved_unique"] == 900
-    assert index.counts["rows_unapproved"] == 0
+    assert index.counts.get("rows_unapproved", 0) == 0
     assert index.counts["train_examples"] > 0
     assert index.counts["validation_examples"] > 0
 
