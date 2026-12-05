@@ -149,6 +149,10 @@ def test_answer_is_extractive_and_refuses_insufficient_evidence(tmp_path: Path) 
     assert unknown["answer"] is None
     assert unknown["policy"] == "insufficient_local_evidence"
 
+    partial_match = index.answer("Столица Германии Японии")
+    assert partial_match["found"] is False
+    assert partial_match["reason"] == "low_lexical_overlap"
+
 
 def test_answer_refuses_single_term_query_even_when_a_document_matches(
     tmp_path: Path,
@@ -184,6 +188,49 @@ def test_search_returns_only_one_chunk_per_document(tmp_path: Path) -> None:
     results = LocalKnowledgeIndex(index_path).search("фотосинтез растений", limit=10)
     assert len(results) == 1
     assert results[0]["source_id"] == "one-long-document"
+
+
+def test_answer_reports_multiple_independent_supporting_documents(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "multiple-sources.jsonl"
+    index_path = tmp_path / "knowledge.sqlite"
+    _write_jsonl(
+        source,
+        [
+            {
+                "text": "Берлин является столицей Германии.",
+                "source": "fixture-a",
+                "source_id": "capital-a",
+                "title": "Столица Германии",
+                "source_url": "https://example.org/capital-a",
+                "license": "CC0-1.0",
+                "approved": True,
+            },
+            {
+                "text": "Столица Германии — Берлин. Это крупнейший город страны.",
+                "source": "fixture-b",
+                "source_id": "capital-b",
+                "title": "Германия и её столица",
+                "source_url": "https://example.org/capital-b",
+                "license": "CC0-1.0",
+                "approved": True,
+            },
+        ],
+    )
+    build_index([source], index_path)
+
+    result = LocalKnowledgeIndex(index_path).answer("Какая столица Германии?")
+    assert result["found"] is True
+    assert result["supporting_source_count"] == 2
+    assert {item["source_id"] for item in result["sources"]} == {
+        "capital-a",
+        "capital-b",
+    }
+    assert {item["source_url"] for item in result["sources"]} == {
+        "https://example.org/capital-a",
+        "https://example.org/capital-b",
+    }
 
 
 def test_rejects_unlicensed_and_unapproved_rows_without_overwriting_existing_index(
