@@ -388,6 +388,7 @@ class MainActivity : Activity() {
     private lateinit var autoSpeakButton: Button
     private lateinit var settingsButton: Button
     private lateinit var newChatButton: Button
+    private var welcomePanel: View? = null
     private var speechOutput: AssistantSpeechOutput? = null
     private var activeSpeakButton: Button? = null
     private var autoSpeakReplies = false
@@ -455,10 +456,16 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
+        window.statusBarColor = Color.rgb(9, 12, 19)
+        window.navigationBarColor = Color.rgb(9, 12, 19)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 16, 20, 14)
-            setBackgroundColor(Color.rgb(13, 15, 21))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(10, 13, 21), Color.rgb(13, 17, 28), Color.rgb(10, 13, 20))
+            )
         }
 
         val header = LinearLayout(this).apply {
@@ -466,63 +473,122 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        header.addView(
-            TextView(this).apply {
-                text = "JARVIS"
-                textSize = 27f
-                setTextColor(Color.WHITE)
-                typeface = Typeface.DEFAULT_BOLD
-                letterSpacing = 0.08f
-            },
-            LinearLayout.LayoutParams(0, 52, 1f)
-        )
+        val brandMark = TextView(this).apply {
+            text = "J"
+            textSize = 25f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(88, 130, 255), Color.rgb(110, 82, 224))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), Color.rgb(135, 157, 255))
+            }
+            elevation = dp(5).toFloat()
+        }
+        header.addView(brandMark, LinearLayout.LayoutParams(dp(46), dp(46)).apply {
+            rightMargin = dp(12)
+        })
+
+        val brandText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brandText.addView(makeLabel("JARVIS", 20f, Color.WHITE, true))
+        brandText.addView(makeLabel("PERSONAL AI ASSISTANT", 9.5f, Color.rgb(130, 151, 190), true))
+        header.addView(brandText, LinearLayout.LayoutParams(0, -2, 1f))
 
         autoSpeakButton = Button(this).apply {
             textSize = 17f
-            setTextColor(Color.WHITE)
-            background = rounded(Color.rgb(34, 38, 49), 18)
+            setTextColor(Color.rgb(224, 232, 249))
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            background = rounded(Color.rgb(24, 31, 47), 15)
             contentDescription = "Автоозвучивание ответов"
             setOnClickListener { toggleAutoSpeakReplies() }
         }
         updateAutoSpeakButton()
-        header.addView(
-            autoSpeakButton,
-            LinearLayout.LayoutParams(46, 44).apply { rightMargin = 7 }
-        )
+        header.addView(autoSpeakButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            rightMargin = dp(7)
+        })
+
+        settingsButton = Button(this).apply {
+            text = "⚙"
+            textSize = 19f
+            setTextColor(Color.rgb(224, 232, 249))
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            background = rounded(Color.rgb(24, 31, 47), 15)
+            contentDescription = "Настройки подключения модели"
+            setOnClickListener { showSettings() }
+        }
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            rightMargin = dp(7)
+        })
 
         newChatButton = Button(this).apply {
-            text = "Новый чат"
-            textSize = 12f
-            setTextColor(Color.LTGRAY)
-            background = rounded(Color.rgb(34, 38, 49), 18)
+            text = "＋"
+            textSize = 22f
+            setTextColor(Color.rgb(224, 232, 249))
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            background = rounded(Color.rgb(24, 31, 47), 15)
+            contentDescription = "Начать новый диалог"
             setOnClickListener { confirmNewChat() }
         }
-        header.addView(
-            newChatButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                44
-            )
-        )
+        header.addView(newChatButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         root.addView(header)
 
         status = TextView(this).apply {
-            text = "Локальная история защищена"
-            textSize = 12f
-            setTextColor(Color.rgb(145, 155, 174))
+            text = "●  Готов к работе  ·  Локальная история защищена"
+            textSize = 11.5f
+            setTextColor(Color.rgb(163, 180, 207))
+            setPadding(dp(13), dp(9), dp(13), dp(9))
+            maxLines = 2
+            background = rounded(Color.rgb(18, 25, 39), 13)
         }
-        root.addView(status, LinearLayout.LayoutParams(-1, 28))
+        root.addView(status, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(14)
+            bottomMargin = dp(12)
+        })
 
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(2, 8, 2, 12)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
         }
-
         scrollView = ScrollView(this).apply {
             isFillViewport = true
-            addView(messages)
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            background = rounded(Color.rgb(13, 18, 29), 22)
+            addView(messages, ScrollView.LayoutParams(-1, -2))
         }
-        root.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            bottomMargin = dp(12)
+        })
+
+        showWelcomePanel()
+
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(8))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(23, 31, 47), Color.rgb(17, 23, 36))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(48, 62, 88))
+            }
+            elevation = dp(3).toFloat()
+        }
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -530,71 +596,215 @@ class MainActivity : Activity() {
         }
 
         input = EditText(this).apply {
-            hint = "Напиши Jarvis…"
-            setHintTextColor(Color.rgb(120, 128, 144))
-            setTextColor(Color.WHITE)
-            textSize = 15f
+            hint = "Сообщение для Jarvis…"
+            setHintTextColor(Color.rgb(117, 132, 158))
+            setTextColor(Color.rgb(242, 245, 251))
+            textSize = 15.5f
             maxLines = 4
             minLines = 1
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(18, 8, 18, 8)
-            background = rounded(Color.rgb(29, 33, 43), 22)
+            setPadding(dp(14), dp(11), dp(10), dp(11))
+            background = rounded(Color.rgb(13, 19, 31), 16)
+            contentDescription = "Текст сообщения"
         }
+        inputRow.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+            rightMargin = dp(8)
+        })
+
         voiceButton = Button(this).apply {
             text = "🎙"
-            textSize = 19f
+            textSize = 18f
             setTextColor(Color.WHITE)
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
             contentDescription = "Голосовой ввод"
-            background = rounded(Color.rgb(34, 38, 49), 22)
+            background = rounded(Color.rgb(36, 48, 70), 16)
             setOnClickListener { requestVoiceInput() }
         }
-        inputRow.addView(
-            voiceButton,
-            LinearLayout.LayoutParams(54, 58).apply { rightMargin = 8 }
-        )
-        inputRow.addView(input, LinearLayout.LayoutParams(0, 58, 1f))
+        inputRow.addView(voiceButton, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+            rightMargin = dp(8)
+        })
 
         sendButton = Button(this).apply {
             text = "➤"
-            textSize = 19f
+            textSize = 20f
             setTextColor(Color.WHITE)
-            background = rounded(Color.rgb(54, 105, 242), 22)
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            contentDescription = "Отправить сообщение"
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(81, 127, 255), Color.rgb(105, 88, 235))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            elevation = dp(3).toFloat()
             setOnClickListener { sendMessage() }
         }
-        inputRow.addView(
-            sendButton,
-            LinearLayout.LayoutParams(62, 58).apply { leftMargin = 9 }
-        )
-        root.addView(inputRow)
+        inputRow.addView(sendButton, LinearLayout.LayoutParams(dp(50), dp(48)))
+        composer.addView(inputRow)
 
-        settingsButton = Button(this).apply {
-            text = "Настройки подключения модели"
-            setTextColor(Color.LTGRAY)
-            background = rounded(Color.rgb(29, 33, 43), 18)
-            setOnClickListener { showSettings() }
-        }
-        root.addView(
-            settingsButton,
-            LinearLayout.LayoutParams(-1, 48).apply { topMargin = 10 }
+        val composerHint = makeLabel(
+            "МИКРОФОН ЗАПУСКАЕТСЯ ТОЛЬКО ПО НАЖАТИЮ",
+            9f,
+            Color.rgb(116, 135, 169),
+            true
         )
+        composerHint.gravity = Gravity.CENTER
+        composerHint.setPadding(0, dp(7), 0, 0)
+        composer.addView(composerHint)
+        root.addView(composer, LinearLayout.LayoutParams(-1, -2))
 
         setContentView(root)
     }
 
+    private fun showWelcomePanel() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(26), dp(20), dp(24))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(22, 32, 54), Color.rgb(16, 23, 39), Color.rgb(19, 24, 43))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.rgb(47, 64, 101))
+            }
+        }
+
+        val orb = TextView(this).apply {
+            text = "J"
+            textSize = 35f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(94, 151, 255), Color.rgb(117, 86, 239), Color.rgb(62, 93, 197))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.rgb(151, 176, 255))
+            }
+            elevation = dp(9).toFloat()
+        }
+        panel.addView(orb, LinearLayout.LayoutParams(dp(82), dp(82)).apply {
+            bottomMargin = dp(19)
+        })
+
+        val eyebrow = makeLabel("ВАШ МОБИЛЬНЫЙ AI-ПОМОЩНИК", 9.5f, Color.rgb(143, 169, 226), true)
+        eyebrow.gravity = Gravity.CENTER
+        panel.addView(eyebrow)
+
+        val heading = makeLabel("Привет. Я Jarvis.", 25f, Color.WHITE, true)
+        heading.gravity = Gravity.CENTER
+        heading.setPadding(0, dp(9), 0, dp(7))
+        panel.addView(heading)
+
+        val description = makeLabel(
+            "Задавай вопросы, разбирай идеи и сложные темы. Подключи совместимую AI-модель в настройках, чтобы получать ответы от неё.",
+            14f,
+            Color.rgb(177, 190, 214)
+        )
+        description.gravity = Gravity.CENTER
+        description.setLineSpacing(dp(4).toFloat(), 1f)
+        panel.addView(description)
+
+        val capabilityTitle = makeLabel("УЖЕ ДОСТУПНО НА УСТРОЙСТВЕ", 9f, Color.rgb(143, 169, 226), true)
+        capabilityTitle.gravity = Gravity.CENTER
+        capabilityTitle.setPadding(0, dp(21), 0, dp(10))
+        panel.addView(capabilityTitle)
+
+        val capabilityText = makeLabel(
+            "Таймеры и будильники · набор номера через системную звонилку · открытие сайтов и приложений · заряд батареи",
+            12f,
+            Color.rgb(190, 202, 224)
+        )
+        capabilityText.gravity = Gravity.CENTER
+        capabilityText.setLineSpacing(dp(3).toFloat(), 1f)
+        panel.addView(capabilityText)
+
+        val promptTitle = makeLabel("БЫСТРЫЙ СТАРТ", 9f, Color.rgb(143, 169, 226), true)
+        promptTitle.gravity = Gravity.CENTER
+        promptTitle.setPadding(0, dp(22), 0, dp(10))
+        panel.addView(promptTitle)
+
+        val firstSuggestions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        firstSuggestions.addView(promptChip("Объясни термин", "Объясни простыми словами: "))
+        firstSuggestions.addView(promptChip("Помоги с Android", "Помоги разобраться с Android: "))
+        panel.addView(firstSuggestions)
+
+        val secondSuggestions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        secondSuggestions.addView(promptChip("Разбери идею", "Помоги оценить эту идею: "))
+        panel.addView(secondSuggestions)
+
+        messages.addView(panel, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(12)
+        })
+        welcomePanel = panel
+    }
+
+    private fun promptChip(title: String, prompt: String): TextView {
+        return TextView(this).apply {
+            text = title
+            textSize = 10.5f
+            setTextColor(Color.rgb(205, 218, 243))
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(29, 42, 66))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(55, 75, 111))
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Подставить запрос: $title"
+            setOnClickListener {
+                input.setText(prompt)
+                input.setSelection(input.text.length)
+                input.requestFocus()
+                status.text = "Запрос добавлен в поле ввода. Проверь его перед отправкой."
+            }
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply {
+                rightMargin = dp(5)
+                leftMargin = dp(5)
+                bottomMargin = dp(7)
+            }
+        }
+    }
+
+    private fun makeLabel(value: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            includeFontPadding = false
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
     private fun restoreConversation() {
         try {
             val saved = conversationMemory.load()
-            saved.forEach { addMessage(it.role, it.content) }
-
             if (saved.isEmpty()) {
-                addMessage(
-                    "assistant",
-                    "Я готов. История диалога хранится на устройстве в зашифрованном виде. " +
-                        "Подключение модели настраивается отдельно."
-                )
-            } else {
-                status.text = "Восстановлено сообщений: ${saved.size}"
+                status.text = "Готов к работе  ·  Подключи AI-модель в настройках"
+                return
             }
+
+            saved.forEach { addMessage(it.role, it.content) }
+            status.text = "Восстановлено сообщений: \${saved.size}  ·  История защищена"
         } catch (error: Exception) {
             status.text = "Ошибка чтения защищённой истории"
             addMessage(
@@ -1010,11 +1220,9 @@ class MainActivity : Activity() {
                 try {
                     conversationMemory.clear()
                     messages.removeAllViews()
-                    addMessage(
-                        "assistant",
-                        "Новый диалог начат. Предыдущая история удалена из локального хранилища."
-                    )
-                    status.text = "Новый диалог"
+                    welcomePanel = null
+                    showWelcomePanel()
+                    status.text = "Новый диалог  ·  Локальная история очищена"
                 } catch (error: Exception) {
                     status.text = "Не удалось очистить историю"
                     addMessage("assistant", error.message ?: "Ошибка очистки.")
@@ -1028,38 +1236,91 @@ class MainActivity : Activity() {
         messageText: String,
         speakAutomatically: Boolean = false
     ) {
+        welcomePanel?.let { panel ->
+            messages.removeView(panel)
+            welcomePanel = null
+        }
+
         val isUser = role == "user"
         val messageColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if (isUser) Gravity.END else Gravity.START
         }
+
+        if (isUser) {
+            val author = makeLabel("ВЫ", 9f, Color.rgb(130, 153, 191), true).apply {
+                gravity = Gravity.END
+                setPadding(0, 0, dp(4), dp(6))
+            }
+            messageColumn.addView(author)
+        } else {
+            val authorRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val avatar = TextView(this).apply {
+                text = "J"
+                textSize = 12f
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(83, 132, 255), Color.rgb(105, 83, 218))
+                ).apply { shape = GradientDrawable.OVAL }
+            }
+            authorRow.addView(avatar, LinearLayout.LayoutParams(dp(25), dp(25)).apply {
+                rightMargin = dp(8)
+            })
+            authorRow.addView(makeLabel("JARVIS", 10f, Color.rgb(155, 178, 224), true))
+            messageColumn.addView(authorRow, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(7)
+            })
+        }
+
         val bubble = TextView(this).apply {
-            this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + messageText
-            textSize = 14.5f
-            setTextColor(Color.rgb(239, 242, 248))
-            setPadding(16, 13, 16, 13)
-            background = rounded(
-                if (isUser) Color.rgb(42, 75, 145) else Color.rgb(29, 33, 43),
-                18
-            )
+            text = messageText
+            textSize = 15f
+            setTextColor(Color.rgb(238, 242, 250))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = if (isUser) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(43, 76, 134), Color.rgb(35, 57, 103))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.rgb(70, 105, 171))
+                }
+            } else {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(24, 32, 47), Color.rgb(20, 27, 40))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.rgb(47, 61, 84))
+                }
+            }
             setTextIsSelectable(true)
             gravity = Gravity.START
+            includeFontPadding = false
+            setLineSpacing(dp(4).toFloat(), 1f)
         }
         messageColumn.addView(
             bubble,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            LinearLayout.LayoutParams(-1, -2)
         )
 
         var messageSpeakButton: Button? = null
         if (!isUser) {
             messageSpeakButton = Button(this).apply {
-                text = "▶ Озвучить"
-                textSize = 11f
-                setTextColor(Color.rgb(190, 202, 224))
-                background = rounded(Color.rgb(24, 28, 37), 14)
+                text = "▶  Озвучить"
+                textSize = 10.5f
+                isAllCaps = false
+                minWidth = 0
+                minHeight = 0
+                setPadding(dp(10), 0, dp(10), 0)
+                setTextColor(Color.rgb(173, 192, 224))
+                background = rounded(Color.rgb(19, 27, 42), 13)
                 contentDescription = "Озвучить ответ Jarvis"
                 setOnClickListener {
                     val output = speechOutput
@@ -1067,10 +1328,11 @@ class MainActivity : Activity() {
                         output.stop()
                     } else {
                         output?.stop()
+                        activeSpeakButton?.text = "▶  Озвучить"
                         activeSpeakButton = this
                         this.text = "…"
                         if (output?.speak(messageText) != true) {
-                            this.text = "▶ Озвучить"
+                            this.text = "▶  Озвучить"
                             activeSpeakButton = null
                         }
                     }
@@ -1078,29 +1340,41 @@ class MainActivity : Activity() {
             }
             messageColumn.addView(
                 messageSpeakButton,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    40
-                ).apply { topMargin = 3 }
+                LinearLayout.LayoutParams(-2, dp(36)).apply {
+                    topMargin = dp(5)
+                }
             )
         }
 
         val params = LinearLayout.LayoutParams(
-            if (isUser) (resources.displayMetrics.widthPixels * 0.82f).toInt()
-            else LinearLayout.LayoutParams.MATCH_PARENT,
+            if (isUser) {
+                minOf(
+                    (resources.displayMetrics.widthPixels * 0.84f).toInt(),
+                    dp(560)
+                )
+            } else {
+                LinearLayout.LayoutParams.MATCH_PARENT
+            },
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = 10
+            bottomMargin = dp(17)
             gravity = if (isUser) Gravity.END else Gravity.START
         }
         messages.addView(messageColumn, params)
+        messageColumn.alpha = 0f
+        messageColumn.translationY = dp(7).toFloat()
+        messageColumn.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(180L)
+            .start()
 
         if (!isUser && speakAutomatically && autoSpeakReplies && messageSpeakButton != null) {
-            activeSpeakButton?.text = "▶ Озвучить"
+            activeSpeakButton?.text = "▶  Озвучить"
             activeSpeakButton = messageSpeakButton
             messageSpeakButton.text = "…"
             if (speechOutput?.speak(messageText) != true) {
-                messageSpeakButton.text = "▶ Озвучить"
+                messageSpeakButton.text = "▶  Озвучить"
                 activeSpeakButton = null
             }
         }
@@ -1182,10 +1456,9 @@ class MainActivity : Activity() {
     }
 
     private fun rounded(color: Int, radiusDp: Int): GradientDrawable {
-        val density = resources.displayMetrics.density
         return GradientDrawable().apply {
             setColor(color)
-            cornerRadius = radiusDp * density
+            cornerRadius = dp(radiusDp).toFloat()
         }
     }
 
