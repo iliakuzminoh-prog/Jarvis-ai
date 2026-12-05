@@ -19,6 +19,12 @@ class DesktopError(ValueError):
     """Raised when a desktop action is unsupported or not authorized."""
 
 
+def _pointer_value(value: Any) -> int:
+    """Convert ctypes pointer wrappers and integer handles to a pointer-sized int."""
+    raw = getattr(value, "value", value)
+    return int(raw or 0)
+
+
 class DesktopTools:
     """Expose a bounded set of Windows desktop actions behind an allow-list."""
 
@@ -236,11 +242,7 @@ class DesktopTools:
         windows: list[dict[str, Any]] = []
 
         def visit(hwnd: int, _lparam: int) -> bool:
-            hwnd_value = (
-                int(hwnd)
-                if isinstance(hwnd, int)
-                else ctypes.cast(hwnd, ctypes.c_void_p).value
-            )
+            hwnd_value = _pointer_value(hwnd)
             if not hwnd_value or not user32.IsWindowVisible(wintypes.HWND(hwnd_value)):
                 return True
             hwnd_handle = wintypes.HWND(hwnd_value)
@@ -327,7 +329,7 @@ class DesktopTools:
         user32.GetForegroundWindow.argtypes = []
         user32.GetForegroundWindow.restype = wintypes.HWND
         foreground = user32.GetForegroundWindow()
-        return int(foreground or 0)
+        return _pointer_value(foreground)
 
     def type_text(self, arguments: dict[str, Any]) -> dict[str, Any]:
         self._require_windows()
@@ -381,7 +383,7 @@ class DesktopTools:
         user32.GetForegroundWindow.argtypes = []
         user32.GetForegroundWindow.restype = wintypes.HWND
         foreground = user32.GetForegroundWindow()
-        if int(foreground or 0) != target_window_id:
+        if _pointer_value(foreground) != target_window_id:
             raise DesktopError("The target window lost foreground focus; typing was cancelled")
 
         class KEYBDINPUT(ctypes.Structure):

@@ -146,3 +146,30 @@ def test_registry_exposes_bounded_desktop_tools():
         "desktop_focus_window",
         "desktop_type_text",
     }
+
+
+
+def test_pointer_value_handles_int_ctypes_and_null_values():
+    import ctypes
+
+    from brain.desktop_tools import _pointer_value
+
+    assert _pointer_value(123) == 123
+    assert _pointer_value(ctypes.c_void_p(456)) == 456
+    assert _pointer_value(None) == 0
+    assert _pointer_value(ctypes.c_void_p(None)) == 0
+
+
+def test_start_menu_symlink_root_is_not_scanned(tmp_path):
+    actual = tmp_path / "real-menu"
+    actual.mkdir()
+    (actual / "Editor.lnk").write_text("fixture", encoding="utf-8")
+    alias = tmp_path / "linked-menu"
+    try:
+        alias.symlink_to(actual, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not supported on this platform")
+
+    tools = DesktopTools(platform_name="nt", shortcut_roots=[alias])
+    result = tools.list_apps({})
+    assert result["apps"] == []
