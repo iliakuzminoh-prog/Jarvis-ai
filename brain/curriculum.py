@@ -415,21 +415,35 @@ def verify_example(record: dict[str, Any]) -> None:
         expected = answer
 
     elif category == "language":
-        translations = {
-            "cat": "кошка",
-            "dog": "собака",
-            "water": "вода",
-            "book": "книга",
-            "tree": "дерево",
-            "sun": "солнце",
-            "apple": "яблоко",
-            "window": "окно",
-            "птица": "bird",
-            "река": "river",
-            "ночь": "night",
-            "звезда": "star",
-            "дом": "house",
-            "снег": "snow",
+        pairs = (
+            ("cat", "кошка"),
+            ("dog", "собака"),
+            ("water", "вода"),
+            ("book", "книга"),
+            ("tree", "дерево"),
+            ("sun", "солнце"),
+            ("apple", "яблоко"),
+            ("window", "окно"),
+            ("птица", "bird"),
+            ("река", "river"),
+            ("ночь", "night"),
+            ("звезда", "star"),
+            ("дом", "house"),
+            ("снег", "snow"),
+        )
+        english_to_russian = {
+            english: russian
+            for left, right in pairs
+            for english, russian in (
+                (left, right) if left.isascii() else (right, left),
+            )
+        }
+        russian_to_english = {
+            russian: english
+            for left, right in pairs
+            for russian, english in (
+                (right, left) if left.isascii() else (left, right),
+            )
         }
         if language == "en":
             match = re.search(
@@ -437,19 +451,18 @@ def verify_example(record: dict[str, Any]) -> None:
                 question,
                 flags=re.IGNORECASE,
             )
-            if match is None or match.group(1) not in translations:
+            if match is None or match.group(1) not in english_to_russian:
                 raise ValueError("English vocabulary curriculum prompt is malformed")
-            expected = translations[match.group(1)]
+            expected = english_to_russian[match.group(1)]
         else:
             match = re.search(
                 r"слово\s+«([^»]+)»\s+на английский",
                 question,
                 flags=re.IGNORECASE,
             )
-            reverse = {value: key for key, value in translations.items()}
-            if match is None or match.group(1) not in reverse:
+            if match is None or match.group(1) not in russian_to_english:
                 raise ValueError("Russian vocabulary curriculum prompt is malformed")
-            expected = reverse[match.group(1)]
+            expected = russian_to_english[match.group(1)]
 
     elif category == "code":
         match = re.search(
@@ -464,7 +477,7 @@ def verify_example(record: dict[str, Any]) -> None:
         except SyntaxError as error:
             raise ValueError("code curriculum answer does not parse") from error
         if len(module.body) != 1 or not isinstance(module.body[0], ast.FunctionDef):
-            raise ValueError("code curriculum answer must define exactly one function")
+            raise ValueError("code curriculum answer does not define exactly one function")
         function = module.body[0]
         if function.name != match.group(1):
             raise ValueError("code curriculum function name does not match its prompt")
