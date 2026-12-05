@@ -139,7 +139,7 @@ def test_local_import_enforces_file_and_output_size_limits_and_cleans_temp_files
 
     large_source = tmp_path / "many-paragraphs.txt"
     large_source.write_text(
-        "\n\n".join(valid_paragraph(f"Unique record {index}") for index in range(5_000)),
+        "\n\n".join(valid_paragraph(f"Unique record {index}") for index in range(10_000)),
         encoding="utf-8",
     )
     with pytest.raises(LocalCorpusError, match="output-size limit"):
