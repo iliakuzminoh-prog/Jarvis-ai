@@ -29,6 +29,11 @@ def test_model_forward_and_generate_preserves_training_mode() -> None:
     logits, loss = model(ids, ids)
     assert logits.shape == (2, 16, config.vocab_size)
     assert loss is not None and torch.isfinite(loss)
+    final_logits, no_loss = model(ids, logits_to_keep=1)
+    assert final_logits.shape == (2, 1, config.vocab_size)
+    assert no_loss is None
+    with pytest.raises(ValueError, match="training loss"):
+        model(ids, ids, logits_to_keep=1)
 
     model.train()
     generated = model.generate([1, 2, 3], max_new_tokens=2, top_k=10, top_p=0.9)
