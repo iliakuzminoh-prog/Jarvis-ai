@@ -279,8 +279,6 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
                         "name": "Summary",
                         "headers": ["Metric", "Value"],
                         "rows": rows,
-                        "freeze_panes": "A2",
-                        "auto_filter": True,
                     }
                 ],
                 "overwrite": False,
