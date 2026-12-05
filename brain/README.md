@@ -136,7 +136,31 @@ The evaluator uses deterministic decoding and exact checks. For tool-use tasks i
 
 Resume with the same checkpoint, tokenizer, count, seed, families, batch size and token limit plus --resume. If the checkpoint changes, the evaluator refuses to mix results.
 
-## 6. Run the local agent
+## 6. Use a pretrained model without a cloud provider
+
+The native Jarvis Transformer remains in the project for research and measurable training experiments. For a useful assistant before Jarvis's own weights are trained, connect the same checked tool-agent to a separately installed local inference engine.
+
+A candidate to evaluate is Qwen3.5-2B. Its published model files use Apache 2.0, support image-text input, and the model documentation describes tool use through compatible local inference servers. The official integration notes require a tool-call parser such as qwen3_coder in supported SGLang/vLLM deployments. This is not a claim that the 2B model is equivalent to a large hosted model: it is a compact starting point for local evaluation and further fine-tuning.
+
+Prepare the model weights and inference engine in advance. Then start the engine using a local model directory, not a hosted API. Example for a compatible vLLM installation on Linux/WSL:
+
+    vllm serve "D:/Jarvis/models/Qwen3.5-2B" --served-model-name jarvis-qwen35-2b --host 127.0.0.1 --port 8000 --max-model-len 8192 --enable-auto-tool-choice --tool-call-parser qwen3_coder
+
+This exact command assumes a vLLM build that supports the Qwen3.5 architecture and tool parser. The model directory must already contain the complete weights and tokenizer. If the installed engine does not support this architecture, do not silently substitute a remote service; use a compatible local engine build or keep the native backend.
+
+Start Jarvis in a second terminal:
+
+PowerShell:
+
+    $env:JARVIS_API_KEY = "A_LONG_RANDOM_LOCAL_CLIENT_SECRET"
+    python -m brain.agent_server --backend local-api --model-api-base-url http://127.0.0.1:8000/v1 --model-api-model jarvis-qwen35-2b --host 127.0.0.1 --port 8766 --workspace .\jarvis-workspace
+
+The local API adapter accepts only 127.0.0.1, localhost or ::1 over plain HTTP, blocks redirects, limits request/response sizes, and refuses model calls to tools outside Jarvis's registered allow-list. The model engine and Jarvis process are separate local programs. After model weights and engine dependencies are present, prompts and tool results travel only over loopback; Jarvis does not need a cloud model API, browser search or GitHub connection at runtime.
+
+The local engine's context limit, tool parser and model compatibility must be tested on the actual computer. The default 8192-token example is intentionally much smaller than the model's advertised maximum context to reduce memory use. Do not select a bigger context until memory usage has been measured.
+
+## 7. Run the native Jarvis agent
+
 
 Set the local model files:
 
@@ -167,7 +191,7 @@ The existing tool registry includes:
 
 The tools do not execute arbitrary model-provided shell commands. Build tools are disabled by default and require an administrator-configured Docker/Podman runtime and preloaded local build images. Container builds have no network by default and apply resource/time/output limits.
 
-## 7. Run ordinary benchmark predictions
+## 8. Run ordinary benchmark predictions
 
 Create a reviewed benchmark JSONL with id, question, reference_answer, source, license and approved=true, then run:
 
@@ -181,7 +205,7 @@ For testing tool use with the local agent:
 
 The case limit is mandatory. A task can involve multiple local tool steps. The saved log records tool calls and outputs; inspect failed cases rather than inflating the count.
 
-## 8. Local security boundaries
+## 9. Local security boundaries
 
 - No web-search tool or hosted model provider is registered by the Jarvis agent server.
 - Model-provider and search API keys are not required.
@@ -191,7 +215,7 @@ The case limit is mandatory. A task can involve multiple local tool steps. The s
 - EXE/APK builds are disabled by default. When enabled, they run with fixed build/test recipes in a disposable, resource-limited container.
 - The HTTP development server does not terminate TLS. For access beyond localhost, use a trusted HTTPS reverse proxy and a long random JARVIS_API_KEY. Do not expose plain HTTP directly to the internet.
 
-## 9. Hardware check and one complete improvement cycle
+## 10. Hardware check and one complete improvement cycle
 
 Check the local computer before training:
 

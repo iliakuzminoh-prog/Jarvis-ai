@@ -149,3 +149,28 @@ def test_build_agent_exposes_container_builds_only_when_server_is_configured(
     assert "build_android_debug_apk" in agent.registry.names()
     assert "run_dotnet_tests" in agent.registry.names()
     assert "run_android_unit_tests" in agent.registry.names()
+
+
+
+def test_build_agent_can_use_a_loopback_pretrained_model_provider_without_native_weights(
+    tmp_path,
+):
+    agent = build_agent(
+        workspace=tmp_path / "workspace",
+        backend="local-api",
+        local_api_base_url="http://127.0.0.1:8000/v1",
+        local_api_model="jarvis-qwen35-2b",
+    )
+    assert agent.provider.model_name == "jarvis-qwen35-2b"
+    assert agent.provider.inference_mode == "local-model-server"
+    assert "workspace_read_file" in agent.registry.names()
+
+
+def test_build_agent_rejects_non_loopback_pretrained_model_provider(tmp_path):
+    with pytest.raises(ValueError, match="loopback"):
+        build_agent(
+            workspace=tmp_path / "workspace",
+            backend="local-api",
+            local_api_base_url="https://api.example.com/v1",
+            local_api_model="remote-model",
+        )

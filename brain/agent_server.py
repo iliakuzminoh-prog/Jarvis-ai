@@ -19,6 +19,7 @@ from .agent import Agent, AgentConfig, AgentError, ChatProvider, ToolRegistry
 from .build_runner import ContainerBuildTools
 from .document_artifacts import DocumentTools
 from .local_provider import LocalJarvisToolProvider, LocalProviderError
+from .local_api_provider import LocalAPIProvider, LocalAPIProviderError
 from .server import JarvisRuntime
 from .workspace import WorkspaceTools
 from .artifacts import SpreadsheetTools
@@ -28,6 +29,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
     agent: Agent
     model_name: str
     api_key: str | None
+    inference_mode: str
 
     def log_message(self, format_string: str, *args: Any) -> None:
         # Prompts, credentials and generated file contents must not enter access logs.
@@ -64,7 +66,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                 "max_steps": self.agent.config.max_steps,
                 "max_tool_calls": self.agent.config.max_tool_calls,
                 "max_calls_per_tool": self.agent.config.max_calls_per_tool,
-                "inference": "local-checkpoint",
+                "inference": getattr(self.agent.provider, "inference_mode", "local-checkpoint"),
             },
         )
 
@@ -107,7 +109,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                     ],
                     "jarvis_agent": {
                         "usage_available": False,
-                        "inference": "local-checkpoint",
+                        "inference": getattr(self.agent.provider, "inference_mode", "local-checkpoint"),
                         "steps": result.steps,
                         "tool_calls": result.tool_calls,
                         "stop_reason": result.stop_reason,
@@ -120,7 +122,7 @@ class JarvisAgentRequestHandler(BaseHTTPRequestHandler):
                 400,
                 {"error": {"message": str(error)[:1_000], "type": "invalid_request_error"}},
             )
-        except LocalProviderError as error:
+        except (LocalProviderError, LocalAPIProviderError) as error:
             self.send_json(
                 500,
                 {"error": {"message": str(error)[:500], "type": "local_model_error"}},
@@ -140,26 +142,41 @@ def build_agent(
     tokenizer_path: str | Path | None = None,
     max_steps: int = 8,
     max_tool_calls: int = 12,
+    backend: str = "native",
+    local_api_base_url: str = "http://127.0.0.1:8000/v1",
+    local_api_model: str = "jarvis-local-model",
+    local_api_key: str = "EMPTY",
+    local_api_timeout: float = 120.0,
     provider: ChatProvider | None = None,
 ) -> Agent:
-    """Build the agent. Production inference is always local; provider injection is for tests."""
+    """Build Jarvis with either its native checkpoint or a loopback-only model server."""
     if provider is None:
-        checkpoint_value = str(
-            checkpoint_path or os.environ.get("JARVIS_CHECKPOINT", "")
-        ).strip()
-        tokenizer_value = str(
-            tokenizer_path or os.environ.get("JARVIS_TOKENIZER", "")
-        ).strip()
-        if not checkpoint_value or not tokenizer_value:
-            raise ValueError(
-                "Set JARVIS_CHECKPOINT and JARVIS_TOKENIZER to local trained model files"
+        if backend == "native":
+            checkpoint_value = str(
+                checkpoint_path or os.environ.get("JARVIS_CHECKPOINT", "")
+            ).strip()
+            tokenizer_value = str(
+                tokenizer_path or os.environ.get("JARVIS_TOKENIZER", "")
+            ).strip()
+            if not checkpoint_value or not tokenizer_value:
+                raise ValueError(
+                    "Native backend requires JARVIS_CHECKPOINT and JARVIS_TOKENIZER"
+                )
+            checkpoint = Path(checkpoint_value).expanduser()
+            tokenizer = Path(tokenizer_value).expanduser()
+            if not checkpoint.is_file() or not tokenizer.is_file():
+                raise FileNotFoundError("Jarvis checkpoint or tokenizer file does not exist")
+            runtime = JarvisRuntime(checkpoint, tokenizer)
+            provider = LocalJarvisToolProvider(runtime)
+        elif backend == "local-api":
+            provider = LocalAPIProvider(
+                model=local_api_model,
+                base_url=local_api_base_url,
+                api_key=local_api_key,
+                timeout=local_api_timeout,
             )
-        checkpoint = Path(checkpoint_value).expanduser()
-        tokenizer = Path(tokenizer_value).expanduser()
-        if not checkpoint.is_file() or not tokenizer.is_file():
-            raise FileNotFoundError("Jarvis checkpoint or tokenizer file does not exist")
-        runtime = JarvisRuntime(checkpoint, tokenizer)
-        provider = LocalJarvisToolProvider(runtime)
+        else:
+            raise ValueError("backend must be 'native' or 'local-api'")
 
     registry = ToolRegistry()
     workspace_tools = WorkspaceTools(workspace)
@@ -175,7 +192,7 @@ def build_agent(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Jarvis's local checkpoint-backed agent")
+    parser = argparse.ArgumentParser(description="Run Jarvis with a local model and local tools")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--workspace", default="./jarvis-workspace")
@@ -183,15 +200,35 @@ def main() -> None:
     parser.add_argument("--tokenizer", default=None)
     parser.add_argument("--max-steps", type=int, default=8)
     parser.add_argument("--max-tool-calls", type=int, default=12)
+    parser.add_argument(
+        "--backend",
+        choices=("native", "local-api"),
+        default=os.environ.get("JARVIS_MODEL_BACKEND", "native"),
+        help="native Jarvis checkpoint or OpenAI-compatible inference server on loopback",
+    )
+    parser.add_argument(
+        "--model-api-base-url",
+        default=os.environ.get("JARVIS_MODEL_API_BASE_URL", "http://127.0.0.1:8000/v1"),
+    )
+    parser.add_argument(
+        "--model-api-model",
+        default=os.environ.get("JARVIS_MODEL_API_MODEL", "jarvis-local-model"),
+    )
+    parser.add_argument(
+        "--model-api-key",
+        default=os.environ.get("JARVIS_MODEL_API_KEY", "EMPTY"),
+    )
+    parser.add_argument("--model-api-timeout", type=float, default=120.0)
     args = parser.parse_args()
     if not 1 <= args.port <= 65_535:
         raise SystemExit("port must be between 1 and 65535")
 
     checkpoint_path = args.checkpoint or os.environ.get("JARVIS_CHECKPOINT", "")
     tokenizer_path = args.tokenizer or os.environ.get("JARVIS_TOKENIZER", "")
-    if not checkpoint_path or not tokenizer_path:
+    if args.backend == "native" and (not checkpoint_path or not tokenizer_path):
         raise SystemExit(
-            "Set JARVIS_CHECKPOINT and JARVIS_TOKENIZER to local trained model files"
+            "Native backend requires JARVIS_CHECKPOINT and JARVIS_TOKENIZER. "
+            "Use --backend local-api for a loopback model server."
         )
 
     api_key = os.environ.get("JARVIS_API_KEY", "").strip()
@@ -209,6 +246,11 @@ def main() -> None:
             workspace=args.workspace,
             max_steps=args.max_steps,
             max_tool_calls=args.max_tool_calls,
+            backend=args.backend,
+            local_api_base_url=args.model_api_base_url,
+            local_api_model=args.model_api_model,
+            local_api_key=args.model_api_key,
+            local_api_timeout=args.model_api_timeout,
         )
     except (ValueError, FileNotFoundError) as error:
         raise SystemExit(str(error)) from None
@@ -217,13 +259,18 @@ def main() -> None:
     handler = type(
         "ConfiguredJarvisAgentHandler",
         (JarvisAgentRequestHandler,),
-        {"agent": agent, "model_name": model_name, "api_key": api_key or None},
+        {
+            "agent": agent,
+            "model_name": model_name,
+            "api_key": api_key or None,
+            "inference_mode": getattr(agent.provider, "inference_mode", "local-checkpoint"),
+        },
     )
     server = ThreadingHTTPServer((args.host, args.port), handler)
     server.daemon_threads = True
     print(
         f"Jarvis local agent listening on http://{args.host}:{args.port}; "
-        f"model={model_name}; tools={len(agent.registry.names())}"
+        f"model={model_name}; backend={getattr(agent.provider, 'inference_mode', 'local-checkpoint')}; tools={len(agent.registry.names())}"
     )
     try:
         server.serve_forever()
