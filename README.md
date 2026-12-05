@@ -5,15 +5,15 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, offline benchmark, deterministic local tools, SQLite FTS5 knowledge retrieval, local REST API and Python console.
+- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, deterministic CC0 curriculum generator, read-only dataset auditor, offline benchmark, local tools, SQLite FTS5 knowledge retrieval, local REST API and Python console.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
 ## Current development state
 
-The Android app builds in GitHub Actions. Its chat layer now sends recent conversation context and stores that conversation locally in encrypted form. The previous plaintext API-key preference is migrated only after the encrypted write succeeds.
+The Android app builds in GitHub Actions. Its chat layer sends recent conversation context and stores that conversation locally in encrypted form. It now displays which local engine handled each answer and shows clickable HTTPS source references with license labels. Engine and source metadata are saved alongside the encrypted history. The previous plaintext API-key preference is migrated only after the encrypted write succeeds.
 
-The brain package is an independently trainable software foundation. It does not include pretrained weights or a large training corpus; its initial random weights are not a capable assistant. The own-model training pipeline, checkpoint loader, benchmark tool and local inference server are implemented in code, but useful quality still depends on a substantial, diverse, legally usable dataset and measured training on suitable accelerator hardware.
+The brain package is an independently trainable software foundation. It does not include pretrained weights or a large training corpus; its initial random weights are not a capable assistant. It now includes a reproducible nine-category Russian/English curriculum whose answers are independently verified by local code, plus a read-only audit of local datasets. Source-aware retrieval, local tools, the shared question router and the own-model API are implemented and covered by tests. Useful general capability still depends on a substantial, diverse, legally usable dataset and measured training on suitable accelerator hardware.
 
 See brain/README.md for the reproducible setup, data formats, training commands, evaluation process, and limitations.
 
@@ -22,14 +22,19 @@ The corpus pipeline can import Russian and English Wikimedia `pages-articles` XM
 ## Data and security
 
 - Never commit API keys, personal data, private conversations, unlicensed text, datasets, or model checkpoints.
-- An optional synthetic-data generator can use a separate teacher/judge provider, but it is not part of Jarvis inference or the strict offline workflow. The local API itself runs from Jarvis checkpoint weights and does not call hosted models.
+- A legacy optional teacher/judge generator can contact an external provider, but it is not used by the local curriculum, inference or required training path. Use brain.curriculum for reproducible fully local CC0 exercises. The local API itself runs from Jarvis checkpoint weights and does not call hosted models.
 - Remote inference must be exposed through HTTPS with a strong API key. The built-in inference server speaks HTTP and does not terminate TLS.
 - The Android application does not modify Android system files or device settings.
 
 
 ## Run Jarvis locally
 
-After preparing a reviewed corpus and training a checkpoint, optionally build a local evidence index from reviewed JSONL sources:
+Generate the local curriculum and audit the files before using them:
+
+    python -m brain.curriculum --output datasets/generated/curriculum-ru-en.jsonl --count 10000 --seed 42
+    python -m brain.audit_corpus --data datasets/generated/curriculum-ru-en.jsonl --output runs/data-audit.json
+
+After reviewing the report and preparing a tokenizer/checkpoint, optionally build a local evidence index from reviewed JSONL sources:
 
     python -m brain.knowledge build --data datasets/reviewed/ru-en.jsonl --output datasets/knowledge.sqlite
 
@@ -39,6 +44,6 @@ Start the local API with that index:
 
 In another terminal:
 
-    python -m brain.console
+    python -m brain.console --url http://127.0.0.1:8765
 
-The console connects only to localhost. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
+The console connects only to localhost, keeps conversation context, prints the producing engine and lists local sources. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
