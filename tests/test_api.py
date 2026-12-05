@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import json
+import threading
+from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+from brain.console import send_chat, validate_local_api_url
+from brain.server import create_server
+
+
+class FakeRuntime:
+    model_name = "jarvis-test-checkpoint"
+    device = "cpu"
+    parameter_count = 12345
+    config = SimpleNamespace(context_length=64, vocab_size=512)
+
+    def complete(self, messages, **options):
+        last_message = messages[-1]["content"]
+        answer = "Jarvis local test reply: " + last_message
+        return answer, 17, 6
+
+
+@pytest.fixture
+def local_api():
+    server = create_server(FakeRuntime(), host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        yield base_url
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def _request(url: str, *, method: str = "GET", payload: dict | None = None, key: str | None = None):
+    headers = {}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    request = Request(url, data=data, headers=headers, method=method)
+    with urlopen(request, timeout=5) as response:
+        return response.status, json.loads(response.read().decode("utf-8"))
+
+
+def test_local_health_models_and_openapi(local_api: str) -> None:
+    status, health = _request(local_api + "/api/v1/health")
+    assert status == 200
+    assert health["status"] == "ok"
+    assert health["offline_inference"] is True
+    assert health["model"] == "jarvis-test-checkpoint"
+
+    status, models = _request(local_api + "/api/v1/models")
+    assert status == 200
+    assert models["data"][0]["owned_by"] == "jarvis"
+    assert models["data"][0]["parameters"] == 12345
+
+    status, spec = _request(local_api + "/api/v1/openapi.json")
+    assert status == 200
+    assert spec["info"]["title"] == "Jarvis Local API"
+    assert "/api/v1/chat" in spec["paths"]
+    assert "/api/v1/generate" in spec["paths"]
+
+
+def test_native_chat_and_generate_endpoints(local_api: str) -> None:
+    status, chat = _request(
+        local_api + "/api/v1/chat",
+        method="POST",
+        payload={
+            "messages": [{"role": "user", "content": "Привет, Jarvis"}],
+            "max_tokens": 16,
+            "top_k": 1,
+        },
+    )
+    assert status == 200
+    assert chat["object"] == "jarvis.chat"
+    assert chat["message"]["role"] == "assistant"
+    assert "Привет, Jarvis" in chat["message"]["content"]
+    assert chat["usage"]["prompt_tokens"] == 17
+
+    status, generated = _request(
+        local_api + "/api/v1/generate",
+        method="POST",
+        payload={"prompt": "Сделай краткое резюме", "max_tokens": 12},
+    )
+    assert status == 200
+    assert generated["object"] == "jarvis.generation"
+    assert "Сделай краткое резюме" in generated["text"]
+
+
+def test_openai_shaped_compatibility_route_is_only_a_local_adapter(local_api: str) -> None:
+    status, response = _request(
+        local_api + "/v1/chat/completions",
+        method="POST",
+        payload={"messages": [{"role": "user", "content": "test"}], "max_tokens": 4},
+    )
+    assert status == 200
+    assert response["object"] == "chat.completion"
+    assert response["choices"][0]["message"]["role"] == "assistant"
+
+
+def test_api_rejects_invalid_requests_and_unknown_routes(local_api: str) -> None:
+    with pytest.raises(HTTPError) as bad_messages:
+        _request(
+            local_api + "/api/v1/chat",
+            method="POST",
+            payload={"messages": []},
+        )
+    assert bad_messages.value.code == 400
+    error = json.loads(bad_messages.value.read().decode("utf-8"))
+    assert error["error"]["type"] == "invalid_request_error"
+
+    with pytest.raises(HTTPError) as unknown:
+        _request(
+            local_api + "/api/v1/not-a-route",
+            method="POST",
+            payload={"prompt": "test"},
+        )
+    assert unknown.value.code == 404
+
+
+def test_api_key_is_required_when_configured() -> None:
+    key = "test-local-key-" + ("x" * 24)
+    server = create_server(FakeRuntime(), host="127.0.0.1", port=0, api_key=key)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with pytest.raises(HTTPError) as unauthorized:
+            _request(base_url + "/api/v1/health")
+        assert unauthorized.value.code == 401
+        status, response = _request(base_url + "/api/v1/health", key=key)
+        assert status == 200
+        assert response["status"] == "ok"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_console_sends_messages_only_to_loopback_api(local_api: str) -> None:
+    response = send_chat(
+        local_api,
+        [{"role": "user", "content": "Проверь локальный API"}],
+        max_tokens=8,
+        top_k=1,
+    )
+    assert response["message"]["content"] == "Jarvis local test reply: Проверь локальный API"
+    assert response["usage"]["completion_tokens"] == 6
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1:8765",
+        "http://example.com:8765",
+        "http://192.168.1.2:8765",
+        "http://user:pass@127.0.0.1:8765",
+        "http://127.0.0.1:8765/path-that-calls-something",
+    ],
+)
+def test_console_refuses_non_local_or_ambiguous_urls(url: str) -> None:
+    with pytest.raises(ValueError):
+        validate_local_api_url(url)
+
+
+def test_console_normalizes_ipv4_local_url() -> None:
+    assert validate_local_api_url("http://127.0.0.1:8765") == (
+        "http://127.0.0.1:8765/api/v1/chat"
+    )

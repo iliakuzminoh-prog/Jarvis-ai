@@ -193,3 +193,60 @@ license metadata. The SFT stage makes a fresh deterministic train/validation
 split from the exported conversation pairs. Review the selected dataset
 version and its contents before treating every exported pair as appropriate
 training material.
+
+
+## 9. Jarvis Local API (fully local inference)
+
+The API server loads a Jarvis checkpoint directly into \`JarvisRuntime\`.
+Inference does not call a hosted provider and does not require Internet access.
+The API listens on loopback by default, so other computers cannot connect unless
+you deliberately change the bind address.
+
+Start it from the repository root:
+
+    python -m brain.server --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --host 127.0.0.1 --port 8765
+
+In a second terminal, start the interactive Python client:
+
+    python -m brain.console
+
+Type questions normally. Use \`/clear\` to clear the conversation and \`/exit\`
+to close the console. The console sends requests only to 127.0.0.1, localhost
+or ::1 and refuses non-local addresses.
+
+Native endpoints:
+
+- \`GET /api/v1/health\` — model readiness, device, parameter count and context.
+- \`GET /api/v1/models\` — loaded Jarvis checkpoint metadata.
+- \`GET /api/v1/openapi.json\` — local OpenAPI 3.1 specification.
+- \`POST /api/v1/chat\` — multi-message conversation request.
+- \`POST /api/v1/generate\` — one-shot text generation request.
+
+Example chat request:
+
+    {
+      "messages": [
+        {"role": "system", "content": "Answer clearly."},
+        {"role": "user", "content": "What is 2 + 2?"}
+      ],
+      "max_tokens": 64,
+      "temperature": 0.7,
+      "top_p": 0.9,
+      "top_k": 40
+    }
+
+The chat response contains \`message.content\`, \`finish_reason\`, and token
+usage. All server-side inference is local to the loaded checkpoint. The legacy
+\`/v1/chat/completions\` route remains as a transport adapter for the existing
+Android client; it is not a connection to OpenAI.
+
+To make the API available to another device on a trusted local network, bind
+to the machine's LAN interface and set \`JARVIS_API_KEY\` to a random secret of
+at least 24 characters. Do not expose the built-in plain-HTTP server directly
+to the Internet; use a trusted HTTPS reverse proxy for remote access.
+
+**Important:** a functioning API is not the same as a capable trained model.
+It will faithfully run whatever checkpoint you give it. A random or tiny smoke
+checkpoint will produce poor text. Do not evaluate answer quality until a
+substantial reviewed corpus has been used for training and held-out benchmarks
+show measurable performance.
