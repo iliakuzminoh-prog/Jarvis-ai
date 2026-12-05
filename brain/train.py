@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -71,6 +72,15 @@ class TokenBlockDataset(Dataset):
             dtype=np.int64,
         ).copy()
         return torch.from_numpy(x), torch.from_numpy(y)
+
+
+
+def sha256_file(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def set_seed(seed: int) -> None:
@@ -154,6 +164,7 @@ def train(args: argparse.Namespace) -> Path:
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     tokenizer = JarvisTokenizer(args.tokenizer)
+    tokenizer_sha256 = sha256_file(args.tokenizer)
     train_dataset = TokenBlockDataset(args.train_tokens, args.sequence_length)
     validation_dataset = TokenBlockDataset(
         args.validation_tokens,
@@ -232,6 +243,9 @@ def train(args: argparse.Namespace) -> Path:
             raise ValueError("Unsupported checkpoint format")
         if checkpoint.get("config") != config.to_dict():
             raise ValueError("Checkpoint architecture does not match the requested configuration")
+        saved_tokenizer_hash = checkpoint.get("tokenizer_sha256")
+        if saved_tokenizer_hash is not None and saved_tokenizer_hash != tokenizer_sha256:
+            raise ValueError("Checkpoint tokenizer SHA-256 does not match the requested tokenizer")
         model.load_state_dict(checkpoint["model_state"])
         optimizer.load_state_dict(checkpoint["optimizer_state"])
         if checkpoint.get("scaler_state"):
@@ -264,6 +278,7 @@ def train(args: argparse.Namespace) -> Path:
             "best_checkpoint_step": best_checkpoint_step,
             "best_validation": best_validation,
             "tokenizer_path": str(Path(args.tokenizer).resolve()),
+            "tokenizer_sha256": tokenizer_sha256,
         }
         atomic_save(initial_checkpoint, best_path)
         atomic_save(initial_checkpoint, last_path)
@@ -369,6 +384,7 @@ def train(args: argparse.Namespace) -> Path:
                     "best_checkpoint_step": best_checkpoint_step,
                     "best_validation": best_validation,
                     "tokenizer_path": str(Path(args.tokenizer).resolve()),
+            "tokenizer_sha256": tokenizer_sha256,
                 }
                 atomic_save(payload, last_path)
                 if improved:
