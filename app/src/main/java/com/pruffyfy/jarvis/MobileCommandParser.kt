@@ -13,9 +13,9 @@ internal enum class DeviceNavigationAction(val minimumApi: Int) {
     NOTIFICATIONS(16),
     QUICK_SETTINGS(17),
     POWER_DIALOG(21),
-    SPLIT_SCREEN(30),
     LOCK_SCREEN(28),
-    TAKE_SCREENSHOT(28)
+    TAKE_SCREENSHOT(28),
+    SPLIT_SCREEN(30)
 }
 
 internal enum class DeviceSettingsPage {
