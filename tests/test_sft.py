@@ -182,6 +182,10 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
             "config": config.to_dict(),
             "model_state": base_model.state_dict(),
             "tokenizer_sha256": sha256_file(tmp_path / "tokenizer.model"),
+            "model_provenance": {
+                "source_model_id": "test/Qwen-fixture",
+                "source_revision": "unit-test-revision",
+            },
         },
         base_checkpoint,
     )
@@ -228,6 +232,10 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
     ), "SFT must update at least one model parameter from the base checkpoint"
     assert payload["base_checkpoint_sha256"]
     assert payload["tokenizer_sha256"]
+    assert payload["model_provenance"] == {
+        "source_model_id": "test/Qwen-fixture",
+        "source_revision": "unit-test-revision",
+    }
     assert (run_dir / "jarvis-last.pt").is_file()
     summary = json.loads(
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
@@ -242,10 +250,13 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
     args.steps = 3
     resumed = train(args)
     assert resumed.is_file()
+    resumed_payload = torch.load(resumed, map_location="cpu", weights_only=True)
+    assert resumed_payload["model_provenance"] == payload["model_provenance"]
     resumed_summary = json.loads(
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
     )
     assert resumed_summary["steps_completed"] == 3
+    assert resumed_summary["model_provenance"] == payload["model_provenance"]
 
     from brain.server import JarvisRuntime
     runtime = JarvisRuntime(resumed, tmp_path / "tokenizer.model")
