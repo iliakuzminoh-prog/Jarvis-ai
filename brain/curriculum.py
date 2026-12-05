@@ -209,8 +209,9 @@ def _combinatorics(rng: random.Random, level: int, lang: str) -> tuple[str, str,
 
 
 def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]:
-    """Teach the exact, bounded local-tool action protocol used by the agent."""
-    action_kind = (level - 1 + rng.randrange(4)) % 4
+    """Teach safe local file and document-generation tool selection."""
+    action_kind = (level - 1 + rng.randrange(7)) % 7
+
     if action_kind == 0:
         request_ru = "Покажи список файлов в текущей рабочей папке."
         request_en = "List the files in the current workspace directory."
@@ -237,7 +238,7 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
             "tool": "workspace_search_text",
             "arguments": {"query": term, "directory": "."},
         }
-    else:
+    elif action_kind == 3:
         filename = rng.choice(("draft.txt", "summary.txt", "todo.txt"))
         note = rng.choice(
             (
@@ -258,11 +259,89 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
                 "overwrite": False,
             },
         }
+    elif action_kind == 4:
+        filename = rng.choice(("summary.xlsx", "project.xlsx", "tasks.xlsx"))
+        title = rng.choice(("Project summary", "Task report", "Local data"))
+        rows = [
+            ["Tasks", rng.randint(1, 100)],
+            ["Status", rng.choice(("ready", "in progress", "review"))],
+        ]
+        request_ru = f"Создай Excel-файл {filename} с листом Summary, колонками Metric и Value, и двумя строками данных."
+        request_en = f"Create an Excel file named {filename} with a Summary sheet, Metric and Value columns, and two data rows."
+        action = {
+            "action": "tool_call",
+            "tool": "create_xlsx_workbook",
+            "arguments": {
+                "path": "reports/" + filename,
+                "title": title,
+                "sheets": [
+                    {
+                        "name": "Summary",
+                        "headers": ["Metric", "Value"],
+                        "rows": rows,
+                        "freeze_panes": "A2",
+                        "auto_filter": True,
+                    }
+                ],
+                "overwrite": False,
+            },
+        }
+    elif action_kind == 5:
+        filename = rng.choice(("summary.docx", "project.docx", "notes.docx"))
+        title = rng.choice(("Project summary", "Jarvis notes", "Task report"))
+        heading = rng.choice(("Overview", "Results", "Next steps"))
+        paragraph = rng.choice(
+            (
+                "The local task has been recorded.",
+                "The project is being checked.",
+                "The document was created by a local tool.",
+            )
+        )
+        request_ru = f"Создай документ Word {filename} с заголовком {title}, подзаголовком {heading} и одним абзацем."
+        request_en = f"Create Word document {filename} with title {title}, section heading {heading}, and one paragraph."
+        action = {
+            "action": "tool_call",
+            "tool": "create_docx_document",
+            "arguments": {
+                "path": "reports/" + filename,
+                "title": title,
+                "blocks": [
+                    {"type": "heading", "level": 1, "text": heading},
+                    {"type": "paragraph", "text": paragraph},
+                ],
+                "overwrite": False,
+            },
+        }
+    else:
+        filename = rng.choice(("summary.pdf", "project.pdf", "report.pdf"))
+        title = rng.choice(("Project summary", "Jarvis report", "Local results"))
+        paragraph = rng.choice(
+            (
+                "This PDF was produced by the local Jarvis workspace.",
+                "The requested report is ready for review.",
+                "This document contains the generated project summary.",
+            )
+        )
+        request_ru = f"Создай PDF-файл {filename} с заголовком {title} и одним абзацем."
+        request_en = f"Create PDF file {filename} with title {title} and one paragraph."
+        action = {
+            "action": "tool_call",
+            "tool": "create_pdf_document",
+            "arguments": {
+                "path": "reports/" + filename,
+                "title": title,
+                "blocks": [
+                    {"type": "heading", "level": 1, "text": title},
+                    {"type": "paragraph", "text": paragraph},
+                ],
+                "page_size": "A4",
+                "overwrite": False,
+            },
+        }
 
     question = _format(lang, request_ru, request_en)
     answer = json.dumps(action, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return question, answer, "json"
-
 
 _FAMILY_BUILDERS.update({
     "arithmetic": _arithmetic,
