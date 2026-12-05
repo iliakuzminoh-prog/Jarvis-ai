@@ -147,10 +147,41 @@ CURRICULUM_TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
 )
 
 
-def build_tool_instruction(
+def compact_schema(schema: Any, *, depth: int = 0) -> dict[str, Any]:
+    """Keep useful nested argument names while bounding prompt size."""
+    if not isinstance(schema, dict):
+        return {"type": "object"}
+    compact: dict[str, Any] = {}
+    for key in ("type", "enum", "description", "required", "additionalProperties"):
+        if key not in schema:
+            continue
+        value = schema[key]
+        if key == "description" and isinstance(value, str):
+            value = value[:100]
+        elif key == "enum" and isinstance(value, list):
+            value = value[:6]
+        elif key == "required" and isinstance(value, list):
+            value = value[:12]
+        compact[key] = value
+
+    if depth < 3 and isinstance(schema.get("properties"), dict):
+        compact["properties"] = {
+            name: compact_schema(value, depth=depth + 1)
+            for name, value in list(schema["properties"].items())[:16]
+        }
+    if depth < 4 and isinstance(schema.get("items"), dict):
+        compact["items"] = compact_schema(schema["items"], depth=depth + 1)
+    if depth < 3 and isinstance(schema.get("anyOf"), list):
+        compact["anyOf"] = [
+            compact_schema(value, depth=depth + 1)
+            for value in schema["anyOf"][:3]
+        ]
+    return compact
+
+
+def compact_tool_definitions(
     definitions: list[dict[str, Any]] | tuple[dict[str, Any], ...],
-) -> str:
-    """Create the same instruction block for training and inference."""
+) -> list[dict[str, Any]]:
     compact: list[dict[str, Any]] = []
     for item in definitions:
         if not isinstance(item, dict):
@@ -164,10 +195,21 @@ def build_tool_instruction(
             {
                 "name": name,
                 "description": str(description)[:180],
-                "parameters": parameters,
+                "parameters": compact_schema(parameters),
             }
         )
-    schema = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+    return compact
+
+
+def build_tool_instruction(
+    definitions: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> str:
+    """Create the same compact tool instruction block for training and inference."""
+    schema = json.dumps(
+        compact_tool_definitions(definitions),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     return BASE_TOOL_PROTOCOL + "\nAvailable local tools and JSON argument schemas:\n" + schema
 
 
