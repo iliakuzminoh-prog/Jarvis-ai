@@ -207,8 +207,12 @@ class JarvisLanguageModel(nn.Module):
         if targets is not None:
             if targets.shape != token_ids.shape:
                 raise ValueError("targets must have the same shape as token_ids")
+            if not torch.any(targets != -100):
+                raise ValueError("targets must contain at least one non-ignored token")
             loss = F.cross_entropy(
-                logits.reshape(-1, logits.size(-1)), targets.reshape(-1)
+                logits.reshape(-1, logits.size(-1)),
+                targets.reshape(-1),
+                ignore_index=-100,
             )
         return logits, loss
 
