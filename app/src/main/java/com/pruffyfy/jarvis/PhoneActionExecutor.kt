@@ -77,42 +77,113 @@ internal object PhoneActionExecutor {
         activity: Activity,
         action: DeviceNavigationAction
     ): PhoneActionResult {
-        if (JarvisAccessibilityService.performAction(action)) {
-            return when (action) {
-                DeviceNavigationAction.HOME -> success("Открыл главный экран Android.")
-                DeviceNavigationAction.BACK -> success("Выполнил системную команду «Назад».")
-                DeviceNavigationAction.RECENTS -> success("Открыл список последних приложений.")
-                DeviceNavigationAction.NOTIFICATIONS -> success("Открыл панель уведомлений.")
-                DeviceNavigationAction.QUICK_SETTINGS -> success("Открыл быстрые настройки Android.")
+        return when (JarvisAccessibilityService.performAction(action)) {
+            DeviceActionStatus.PERFORMED -> success(navigationSuccessMessage(action))
+            DeviceActionStatus.SERVICE_DISABLED -> {
+                showAccessibilityServiceDisclosure(activity)
+                failure(
+                    "Команда не выполнена: службу Jarvis ещё нужно отдельно включить в настройках Android. " +
+                        "После включения повтори команду."
+                )
             }
+            DeviceActionStatus.UNSUPPORTED -> failure(navigationUnsupportedMessage(action))
+            DeviceActionStatus.FAILED -> failure(
+                "Android не выполнил системную команду «${navigationActionLabel(action)}». " +
+                    "Возможно, действие недоступно на текущем экране или ограничено производителем."
+            )
+        }
+    }
+
+    private fun navigationSuccessMessage(action: DeviceNavigationAction): String = when (action) {
+        DeviceNavigationAction.HOME -> "Открыл главный экран Android."
+        DeviceNavigationAction.BACK -> "Выполнил системную команду «Назад»."
+        DeviceNavigationAction.RECENTS -> "Открыл список последних приложений."
+        DeviceNavigationAction.NOTIFICATIONS -> "Открыл панель уведомлений."
+        DeviceNavigationAction.QUICK_SETTINGS -> "Открыл быстрые настройки Android."
+        DeviceNavigationAction.LOCK_SCREEN -> "Android заблокировал экран."
+        DeviceNavigationAction.POWER_DIALOG ->
+            "Открыл системное меню питания. Выключение или перезагрузка требуют твоего подтверждения в Android."
+        DeviceNavigationAction.TAKE_SCREENSHOT ->
+            "Передал Android команду сделать снимок экрана. Jarvis не читает и не отправляет изображение."
+        DeviceNavigationAction.SPLIT_SCREEN ->
+            "Передал Android команду включить разделённый экран."
+    }
+
+    private fun navigationActionLabel(action: DeviceNavigationAction): String = when (action) {
+        DeviceNavigationAction.HOME -> "Домой"
+        DeviceNavigationAction.BACK -> "Назад"
+        DeviceNavigationAction.RECENTS -> "Последние приложения"
+        DeviceNavigationAction.NOTIFICATIONS -> "Уведомления"
+        DeviceNavigationAction.QUICK_SETTINGS -> "Быстрые настройки"
+        DeviceNavigationAction.LOCK_SCREEN -> "Блокировка экрана"
+        DeviceNavigationAction.POWER_DIALOG -> "Меню питания"
+        DeviceNavigationAction.TAKE_SCREENSHOT -> "Снимок экрана"
+        DeviceNavigationAction.SPLIT_SCREEN -> "Разделённый экран"
+    }
+
+    private fun navigationUnsupportedMessage(action: DeviceNavigationAction): String = when (action) {
+        DeviceNavigationAction.LOCK_SCREEN ->
+            "Блокировка через эту системную команду требует Android 9 или новее."
+        DeviceNavigationAction.TAKE_SCREENSHOT ->
+            "Системный снимок экрана через эту команду требует Android 9 или новее."
+        DeviceNavigationAction.SPLIT_SCREEN ->
+            "Разделённый экран недоступен на этом устройстве или сейчас не поддерживается системной оболочкой."
+        else ->
+            "Системная команда «${navigationActionLabel(action)}» не поддерживается этой версией Android."
+    }
+
+    private fun showAccessibilityServiceDisclosure(activity: Activity) {
+        val preferences = activity.getSharedPreferences("jarvis", Activity.MODE_PRIVATE)
+        val disclosureAccepted = preferences.getBoolean(ACCESSIBILITY_DISCLOSURE_KEY, false)
+
+        val message = if (disclosureAccepted) {
+            "Чтобы использовать системные команды, включи службу Jarvis в настройках специальных возможностей Android. " +
+                "После включения вернись в Jarvis и повтори команду. Службу можно выключить там же в любой момент."
+        } else {
+            "Для системных команд Android предлагает включить службу Jarvis в настройках специальных возможностей. " +
+                "Перед согласием ознакомься с тем, что именно делает служба.\n\n" +
+                "• Android передаёт службе только события о смене активного окна. Jarvis не читает их содержимое и не сохраняет эти события.\n" +
+                "• Служба не читает текст на экране, поля ввода, переписку, уведомления, пароли или платёжные данные.\n" +
+                "• Она не нажимает произвольные кнопки, не выполняет жесты и не снимает экран автоматически.\n" +
+                "• Снимок экрана создаётся только по твоей отдельной прямой команде штатной функцией Android. Jarvis не получает пиксели изображения и не отправляет снимок.\n" +
+                "• Доступные команды: Домой, Назад, последние приложения, уведомления, быстрые настройки, блокировка экрана, системное меню питания, снимок экрана и разделённый экран, когда Android их поддерживает.\n" +
+                "• Меню питания остаётся под твоим контролем: выключение и перезагрузка требуют отдельного выбора в Android. Покупки, вызовы и сообщения служба не выполняет.\n\n" +
+                "Служба не является средством обхода защиты Android. Её можно отключить в системных настройках."
         }
 
         AlertDialog.Builder(activity)
-            .setTitle("Доступ к системной навигации")
-            .setMessage(
-                "Для этой команды требуется отдельно включить службу Jarvis в настройках специальных " +
-                    "возможностей Android. Служба выполняет только пять явных команд: Домой, Назад, " +
-                    "Недавние приложения, Уведомления и Быстрые настройки. Она не читает содержимое " +
-                    "экрана, поля ввода или платёжные данные и не нажимает произвольные кнопки."
+            .setTitle(
+                if (disclosureAccepted) "Включение системных команд"
+                else "Отдельное согласие на системное управление"
             )
+            .setMessage(message)
             .setNegativeButton("Не сейчас", null)
-            .setPositiveButton("Открыть настройки") { _, _ ->
+            .setPositiveButton(
+                if (disclosureAccepted) "Открыть настройки"
+                else "Согласиться и открыть настройки"
+            ) { _, _ ->
+                if (!disclosureAccepted) {
+                    preferences.edit()
+                        .putBoolean(ACCESSIBILITY_DISCLOSURE_KEY, true)
+                        .apply()
+                }
                 try {
                     activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 } catch (_: ActivityNotFoundException) {
                     android.widget.Toast.makeText(
                         activity,
-                        "Настройки специальных возможностей недоступны.",
+                        "Настройки специальных возможностей недоступны на этом устройстве.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } catch (_: SecurityException) {
+                    android.widget.Toast.makeText(
+                        activity,
+                        "Android не разрешил открыть настройки специальных возможностей.",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
             }
             .show()
-
-        return failure(
-            "Android пока не разрешил системную навигацию. " +
-                "Я показал, где можно отдельно включить и в любой момент отключить эту возможность."
-        )
     }
 
     private fun setTimer(activity: Activity, seconds: Int): PhoneActionResult {
@@ -352,6 +423,7 @@ internal object PhoneActionExecutor {
         val packageName: String
     )
 
+    private const val ACCESSIBILITY_DISCLOSURE_KEY = "accessibility_disclosure_accepted.v1"
     private const val MAX_TIMER_SECONDS = 86_400
     private const val MAX_SEARCH_LENGTH = 500
     private const val MAX_APP_QUERY_LENGTH = 80
