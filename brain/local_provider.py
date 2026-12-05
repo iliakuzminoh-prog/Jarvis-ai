@@ -36,7 +36,7 @@ class LocalJarvisToolProvider:
         runtime: LocalRuntimeProtocol,
         *,
         max_new_tokens: int = 256,
-        max_tool_schema_chars: int = 4_000,
+        max_tool_schema_chars: int = 8_000,
     ) -> None:
         if not 16 <= max_new_tokens <= 2_048:
             raise ValueError("max_new_tokens must be between 16 and 2048")

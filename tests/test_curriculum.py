@@ -246,6 +246,9 @@ def test_local_tool_use_tasks_generate_strict_json_actions():
         "create_xlsx_workbook",
         "create_docx_document",
         "create_pdf_document",
+        "jarvis_memory_search",
+        "jarvis_memory_save",
+        "jarvis_memory_forget",
     }
 
 
@@ -304,7 +307,7 @@ def test_json_tool_answer_checker_is_case_sensitive_inside_argument_values():
 def test_local_tool_protocol_contains_all_default_workspace_artifact_tools():
     from brain.tool_protocol import CURRICULUM_TOOL_SYSTEM_PROMPT
 
-    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 4_000
+    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 6_000
     for name in (
         "workspace_list_files",
         "workspace_read_file",
@@ -313,5 +316,8 @@ def test_local_tool_protocol_contains_all_default_workspace_artifact_tools():
         "create_xlsx_workbook",
         "create_docx_document",
         "create_pdf_document",
+        "jarvis_memory_search",
+        "jarvis_memory_save",
+        "jarvis_memory_forget",
     ):
         assert name in CURRICULUM_TOOL_SYSTEM_PROMPT
