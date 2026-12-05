@@ -5,7 +5,8 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- The Android app also handles a bounded set of native phone commands offline: timers, alarms, dialler hand-off, web search, HTTPS site opening, launcher-app opening and battery status. Unknown requests still use the configured assistant endpoint.
+- The Android app handles explicit native phone commands offline: timers, alarms, dialler hand-off, web search, HTTPS site opening, launcher-app opening and battery status.
+- A user-enabled Android navigation service adds five direct system actions: Home, Back, Recents, Notifications and Quick Settings. It does not read active screen content or click arbitrary app controls.
 - **Push-to-talk voice input:** the microphone permission is requested only after the user taps the mic button. Android's speech service recognizes one phrase and places it in the chat input for review; Send is disabled while recording and the mic button becomes Stop. The user must press Send after reviewing the text. Recognition is cancelled when the app goes to the background. There is no background microphone listener.
 - **Spoken answers:** each assistant reply has a speak/stop control. An optional auto-speak switch is saved locally. Speech uses the Android text-to-speech engine, with Russian/English language selection and long-message chunking. Voice availability and offline behavior depend on the speech engine and installed voice data.
 - brain/ — Jarvis's own decoder-only Transformer, tokenizer, OASST1 importer, provenance-aware data preparation, teacher/judge synthetic-data pipeline, pretraining, benchmark evaluation and local inference server.
@@ -20,7 +21,7 @@ The brain package is an independently trainable software foundation. It does not
 
 See brain/README.md for the reproducible setup, data formats, training commands, evaluation process, and limitations.
 
-See [the open-ended capability architecture](docs/vision/architecture-and-capabilities.md) for the planned multi-provider, research, memory, media, file, voice and mobile-tool design. That document distinguishes implemented features from planned work.
+See [the Jarvis architecture and capability roadmap](docs/vision/architecture-and-capabilities.md) for the own-intelligence core, Android tools, research, memory, media and artifact plans. The document distinguishes implemented features from planned work.
 
 ## Data and security
 
