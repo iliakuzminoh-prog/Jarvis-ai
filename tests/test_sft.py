@@ -219,8 +219,13 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
     )
     checkpoint = train(args)
     payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    base_payload = torch.load(base_checkpoint, map_location="cpu", weights_only=True)
     assert payload["format_version"] == 2
     assert payload["training_stage"] == "assistant_sft"
+    assert any(
+        not torch.equal(payload["model_state"][name], base_payload["model_state"][name])
+        for name in payload["model_state"]
+    ), "SFT must update at least one model parameter from the base checkpoint"
     assert payload["base_checkpoint_sha256"]
     assert payload["tokenizer_sha256"]
     assert (run_dir / "jarvis-last.pt").is_file()
