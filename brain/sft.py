@@ -159,7 +159,13 @@ def build_sft_index(
 
             raw_group_id = record.get("group_id")
             if raw_group_id is None:
-                group_identity = "sample:" + digest
+                # Without an explicit conversation ID, keep every variant of the
+                # same final user prompt in one split, even when answers differ.
+                final_user_prompt = normalized_history[-1]["content"]
+                prompt_digest = hashlib.sha256(
+                    final_user_prompt.encode("utf-8")
+                ).hexdigest()
+                group_identity = "prompt:" + prompt_digest
             elif isinstance(raw_group_id, str) and raw_group_id.strip():
                 group_identity = (
                     str(record["source"]).strip()
