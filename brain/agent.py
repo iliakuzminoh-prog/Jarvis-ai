@@ -206,7 +206,19 @@ class AgentConfig:
     max_steps: int = 8
     max_tool_calls: int = 12
     max_total_tool_output_chars: int = 60_000
-    max_calls_per_tool: dict[str, int] = field(default_factory=dict)
+    max_calls_per_tool: dict[str, int] = field(default_factory=lambda: {
+        "workspace_list_files": 4,
+        "workspace_read_file": 8,
+        "workspace_search_text": 4,
+        "workspace_write_file": 6,
+        "create_xlsx_workbook": 2,
+        "create_docx_document": 2,
+        "create_pdf_document": 2,
+        "build_dotnet_windows_exe": 2,
+        "build_android_debug_apk": 2,
+        "run_dotnet_tests": 3,
+        "run_android_unit_tests": 3,
+    })
 
     def validate(self) -> None:
         if not 1 <= self.max_steps <= 32:
