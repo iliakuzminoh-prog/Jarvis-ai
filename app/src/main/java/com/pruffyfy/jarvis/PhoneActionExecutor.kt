@@ -38,18 +38,28 @@ internal object PhoneActionExecutor {
         activity: Activity,
         page: DeviceSettingsPage
     ): String {
-        val (action, label) = when (page) {
-            DeviceSettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS to "Wi-Fi"
-            DeviceSettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS to "Bluetooth"
-            DeviceSettingsPage.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS to "геолокации"
-            DeviceSettingsPage.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS to "экрана"
-            DeviceSettingsPage.SOUND -> Settings.ACTION_SOUND_SETTINGS to "звука"
-            DeviceSettingsPage.NOTIFICATIONS -> Settings.ACTION_NOTIFICATION_SETTINGS to "уведомлений"
-            DeviceSettingsPage.BATTERY -> Settings.ACTION_BATTERY_SAVER_SETTINGS to "энергосбережения"
+        val intent = when (page) {
+            DeviceSettingsPage.WIFI -> Intent(Settings.ACTION_WIFI_SETTINGS)
+            DeviceSettingsPage.BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            DeviceSettingsPage.LOCATION -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            DeviceSettingsPage.DISPLAY -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            DeviceSettingsPage.SOUND -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            DeviceSettingsPage.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+            DeviceSettingsPage.BATTERY -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        }
+        val label = when (page) {
+            DeviceSettingsPage.WIFI -> "Wi-Fi"
+            DeviceSettingsPage.BLUETOOTH -> "Bluetooth"
+            DeviceSettingsPage.LOCATION -> "геолокации"
+            DeviceSettingsPage.DISPLAY -> "экрана"
+            DeviceSettingsPage.SOUND -> "звука"
+            DeviceSettingsPage.NOTIFICATIONS -> "уведомлений Jarvis"
+            DeviceSettingsPage.BATTERY -> "энергосбережения"
         }
         return launch(
             activity,
-            Intent(action),
+            intent,
             "Открыл настройки $label. Переключатель остаётся под твоим управлением.",
             "На этом устройстве Android не предоставил страницу настроек $label."
         )
