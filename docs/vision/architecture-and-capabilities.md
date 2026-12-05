@@ -69,18 +69,22 @@ The Jarvis core should choose capabilities by task fit, measured reliability, pe
 
 ## Planned capability areas
 
-### 1. General intelligence and model choice
+### 1. Jarvis-owned intelligence core
 
-Jarvis should support several independent providers rather than a single hard-coded model. The user should be able to select a provider/model explicitly or use automatic routing. The system should support fallback only when the alternative has the required capability and the user has enabled that fallback.
+The main product goal is an assistant whose reasoning, planning, memory, task execution and evaluation belong to Jarvis itself. The current development track does not include Gemini API integration or require a hosted third-party chat model for its core design.
 
-Target provider families:
-- OpenAI: Responses API and supported tools.
-- Anthropic: Messages API, tool use and available vision features.
-- Google: Gemini API, multimodal inputs, tools, image and video capabilities.
-- Local: compatible local inference engines and Jarvis-owned checkpoints.
-- Custom: additional adapters that implement the Jarvis provider contract.
+The own intelligence stack must grow through measurable work:
+- A trainable Jarvis language model and versioned tokenizer.
+- A task planner that turns a user request into small, inspectable steps.
+- A tool registry with typed inputs, permission checks, timeouts, retries and cancellation.
+- Working memory for the active task and durable memory controlled by the user.
+- A verification stage that checks tool results instead of trusting the model's claim.
+- Fixed Russian/English benchmarks and independent held-out evaluations.
+- A learning pipeline that reviews failures and improves training data/code without silently rewriting production behavior.
 
-Model names and API surfaces change. Adapters need versioned schemas, compatibility tests and deprecation checks instead of scattering vendor-specific request formats through the mobile app.
+Third-party specialist services, if ever added, are optional extensions that the user explicitly chooses. They are not Jarvis's identity or the source of its core reasoning.
+
+AGI is a research ambition, not a feature that can honestly be declared finished by adding a class or training loop. Progress must be demonstrated on broad, independent evaluations for reasoning, planning, tool use, factual accuracy, robustness and transfer to unfamiliar tasks.
 
 ### 2. Research and browser
 
@@ -160,7 +164,7 @@ The Android experience should be redesigned as a distinctive, polished AI worksp
 - Visible model/capability status without overwhelming the chat.
 - A unified attachment tray and media gallery.
 - Accessible controls, responsive layouts, reduced-motion support and clear loading/error states.
-- Inspiration from the clarity and usability of ChatGPT, Gemini and Claude, without copying their branding or exact screens.
+- Inspiration from the clarity and usability of leading AI products, without copying their branding or exact screens.
 
 ## Evaluation and quality gates
 
@@ -206,8 +210,3 @@ The Jarvis-owned model code currently contains a decoder-only Transformer, token
 
 Not yet complete: general autonomous planning, broad supported app integrations, reliable browser research with citations, file/build workflows from Android, image/video generation and a trained high-quality Jarvis-owned model. Do not describe these as implemented until the execution paths, permission flows, tests and runtime verification exist.
 
-## Upstream API references
-
-- OpenAI Responses API migration and tool support: https://platform.openai.com/docs/guides/migrate-to-responses
-- Anthropic model lifecycle and deprecation guidance: https://platform.claude.com/docs/en/about-claude/model-deprecations
-- Google Gemini API capabilities and current guides: https://ai.google.dev/gemini-api/docs
