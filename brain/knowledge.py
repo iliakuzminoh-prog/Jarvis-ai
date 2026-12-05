@@ -18,7 +18,7 @@ from typing import Any, Iterator
 from urllib.parse import urlsplit
 
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _REJECTED_LICENSES = {"unknown", "none", "unlicensed", "all rights reserved"}
 _TOKEN_RE = re.compile(r"(?u)\b[\w]{2,}\b")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])\s+|\n+")
@@ -181,6 +181,11 @@ def build_index(
                     source_url TEXT,
                     history_url TEXT,
                     attribution TEXT,
+                    source_dump TEXT,
+                    dataset_revision TEXT,
+                    page_id TEXT,
+                    revision_id TEXT,
+                    revision_timestamp TEXT,
                     license TEXT NOT NULL,
                     license_url TEXT,
                     language TEXT,
@@ -254,14 +259,31 @@ def build_index(
                     license_url = _safe_source_url(record.get("license_url"))
                     attribution = record.get("attribution")
                     language = record.get("language")
+                    provenance_text = {
+                        field_name: record.get(field_name)
+                        for field_name in (
+                            "source_dump", "dataset_revision", "revision_timestamp"
+                        )
+                    }
+                    provenance_ids = {
+                        field_name: record.get(field_name)
+                        for field_name in ("page_id", "revision_id")
+                    }
                     for field_name, field_value in (
                         ("attribution", attribution),
                         ("language", language),
+                        *provenance_text.items(),
                     ):
                         if field_value is not None and (
                             not isinstance(field_value, str) or len(field_value) > 256
                         ):
                             raise ValueError(f"{field_name} must be a short string")
+                    for field_name, field_value in provenance_ids.items():
+                        if field_value is not None and (
+                            not isinstance(field_value, (str, int))
+                            or len(str(field_value)) > 512
+                        ):
+                            raise ValueError(f"{field_name} must be a short string or integer")
 
                     digest = _document_digest(text)
                     try:
@@ -269,8 +291,10 @@ def build_index(
                             """
                             INSERT INTO documents(
                                 source, source_id, title, source_url, history_url,
-                                attribution, license, license_url, language, content_sha256
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                attribution, source_dump, dataset_revision, page_id,
+                                revision_id, revision_timestamp, license, license_url,
+                                language, content_sha256
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 source.strip(),
@@ -279,6 +303,11 @@ def build_index(
                                 source_url,
                                 history_url,
                                 attribution,
+                                provenance_text["source_dump"],
+                                provenance_text["dataset_revision"],
+                                str(provenance_ids["page_id"]) if provenance_ids["page_id"] is not None else None,
+                                str(provenance_ids["revision_id"]) if provenance_ids["revision_id"] is not None else None,
+                                provenance_text["revision_timestamp"],
                                 license_name.strip(),
                                 license_url,
                                 language,
@@ -386,6 +415,11 @@ class LocalKnowledgeIndex:
                     documents.source_url,
                     documents.history_url,
                     documents.attribution,
+                    documents.source_dump,
+                    documents.dataset_revision,
+                    documents.page_id,
+                    documents.revision_id,
+                    documents.revision_timestamp,
                     documents.license,
                     documents.license_url,
                     documents.language,
@@ -407,6 +441,7 @@ class LocalKnowledgeIndex:
         for row in rows:
             (
                 document_id, source, source_id, title, source_url, history_url, attribution,
+                source_dump, dataset_revision, page_id, revision_id, revision_timestamp,
                 license_name, license_url, language, content, relevance,
             ) = row
             if int(document_id) in seen_document_ids:
@@ -428,6 +463,11 @@ class LocalKnowledgeIndex:
                     "source_url": source_url,
                     "history_url": history_url,
                     "attribution": attribution,
+                    "source_dump": source_dump,
+                    "dataset_revision": dataset_revision,
+                    "page_id": page_id,
+                    "revision_id": revision_id,
+                    "revision_timestamp": revision_timestamp,
                     "license": license_name,
                     "license_url": license_url,
                     "language": language,
@@ -488,7 +528,8 @@ class LocalKnowledgeIndex:
                 key: item[key]
                 for key in (
                     "title", "source", "source_id", "source_url", "history_url",
-                    "attribution", "license", "license_url", "language",
+                    "attribution", "source_dump", "dataset_revision", "page_id",
+                    "revision_id", "revision_timestamp", "license", "license_url", "language",
                     "confidence", "matched_terms",
                 )
             }
