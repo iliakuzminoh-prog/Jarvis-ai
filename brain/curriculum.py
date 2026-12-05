@@ -20,7 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-CURRICULUM_VERSION = 1
+from .tool_protocol import CURRICULUM_TOOL_SYSTEM_PROMPT
+
+CURRICULUM_VERSION = 2
 SOURCE_NAME = "jarvis-offline-procedural-curriculum-v1"
 SOURCE_LICENSE = "CC0-1.0"
 MAX_CASES = 1_000_000_000
@@ -305,7 +307,7 @@ def make_task(index: int, *, seed: int = 20261205, families: tuple[str, ...] = _
     language = "ru" if rng.random() < 0.7 else "en"
     question, answer, answer_type = _FAMILY_BUILDERS[family](rng, level, language)
     task_id = f"jpc{CURRICULUM_VERSION}-{seed:016x}-{index:012d}"
-    return {
+    task = {
         "id": task_id,
         "question": question,
         "prompt": question,
@@ -323,6 +325,9 @@ def make_task(index: int, *, seed: int = 20261205, families: tuple[str, ...] = _
         "seed": seed,
         "index": index,
     }
+    if family == "tool_use":
+        task["system_prompt"] = CURRICULUM_TOOL_SYSTEM_PROMPT
+    return task
 
 
 def iter_tasks(
