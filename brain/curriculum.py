@@ -209,8 +209,8 @@ def _combinatorics(rng: random.Random, level: int, lang: str) -> tuple[str, str,
 
 
 def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]:
-    """Teach local workspace, document and explicit memory tool selection."""
-    action_kind = (level - 1 + rng.randrange(10)) % 10
+    """Teach local workspace, document, memory and Windows desktop tool selection."""
+    action_kind = (level - 1 + rng.randrange(15)) % 15
 
     if action_kind == 0:
         request_ru = "Покажи список файлов в текущей рабочей папке."
@@ -364,7 +364,7 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
                 "user_confirmed": True,
             },
         }
-    else:
+    elif action_kind == 9:
         memory_id = rng.randint(1, 100)
         request_ru = f"Забудь сохранённую запись с номером {memory_id}."
         request_en = f"Forget saved memory entry number {memory_id}."
@@ -372,6 +372,58 @@ def _tool_use(rng: random.Random, level: int, lang: str) -> tuple[str, str, str]
             "action": "tool_call",
             "tool": "jarvis_memory_forget",
             "arguments": {"memory_id": memory_id, "user_confirmed": True},
+        }
+    elif action_kind == 10:
+        request_ru = "Покажи список приложений, доступных через меню Пуск Windows."
+        request_en = "List applications available through the Windows Start Menu."
+        action = {
+            "action": "tool_call",
+            "tool": "desktop_list_apps",
+            "arguments": {},
+        }
+    elif action_kind == 11:
+        request_ru = "Покажи список открытых окон Windows и их идентификаторы."
+        request_en = "List visible Windows windows and their IDs."
+        action = {
+            "action": "tool_call",
+            "tool": "desktop_list_windows",
+            "arguments": {},
+        }
+    elif action_kind == 12:
+        app_id = "7f31a9d48c2e6b1054aa"
+        request_ru = f"Открой приложение Windows с ID {app_id}."
+        request_en = f"Open the Windows application with ID {app_id}."
+        action = {
+            "action": "tool_call",
+            "tool": "desktop_open_app",
+            "arguments": {"app_id": app_id, "user_confirmed": True},
+        }
+    elif action_kind == 13:
+        window_id = rng.randint(1000, 99999)
+        request_ru = f"Переключись на видимое окно Windows с ID {window_id}."
+        request_en = f"Focus the visible Windows window with ID {window_id}."
+        action = {
+            "action": "tool_call",
+            "tool": "desktop_focus_window",
+            "arguments": {"window_id": window_id, "user_confirmed": True},
+        }
+    else:
+        window_id = rng.randint(1000, 99999)
+        text_to_type = rng.choice((
+            "Привет! Это тест ввода текста.",
+            "Проверьте, пожалуйста, этот документ.",
+            "The local desktop text entry was requested.",
+        ))
+        request_ru = f"Напечатай в активном окне ID {window_id} текст: {text_to_type}"
+        request_en = f"Type into active window ID {window_id} this text: {text_to_type}"
+        action = {
+            "action": "tool_call",
+            "tool": "desktop_type_text",
+            "arguments": {
+                "target_window_id": window_id,
+                "text": text_to_type,
+                "user_confirmed": True,
+            },
         }
 
     question = _format(lang, request_ru, request_en)
