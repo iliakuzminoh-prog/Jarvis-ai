@@ -85,7 +85,7 @@ class LocalAPIProvider:
             or (port is not None and not 1 <= port <= 65_535)
         ):
             raise ValueError(
-                "The local model endpoint must use plain HTTP on 127.0.0.1, localhost, or ::1"
+                "The local model endpoint must use plain HTTP and a loopback host: 127.0.0.1, localhost, or ::1"
             )
 
         path = parsed.path.rstrip("/")
