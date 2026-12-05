@@ -2,7 +2,7 @@ name: Jarvis Brain Tests
 
 on:
   push:
-    branches: [main, feature/jarvis-owned-brain, feature/brain-wikimedia-corpus-import, feature/brain-offline-capability-benchmark]
+    branches: [main, feature/jarvis-owned-brain, feature/brain-wikimedia-corpus-import, feature/brain-offline-capability-benchmark, feature/brain-assistant-only-sft]
     paths:
       - "brain/**"
       - "tests/**"
