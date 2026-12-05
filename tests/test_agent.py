@@ -333,7 +333,7 @@ def test_agent_enforces_per_tool_call_budget_without_blocking_other_tools():
         "additionalProperties": False,
     }
     registry.register(
-        name="web_search",
+        name="bounded_lookup",
         description="A bounded search test tool.",
         parameters=empty_schema,
         handler=search_handler,
@@ -351,7 +351,7 @@ def test_agent_enforces_per_tool_call_budget_without_blocking_other_tools():
             {
                 "id": f"search-{index}",
                 "type": "function",
-                "function": {"name": "web_search", "arguments": "{}"},
+                "function": {"name": "bounded_lookup", "arguments": "{}"},
             }
         )
     calls_list.append(
@@ -370,7 +370,7 @@ def test_agent_enforces_per_tool_call_budget_without_blocking_other_tools():
     result = Agent(
         provider,
         registry,
-        AgentConfig(max_tool_calls=10, max_calls_per_tool={"web_search": 3}),
+        AgentConfig(max_tool_calls=10, max_calls_per_tool={"bounded_lookup": 3}),
     ).run([{"role": "user", "content": "Search and then use the other tool"}])
 
     tool_messages = [
@@ -386,6 +386,6 @@ def test_agent_enforces_per_tool_call_budget_without_blocking_other_tools():
 
 def test_agent_config_rejects_invalid_per_tool_call_limits():
     with pytest.raises(ValueError, match="between 1 and 64"):
-        AgentConfig(max_calls_per_tool={"web_search": 0}).validate()
+        AgentConfig(max_calls_per_tool={"bounded_lookup": 0}).validate()
     with pytest.raises(ValueError, match="invalid tool name"):
         AgentConfig(max_calls_per_tool={"Shell.exec": 2}).validate()
