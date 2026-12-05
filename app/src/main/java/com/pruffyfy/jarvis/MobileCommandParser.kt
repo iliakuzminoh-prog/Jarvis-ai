@@ -14,8 +14,19 @@ internal enum class DeviceNavigationAction {
     QUICK_SETTINGS
 }
 
+internal enum class DeviceSettingsPage {
+    WIFI,
+    BLUETOOTH,
+    LOCATION,
+    DISPLAY,
+    SOUND,
+    NOTIFICATIONS,
+    BATTERY
+}
+
 internal sealed class MobileCommand {
     data class NavigateSystem(val action: DeviceNavigationAction) : MobileCommand()
+    data class OpenSystemSettings(val page: DeviceSettingsPage) : MobileCommand()
     data class SetTimer(val seconds: Int) : MobileCommand()
     data class SetAlarm(val hour: Int, val minute: Int) : MobileCommand()
     data class DialNumber(val number: String) : MobileCommand()
@@ -96,6 +107,40 @@ internal object MobileCommandParser {
         "open quick settings" to DeviceNavigationAction.QUICK_SETTINGS
     )
 
+    private val settingsCommands = mapOf(
+        "открой настройки wifi" to DeviceSettingsPage.WIFI,
+        "открой настройки wi-fi" to DeviceSettingsPage.WIFI,
+        "настройки wifi" to DeviceSettingsPage.WIFI,
+        "wifi settings" to DeviceSettingsPage.WIFI,
+        "open wifi settings" to DeviceSettingsPage.WIFI,
+        "открой настройки bluetooth" to DeviceSettingsPage.BLUETOOTH,
+        "открой настройки блютуз" to DeviceSettingsPage.BLUETOOTH,
+        "настройки bluetooth" to DeviceSettingsPage.BLUETOOTH,
+        "bluetooth settings" to DeviceSettingsPage.BLUETOOTH,
+        "open bluetooth settings" to DeviceSettingsPage.BLUETOOTH,
+        "открой настройки геолокации" to DeviceSettingsPage.LOCATION,
+        "открой настройки местоположения" to DeviceSettingsPage.LOCATION,
+        "настройки геолокации" to DeviceSettingsPage.LOCATION,
+        "location settings" to DeviceSettingsPage.LOCATION,
+        "open location settings" to DeviceSettingsPage.LOCATION,
+        "открой настройки экрана" to DeviceSettingsPage.DISPLAY,
+        "открой настройки дисплея" to DeviceSettingsPage.DISPLAY,
+        "настройки дисплея" to DeviceSettingsPage.DISPLAY,
+        "display settings" to DeviceSettingsPage.DISPLAY,
+        "open display settings" to DeviceSettingsPage.DISPLAY,
+        "открой настройки звука" to DeviceSettingsPage.SOUND,
+        "настройки звука" to DeviceSettingsPage.SOUND,
+        "sound settings" to DeviceSettingsPage.SOUND,
+        "open sound settings" to DeviceSettingsPage.SOUND,
+        "открой настройки уведомлений" to DeviceSettingsPage.NOTIFICATIONS,
+        "настройки уведомлений" to DeviceSettingsPage.NOTIFICATIONS,
+        "notification settings" to DeviceSettingsPage.NOTIFICATIONS,
+        "open notification settings" to DeviceSettingsPage.NOTIFICATIONS,
+        "открой настройки энергосбережения" to DeviceSettingsPage.BATTERY,
+        "настройки энергосбережения" to DeviceSettingsPage.BATTERY,
+        "battery saver settings" to DeviceSettingsPage.BATTERY
+    )
+
     private val domainLike = Regex(
         "^(?:https?://)?(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+" +
             "(?::[0-9]{1,5})?(?:/[^\\s]*)?$",
@@ -110,6 +155,9 @@ internal object MobileCommandParser {
 
         navigationCommands[text.lowercase()]?.let {
             return MobileCommand.NavigateSystem(it)
+        }
+        settingsCommands[text.lowercase()]?.let {
+            return MobileCommand.OpenSystemSettings(it)
         }
 
         russianTimer.matchEntire(text)?.let { return parseTimer(it.groupValues[1], it.groupValues[2]) }
