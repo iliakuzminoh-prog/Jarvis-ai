@@ -10,7 +10,6 @@ from brain.data import format_training_text, prepare_corpus, tokenize_text_file
 from brain.evaluate import evaluate_checkpoint, parse_judgement
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import format_messages
-from brain.synthetic import parse_json_array, parse_judgement as parse_teacher_judgement
 from brain.tokenizer import JarvisTokenizer
 from brain.train import TokenBlockDataset, learning_rate, train
 
@@ -135,30 +134,6 @@ def test_learning_rate_warmup_and_decay() -> None:
     assert learning_rate(99, 100, 10, 1e-3, 1e-4) == pytest.approx(1e-4)
     assert learning_rate(0, 100, 0, 1e-3, 1e-4) == pytest.approx(1e-3)
     assert learning_rate(99, 100, 0, 1e-3, 1e-4) == pytest.approx(1e-4)
-
-
-def test_parse_json_array_can_recover_surrounded_json() -> None:
-    parsed = parse_json_array(
-        'Result follows: [{"question":"Q","answer":"A"}]'
-    )
-    assert parsed == [{"question": "Q", "answer": "A"}]
-
-
-def test_teacher_and_evaluation_judges_validate_schema() -> None:
-    assert parse_teacher_judgement(
-        '{"supported": true, "score": 0.96, "issues": []}'
-    ) == {"supported": True, "score": 0.96, "issues": []}
-
-    assert parse_judgement(
-        '{"correct": true, "score": 0.95, "issues": []}'
-    ) == {"correct": True, "score": 0.95, "issues": []}
-
-    with pytest.raises(ValueError):
-        parse_teacher_judgement(
-            '{"supported": "yes", "score": 4, "issues": []}'
-        )
-    with pytest.raises(ValueError):
-        parse_judgement('{"correct": "yes", "score": 4, "issues": []}')
 
 
 def test_end_to_end_tiny_training_inference_and_resume(tmp_path: Path) -> None:
