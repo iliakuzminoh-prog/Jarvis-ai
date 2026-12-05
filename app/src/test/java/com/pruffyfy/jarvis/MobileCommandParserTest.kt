@@ -7,6 +7,61 @@ import org.junit.Test
 class MobileCommandParserTest {
 
     @Test
+    fun parsesExplicitAndroidGlobalNavigationCommandsInRussian() {
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.HOME),
+            MobileCommandParser.parse("домой")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.BACK),
+            MobileCommandParser.parse("назад")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.RECENTS),
+            MobileCommandParser.parse("открой последние приложения")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.NOTIFICATIONS),
+            MobileCommandParser.parse("покажи уведомления")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.QUICK_SETTINGS),
+            MobileCommandParser.parse("открой быстрые настройки")
+        )
+    }
+
+    @Test
+    fun parsesExplicitAndroidGlobalNavigationCommandsInEnglish() {
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.HOME),
+            MobileCommandParser.parse("go home")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.BACK),
+            MobileCommandParser.parse("go back")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.RECENTS),
+            MobileCommandParser.parse("show recents")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.NOTIFICATIONS),
+            MobileCommandParser.parse("open notifications")
+        )
+        assertEquals(
+            MobileCommand.NavigateSystem(DeviceNavigationAction.QUICK_SETTINGS),
+            MobileCommandParser.parse("open quick settings")
+        )
+    }
+
+    @Test
+    fun navigationCommandsMustBeExplicitAndDoNotCaptureGeneralQuestions() {
+        assertNull(MobileCommandParser.parse("расскажи про быстрые настройки Android"))
+        assertNull(MobileCommandParser.parse("как вернуться на главный экран"))
+        assertNull(MobileCommandParser.parse("уведомления Android"))
+    }
+
+    @Test
     fun parsesRussianTimersIntoSeconds() {
         assertEquals(MobileCommand.SetTimer(300), MobileCommandParser.parse("поставь таймер на 5 минут"))
         assertEquals(MobileCommand.SetTimer(45), MobileCommandParser.parse("таймер на 45 секунд"))
