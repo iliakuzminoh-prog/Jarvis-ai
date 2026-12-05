@@ -5,13 +5,13 @@ Jarvis is being developed as a mobile Android assistant with its own locally tra
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis host. Recent dialogue is encrypted locally and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — local Transformer training/inference, nine-family offline procedural curriculum, rights-gated local document import, local checkpoint evaluation, tool orchestration and workspace artifact/build tools.
+- brain/ — local Transformer training/inference, nine-family offline procedural curriculum, rights-gated local document import, offline hardware preflight, a finite resumable self-improvement pipeline, local checkpoint evaluation, tool orchestration and workspace artifact/build tools.
 - tests/ — automated checks for the model, training path, question generator, local evaluator, local tool protocol, file safety and artifact generation.
 - .github/workflows/ — Android APK build and Python brain regression CI. GitHub Actions is only the code CI host; Jarvis does not connect to GitHub during inference.
 
 ## Current development state
 
-The local model architecture, tokenizer, training pipeline, offline question generator and local checkpoint evaluator are implemented. The question generator can address up to one billion deterministic task indexes in eight procedural categories, but that is a capacity of the generator, not a claim that one billion tasks have been generated or evaluated.
+The local model architecture, tokenizer, training pipeline, offline question generator and local checkpoint evaluator are implemented. The question generator can address up to one billion deterministic task indexes in nine procedural categories, including structured local tool calls, but that is generator capacity, not a claim that one billion tasks have been generated or evaluated.
 
 The agent server now uses Jarvis's own checkpoint and tokenizer. It no longer requires a hosted chat model, web-search API or remote image API. If local model files are missing, the server refuses to start. Local registered tools include workspace file operations, native XLSX/DOCX/PDF generation and opt-in isolated EXE/APK build/test recipes.
 
