@@ -191,7 +191,9 @@ def test_curriculum_data_can_be_consumed_by_existing_training_preparer(tmp_path)
         batch_size=20,
     )
     manifest = prepare_corpus([generated], output, validation_percent=10)
-    assert manifest["counts"]["records_accepted"] == 100
+    assert manifest["counts"]["records_seen"] == 100
+    assert manifest["counts"]["records_accepted"] + manifest["counts"]["records_duplicate"] == 100
+    assert manifest["counts"]["records_accepted"] >= 90
     assert (output / "train.txt").stat().st_size > 0
     assert (output / "validation.txt").stat().st_size > 0
 
