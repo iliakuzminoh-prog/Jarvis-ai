@@ -396,3 +396,25 @@ def test_qwen_split_half_rotary_embedding_layout() -> None:
 
     assert torch.equal(qwen_layout, torch.tensor([[[[-3.0, -4.0, 1.0, 2.0]]]]))
     assert torch.equal(jarvis_layout, torch.tensor([[[[-2.0, 1.0, -4.0, 3.0]]]]))
+
+
+def test_format_messages_uses_native_qwen_chatml_when_tokenizer_is_supplied() -> None:
+    class QwenTokenizer:
+        chat_style = "qwen2"
+
+    formatted = format_messages(
+        [
+            {"role": "system", "content": "Follow the rules."},
+            {"role": "user", "content": "Hello."},
+            {"role": "assistant", "content": "Hi."},
+            {"role": "user", "content": "Second question."},
+        ],
+        QwenTokenizer(),
+    )
+    assert formatted == (
+        "<|im_start|>system\\nFollow the rules.<|im_end|>\\n"
+        "<|im_start|>user\\nHello.<|im_end|>\\n"
+        "<|im_start|>assistant\\nHi.<|im_end|>\\n"
+        "<|im_start|>user\\nSecond question.<|im_end|>\\n"
+        "<|im_start|>assistant\\n"
+    )
