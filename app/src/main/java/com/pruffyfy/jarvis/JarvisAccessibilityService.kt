@@ -62,17 +62,16 @@ class JarvisAccessibilityService : AccessibilityService() {
             val service = activeService?.get() ?: return DeviceActionStatus.SERVICE_DISABLED
 
             return try {
-                if (action == DeviceNavigationAction.SPLIT_SCREEN) {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                        return DeviceActionStatus.UNSUPPORTED
-                    }
-                    val available = service.systemActions.any {
-                        it.id == AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
-                    }
+                val androidAction = action.toAndroidAction()
+
+                // Android 11+ exposes the actions supported by the current device state.
+                // Do not call a global action that the system does not currently advertise.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val available = service.systemActions.any { it.id == androidAction }
                     if (!available) return DeviceActionStatus.UNSUPPORTED
                 }
 
-                if (service.performGlobalAction(action.toAndroidAction())) {
+                if (service.performGlobalAction(androidAction)) {
                     DeviceActionStatus.PERFORMED
                 } else {
                     DeviceActionStatus.FAILED
