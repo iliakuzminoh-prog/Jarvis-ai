@@ -1,0 +1,268 @@
+package com.pruffyfy.jarvis
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.content.pm.PackageManager
+import java.util.Locale
+
+/**
+ * Executes only explicit, bounded Android intents.
+ *
+ * It never places calls, sends messages, changes system settings, or performs purchases directly.
+ * Dialling opens the system dialler; timers and alarms are handed to the Clock app for review.
+ */
+internal object PhoneActionExecutor {
+
+    fun execute(activity: Activity, command: MobileCommand): String {
+        return when (command) {
+            is MobileCommand.SetTimer -> setTimer(activity, command.seconds)
+            is MobileCommand.SetAlarm -> setAlarm(activity, command.hour, command.minute)
+            is MobileCommand.DialNumber -> openDialler(activity, command.number)
+            is MobileCommand.SearchWeb -> searchWeb(activity, command.query)
+            is MobileCommand.OpenWebsite -> openWebsite(activity, command.address)
+            is MobileCommand.OpenApplication -> openApplication(activity, command.name)
+            MobileCommand.BatteryStatus -> readBatteryStatus(activity)
+        }
+    }
+
+    private fun setTimer(activity: Activity, seconds: Int): String {
+        if (seconds !in 1..MAX_TIMER_SECONDS) {
+            return "Для таймера допустимо от 1 секунды до 24 часов."
+        }
+
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, "Jarvis")
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+
+        return launch(
+            activity,
+            intent,
+            "Открыл системные Часы и передал таймер на ${formatDuration(seconds)}. " +
+                "Проверь параметры и подтверди запуск в приложении Часы.",
+            "На телефоне не найдено приложение Часы, которое умеет принимать таймеры."
+        )
+    }
+
+    private fun setAlarm(activity: Activity, hour: Int, minute: Int): String {
+        if (hour !in 0..23 || minute !in 0..59) {
+            return "Время будильника должно быть в диапазоне 00:00–23:59."
+        }
+
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, "Jarvis")
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+
+        return launch(
+            activity,
+            intent,
+            "Открыл системные Часы и передал время ${"%02d".format(hour)}:" +
+                "${"%02d".format(minute)}. Проверь и подтверди будильник в приложении Часы.",
+            "На телефоне не найдено приложение Часы, которое умеет создавать будильники."
+        )
+    }
+
+    private fun openDialler(activity: Activity, number: String): String {
+        val safeNumber = number.filter { it.isDigit() || it == '+' }
+        val digitCount = safeNumber.count(Char::isDigit)
+        if (digitCount !in 3..20 ||
+            safeNumber.count { it == '+' } > 1 ||
+            (safeNumber.contains('+') && !safeNumber.startsWith('+'))
+        ) {
+            return "Номер выглядит некорректно. Я не стал открывать набор."
+        }
+
+        val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", safeNumber, null))
+        return launch(
+            activity,
+            intent,
+            "Открыл системный экран набора номера ${safeNumber}. Вызов не начат: нажми кнопку вызова сам.",
+            "На телефоне не найдено приложение для набора номера."
+        )
+    }
+
+    private fun searchWeb(activity: Activity, query: String): String {
+        val safeQuery = query.trim()
+        if (safeQuery.isBlank() || safeQuery.length > MAX_SEARCH_LENGTH) {
+            return "Поисковый запрос пустой или слишком длинный."
+        }
+
+        val uri = Uri.parse("https://www.google.com/search")
+            .buildUpon()
+            .appendQueryParameter("q", safeQuery)
+            .build()
+        return launch(
+            activity,
+            Intent(Intent.ACTION_VIEW, uri),
+            "Открыл поиск в браузере по запросу: «$safeQuery».",
+            "Не найден браузер, способный открыть страницу поиска."
+        )
+    }
+
+    private fun openWebsite(activity: Activity, address: String): String {
+        val rawAddress = address.trim()
+        val normalized = when {
+            rawAddress.startsWith("https://", ignoreCase = true) -> rawAddress
+            rawAddress.startsWith("http://", ignoreCase = true) ->
+                return "Для безопасности открываю сайты только по HTTPS. Укажи HTTPS-адрес."
+            else -> "https://$rawAddress"
+        }
+
+        val uri = try {
+            Uri.parse(normalized)
+        } catch (_: Exception) {
+            return "Адрес сайта некорректен."
+        }
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
+            return "Адрес сайта некорректен. Нужен обычный HTTPS-адрес."
+        }
+
+        return launch(
+            activity,
+            Intent(Intent.ACTION_VIEW, uri),
+            "Передал Android запрос на открытие сайта ${uri.host}.",
+            "Не найден браузер, способный открыть этот сайт."
+        )
+    }
+
+    private fun openApplication(activity: Activity, requestedName: String): String {
+        val query = normalize(requestedName)
+        if (query.isBlank() || query.length > MAX_APP_QUERY_LENGTH) {
+            return "Название приложения пустое или слишком длинное."
+        }
+
+        val launcherIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+
+        val installedApps = try {
+            activity.packageManager
+                .queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+                .mapNotNull { info ->
+                    val appInfo = info.activityInfo ?: return@mapNotNull null
+                    val label = info.loadLabel(activity.packageManager)?.toString()?.trim()
+                        .orEmpty()
+                    if (label.isBlank()) null else AppCandidate(
+                        label = label,
+                        packageName = appInfo.packageName
+                    )
+                }
+                .distinctBy { it.packageName }
+        } catch (error: Exception) {
+            return "Android не разрешил получить список приложений: " +
+                (error.message ?: "неизвестная ошибка")
+        }
+
+        val exactMatches = installedApps.filter { normalize(it.label) == query }
+        val candidates = when {
+            exactMatches.isNotEmpty() -> exactMatches
+            else -> installedApps.filter {
+                val label = normalize(it.label)
+                label.startsWith(query) || label.contains(query)
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            return "Не нашёл установленное приложение «$requestedName». " +
+                "Проверь название в меню приложений."
+        }
+        if (candidates.size > 1) {
+            val names = candidates.take(MAX_SUGGESTIONS).joinToString("、") { it.label }
+            return "Нашёл несколько приложений: $names. Уточни точное название."
+        }
+
+        val selected = candidates.single()
+        if (selected.packageName == activity.packageName) {
+            return "Jarvis уже открыт."
+        }
+
+        val launchIntent = try {
+            activity.packageManager.getLaunchIntentForPackage(selected.packageName)
+        } catch (_: Exception) {
+            null
+        } ?: return "Android не предоставил экран запуска для «${selected.label}»."
+
+        return launch(
+            activity,
+            launchIntent,
+            "Android принял запрос на открытие приложения «${selected.label}».",
+            "Не удалось открыть приложение «${selected.label}»."
+        )
+    }
+
+    private fun readBatteryStatus(activity: Activity): String {
+        val battery = try {
+            activity.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )
+        } catch (error: Exception) {
+            return "Не удалось прочитать состояние батареи: " +
+                (error.message ?: "неизвестная ошибка")
+        } ?: return "Android не предоставил данные о батарее."
+
+        val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return "Android вернул некорректные данные о заряде."
+
+        val percent = (level * 100f / scale).toInt().coerceIn(0, 100)
+        val state = when (battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "идёт зарядка"
+            BatteryManager.BATTERY_STATUS_FULL -> "полностью заряжена"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "не заряжается"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "зарядка не идёт"
+            else -> "статус зарядки неизвестен"
+        }
+        return "Заряд батареи: $percent%. Состояние: $state."
+    }
+
+    private fun launch(
+        activity: Activity,
+        intent: Intent,
+        successMessage: String,
+        unavailableMessage: String
+    ): String {
+        return try {
+            activity.startActivity(intent)
+            successMessage
+        } catch (_: ActivityNotFoundException) {
+            unavailableMessage
+        } catch (error: SecurityException) {
+            "Android заблокировал это действие: ${error.message ?: "нет разрешения"}"
+        } catch (error: Exception) {
+            "Не удалось передать действие Android: ${error.message ?: "неизвестная ошибка"}"
+        }
+    }
+
+    private fun formatDuration(totalSeconds: Int): String {
+        val hours = totalSeconds / 3_600
+        val minutes = (totalSeconds % 3_600) / 60
+        val seconds = totalSeconds % 60
+        return when {
+            hours > 0 && minutes > 0 -> "$hours ч $minutes мин"
+            hours > 0 -> "$hours ч"
+            minutes > 0 && seconds > 0 -> "$minutes мин $seconds сек"
+            minutes > 0 -> "$minutes мин"
+            else -> "$seconds сек"
+        }
+    }
+
+    private fun normalize(value: String): String =
+        value.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    private data class AppCandidate(
+        val label: String,
+        val packageName: String
+    )
+
+    private const val MAX_TIMER_SECONDS = 86_400
+    private const val MAX_SEARCH_LENGTH = 500
+    private const val MAX_APP_QUERY_LENGTH = 80
+    private const val MAX_SUGGESTIONS = 5
+}
