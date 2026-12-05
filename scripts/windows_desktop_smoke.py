@@ -41,9 +41,12 @@ def main() -> None:
 
         for page in ("brain", "memory", "files", "pc", "settings", "overview"):
             app.show_page(page)
+        app.root.after(500, app.close)
+        app.run()
         print("Windows Tkinter desktop smoke test passed.")
     finally:
-        app.close()
+        if not app.closing:
+            app.close()
 
 
 if __name__ == "__main__":
