@@ -10,8 +10,8 @@ from brain.curriculum_eval import run_local_curriculum
 
 
 class FakeLocalRuntime:
-    def __init__(self, *, seed=1, correct=True):
-        self.seed = seed
+    def __init__(self, *, answers=None, correct=True):
+        self.answers = answers or {}
         self.correct = correct
         self.calls = 0
 
@@ -27,14 +27,7 @@ class FakeLocalRuntime:
         self.calls += 1
         question = messages[-1]["content"]
         if self.correct:
-            answer = next(
-                (
-                    make_task(index, seed=self.seed)["answer"]
-                    for index in range(10_000)
-                    if make_task(index, seed=self.seed)["question"] == question
-                ),
-                "not-found",
-            )
+            answer = self.answers.get(question, "not-found")
         else:
             answer = "incorrect-answer"
         assert max_tokens > 0
@@ -42,6 +35,14 @@ class FakeLocalRuntime:
         assert top_p == 1.0
         assert top_k == 1
         return answer, 17, len(answer.split())
+
+
+def make_runtime(seed, count):
+    answers = {
+        make_task(index, seed=seed)["question"]: make_task(index, seed=seed)["answer"]
+        for index in range(count)
+    }
+    return FakeLocalRuntime(answers=answers)
 
 
 def make_files(tmp_path):
@@ -55,7 +56,7 @@ def make_files(tmp_path):
 def test_local_evaluator_runs_own_model_and_records_exact_accuracy(tmp_path):
     checkpoint, tokenizer = make_files(tmp_path)
     output = tmp_path / "predictions.jsonl"
-    runtime = FakeLocalRuntime(seed=2026)
+    runtime = make_runtime(2026, 16)
 
     summary = run_local_curriculum(
         checkpoint_path=checkpoint,
@@ -107,7 +108,7 @@ def test_local_evaluator_resumes_without_duplicate_records(tmp_path):
     partial = tmp_path / "partial.jsonl"
     full = tmp_path / "full.jsonl"
 
-    first_runtime = FakeLocalRuntime(seed=7)
+    first_runtime = make_runtime(7, 20)
     first = run_local_curriculum(
         checkpoint_path=checkpoint,
         tokenizer_path=tokenizer,
@@ -122,7 +123,7 @@ def test_local_evaluator_resumes_without_duplicate_records(tmp_path):
     assert first["total_completed"] == 6
     assert first_runtime.calls == 6
 
-    resumed_runtime = FakeLocalRuntime(seed=7)
+    resumed_runtime = make_runtime(7, 20)
     resumed = run_local_curriculum(
         checkpoint_path=checkpoint,
         tokenizer_path=tokenizer,
@@ -133,7 +134,7 @@ def test_local_evaluator_resumes_without_duplicate_records(tmp_path):
         runtime=resumed_runtime,
         resume=True,
     )
-    full_runtime = FakeLocalRuntime(seed=7)
+    full_runtime = make_runtime(7, 20)
     baseline = run_local_curriculum(
         checkpoint_path=checkpoint,
         tokenizer_path=tokenizer,
@@ -186,7 +187,7 @@ def test_local_evaluator_rejects_changed_checkpoint_on_resume(tmp_path):
         count=6,
         seed=1,
         batch_size=2,
-        runtime=FakeLocalRuntime(seed=1),
+        runtime=make_runtime(1, 6),
         max_batches=1,
     )
     checkpoint.write_bytes(b"changed checkpoint")
@@ -198,7 +199,7 @@ def test_local_evaluator_rejects_changed_checkpoint_on_resume(tmp_path):
             count=6,
             seed=1,
             batch_size=2,
-            runtime=FakeLocalRuntime(seed=1),
+            runtime=make_runtime(1, 6),
             resume=True,
         )
 
@@ -215,7 +216,7 @@ def test_local_evaluator_does_not_claim_completion_when_output_budget_is_hit(tmp
         seed=77,
         batch_size=100,
         max_output_bytes=1_000_000,
-        runtime=FakeLocalRuntime(seed=77, correct=False),
+        runtime=FakeLocalRuntime(correct=False),
     )
     assert partial["complete"] is False
     assert partial["stop_reason"] == "output_budget"
@@ -225,7 +226,7 @@ def test_local_evaluator_does_not_claim_completion_when_output_budget_is_hit(tmp
 def test_local_evaluator_records_model_and_answer_tokens(tmp_path):
     checkpoint, tokenizer = make_files(tmp_path)
     output = tmp_path / "tokens.jsonl"
-    runtime = FakeLocalRuntime(seed=44)
+    runtime = make_runtime(44, 8)
 
     summary = run_local_curriculum(
         checkpoint_path=checkpoint,
