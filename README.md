@@ -1,17 +1,17 @@
 # Jarvis
 
-Jarvis is being developed as a mobile Android AI assistant with an independently trainable language-model stack.
+Jarvis is being developed as a Windows desktop AI workspace backed by a local inference engine. The Android client remains in the repository as a compatibility target, but the primary product direction is the Windows desktop application.
 
 ## Repository structure
 
-- app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, deterministic CC0 curriculum generator, read-only dataset auditor, offline benchmark, local tools, SQLite FTS5 knowledge retrieval, local REST API, Python console and Tkinter desktop UI.
+- brain/ — Jarvis's own decoder-only Transformer, tokenizer, reviewed OASST1 and Wikimedia importers, provenance-preserving corpus preparation, pretraining, assistant-only SFT, deterministic CC0 curriculum generator, read-only dataset auditor, offline benchmark, local tools, SQLite FTS5 knowledge retrieval, local REST API, Python console and Windows desktop workspace.
+- app/ — Existing Android compatibility client. It is not the primary interface or the focus of current desktop work.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
 ## Current development state
 
-The Android app builds in GitHub Actions. Its chat layer sends recent conversation context and stores that conversation locally in encrypted form. It now displays which local engine handled each answer and shows clickable HTTPS source references with license labels. Engine and source metadata are saved alongside the encrypted history. The previous plaintext API-key preference is migrated only after the encrypted write succeeds.
+The Windows desktop is the primary client. Its current workspace provides navigation for Overview, Chat, Brain, Memory, Files and Projects, PC Control, and Settings. The chat connects only to a loopback Jarvis API, sends bounded conversation context, shows which local engine handled each answer, and opens source links only when they use HTTPS. The Android client remains available as a separate compatibility application.
 
 The from-scratch Jarvis Transformer still starts with random weights and is not a capable assistant by itself. A separate, tested import path now supports a real pretrained Qwen2.5-0.5B-Instruct checkpoint: it preserves the native Qwen tokenizer/chat format, maps the source weights into Jarvis's model, and retains upstream model provenance. This is a genuine pretrained Qwen model running inside Jarvis, not a model trained from scratch by this project. The project also includes a reproducible nine-category Russian/English curriculum, a read-only dataset auditor, source-aware retrieval, local tools, the shared question router, and Android/Windows clients.
 
@@ -63,4 +63,4 @@ Or start the checkpoint, local API and desktop window together:
 
     python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite
 
-The desktop UI uses Tkinter from the standard Python installation. Its self-hosted mode stops the local API when the window closes. Both desktop modes connect only to localhost, keep conversation context, display the producing engine and list clickable HTTPS sources. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
+The desktop workspace uses Tkinter from the standard Python installation and draws its own interface artwork at runtime. It does not depend on paid UI packages or bundled third-party image, font, voice, or music assets. Its self-hosted mode stops the local API when the window closes. Both desktop modes connect only to localhost, keep bounded conversation context, display the producing engine and list clickable HTTPS sources. The Memory, Files, and PC Control pages explicitly disclose which backends are not yet connected. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.

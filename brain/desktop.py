@@ -1,19 +1,24 @@
-"""Desktop chat UI for the local Jarvis API (Tkinter, no extra UI packages).
+"""Windows-first desktop workspace for the local Jarvis API.
+
+The interface is built with Python's standard Tkinter library. It uses original
+vector shapes drawn at runtime and does not bundle third-party images, fonts,
+sounds, web assets, or hosted UI services.
 
 Run:
     python -m brain.desktop --url http://127.0.0.1:8765
 
-Start brain.server separately with a local Jarvis checkpoint first. The desktop
-client deliberately accepts only loopback HTTP URLs and never calls a hosted
-model provider directly.
+Or start a local checkpoint and its API with the desktop:
+    python -m brain.desktop --checkpoint PATH --tokenizer PATH --device auto
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import queue
-import sys
 import threading
+import urllib.error
+import urllib.request
 import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
@@ -31,6 +36,78 @@ MAX_HISTORY_MESSAGES = 20
 MAX_HISTORY_CHARS = 18_000
 MAX_SINGLE_MESSAGE_CHARS = 8_000
 MAX_DISPLAYED_SOURCES = 5
+
+COLORS = {
+    "background": "#080D16",
+    "sidebar": "#0B1220",
+    "surface": "#101A2A",
+    "surface_alt": "#142136",
+    "surface_hover": "#1A2B43",
+    "border": "#22334D",
+    "border_soft": "#1B2A40",
+    "text": "#F1F5FC",
+    "muted": "#9AAAC1",
+    "subtle": "#6F829F",
+    "accent": "#6FA8FF",
+    "accent_bright": "#8DBBFF",
+    "accent_dark": "#244C83",
+    "green": "#63D5B0",
+    "amber": "#E7BC73",
+    "red": "#F08E98",
+}
+
+NAV_ITEMS = (
+    ("overview", "Обзор", "⌂", "Главная панель"),
+    ("chat", "Диалог", "◉", "Работа с локальной моделью"),
+    ("brain", "Мозг", "◇", "Модель и интеллект"),
+    ("memory", "Память", "◷", "История и заметки"),
+    ("files", "Файлы и проекты", "▧", "Рабочие материалы"),
+    ("pc", "Управление ПК", "⌘", "Разрешённые действия"),
+    ("settings", "Настройки", "⚙", "Параметры приложения"),
+)
+
+SECTION_DETAILS = {
+    "brain": (
+        "Мозг Jarvis",
+        "Здесь будет управление локальными моделями, проверка их состояния и оценка качества.",
+        "МЕНЕДЖЕР МОДЕЛЕЙ ЕЩЁ НЕ ПОДКЛЮЧЁН",
+        "Сейчас приложение загружает модель, указанную при запуске. Интерфейс не подменяет "
+        "её другой моделью и не заявляет о качестве, которое ещё не измерено.",
+    ),
+    "memory": (
+        "Память Jarvis",
+        "Управление контекстом диалогов и будущей долговременной памятью.",
+        "ДОЛГОВРЕМЕННАЯ ПАМЯТЬ НЕ ПОДКЛЮЧЕНА",
+        "Текущий диалог хранится в оперативной памяти окна и исчезает после его закрытия. "
+        "Эта страница пока ничего не сохраняет на диск.",
+    ),
+    "files": (
+        "Файлы и проекты",
+        "Рабочее пространство для документов, исходного кода и результатов задач.",
+        "ФАЙЛОВЫЕ ОПЕРАЦИИ НЕ ПОДКЛЮЧЕНЫ",
+        "Пока Jarvis не создаёт и не изменяет файлы из этой страницы. Здесь нет фиктивных "
+        "кнопок, которые обещают действие, но ничего не делают.",
+    ),
+    "pc": (
+        "Управление компьютером",
+        "Панель разрешённых локальных действий Windows.",
+        "АГЕНТ УПРАВЛЕНИЯ ПК НЕ ПОДКЛЮЧЁН",
+        "Ни одна команда Windows не выполняется из этого раздела. Перед подключением агента "
+        "нужны перечень разрешений, предварительный просмотр действий и журнал результатов.",
+    ),
+    "settings": (
+        "Настройки",
+        "Состояние локального подключения и параметры текущего окна.",
+        "БАЗОВЫЕ ПАРАМЕТРЫ",
+        "Адрес API проверяется как loopback-адрес. Свободная генерация без источников "
+        "по умолчанию выключена и переключается только в разделе «Диалог».",
+    ),
+}
+
+
+def desktop_sections() -> tuple[str, ...]:
+    """Return stable navigation keys for the desktop shell and its tests."""
+    return tuple(item[0] for item in NAV_ITEMS)
 
 
 def select_history_window(
@@ -119,9 +196,9 @@ def engine_description(engine: Any, knowledge_found: Any) -> str:
         )
     if name == "transformer":
         return (
-            "Jarvis Transformer: ответ без подтверждённых локальных источников"
+            "Локальная языковая модель: ответ без подтверждённых локальных источников"
             if knowledge_found is False
-            else "Jarvis Transformer"
+            else "Локальная языковая модель"
         )
     return "Локальный инструмент: " + name
 
@@ -132,7 +209,7 @@ def _source_title(item: dict[str, Any]) -> str:
 
 
 class JarvisDesktop:
-    """Tkinter chat window with non-blocking local API requests."""
+    """A responsive Windows desktop shell backed by the local Jarvis API."""
 
     def __init__(
         self,
@@ -147,7 +224,7 @@ class JarvisDesktop:
         except ImportError as error:
             raise RuntimeError(
                 "Tkinter is unavailable in this Python installation. "
-                "Install the Python distribution with Tcl/Tk support."
+                "Install Python for Windows with Tcl/Tk support."
             ) from error
 
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
@@ -161,6 +238,9 @@ class JarvisDesktop:
         self.max_tokens = max_tokens
         self.api_key = api_key
         self.allow_transformer_fallback = False
+        self.api_connected = False
+        self.current_page = "overview"
+        self.last_engine = "Пока нет ответов"
         self.history: list[dict[str, str]] = [
             {"role": "system", "content": SYSTEM_PROMPT}
         ]
@@ -172,223 +252,845 @@ class JarvisDesktop:
         self.request_in_progress = False
         self.closing = False
         self.root = tk.Tk()
+        self.last_engine_var = tk.StringVar(master=self.root, value=self.last_engine)
+        self.overview_api_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_engine_var = tk.StringVar(master=self.root, value="Ожидает проверки")
+        self.overview_knowledge_var = tk.StringVar(master=self.root, value="Проверяется…")
+        self.overview_history_var = tk.StringVar(master=self.root, value="В памяти окна")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(80, self._poll_events)
+        self._probe_api()
+
+    def _font(self, size: int, weight: str = "normal") -> tuple[str, int, str]:
+        return ("Segoe UI", size, weight)
 
     def _build_ui(self) -> None:
         tk = self.tk
-        self.root.title("JARVIS | Локальный ассистент")
-        self.root.geometry("1020x760")
-        self.root.minsize(720, 560)
-        self.root.configure(bg="#0b1019")
+        self.root.title("JARVIS | Рабочее пространство")
+        self.root.geometry("1440x900")
+        self.root.minsize(1000, 680)
+        self.root.configure(bg=COLORS["background"])
 
-        default_font = self.font.nametofont("TkDefaultFont")
-        default_font.configure(family="Segoe UI", size=10)
-        text_font = self.font.Font(family="Segoe UI", size=11)
-        title_font = self.font.Font(family="Segoe UI", size=18, weight="bold")
+        try:
+            self.font.nametofont("TkDefaultFont").configure(
+                family="Segoe UI", size=10
+            )
+            self.font.nametofont("TkTextFont").configure(
+                family="Segoe UI", size=10
+            )
+        except self.tk.TclError:
+            pass
 
-        shell = tk.Frame(self.root, bg="#0b1019")
-        shell.pack(fill="both", expand=True, padx=22, pady=18)
+        shell = tk.Frame(self.root, bg=COLORS["background"])
+        shell.pack(fill="both", expand=True)
+        shell.grid_columnconfigure(1, weight=1)
+        shell.grid_rowconfigure(0, weight=1)
 
-        header = tk.Frame(shell, bg="#121a29", highlightthickness=1,
-                          highlightbackground="#26344d")
-        header.pack(fill="x")
-        brand = tk.Frame(header, bg="#121a29")
-        brand.pack(side="left", padx=18, pady=13)
+        self._build_sidebar(shell)
+
+        workspace = tk.Frame(shell, bg=COLORS["background"])
+        workspace.grid(row=0, column=1, sticky="nsew")
+        workspace.grid_columnconfigure(0, weight=1)
+        workspace.grid_rowconfigure(1, weight=1)
+
+        self.page_title_var = tk.StringVar(value="Обзор")
+        self.global_status_var = tk.StringVar(value="Проверка локального API…")
+        self._build_topbar(workspace)
+
+        self.pages_host = tk.Frame(workspace, bg=COLORS["background"])
+        self.pages_host.grid(row=1, column=0, sticky="nsew")
+        self.pages_host.grid_columnconfigure(0, weight=1)
+        self.pages_host.grid_rowconfigure(0, weight=1)
+
+        self.pages: dict[str, Any] = {}
+        for page in desktop_sections():
+            frame = tk.Frame(self.pages_host, bg=COLORS["background"])
+            frame.grid(row=0, column=0, sticky="nsew")
+            self.pages[page] = frame
+
+        self._build_overview_page(self.pages["overview"])
+        self._build_chat_page(self.pages["chat"])
+        for page in ("brain", "memory", "files", "pc", "settings"):
+            self._build_info_page(self.pages[page], page)
+
+        self.show_page("overview")
+
+    def _build_sidebar(self, shell: Any) -> None:
+        tk = self.tk
+        sidebar = tk.Frame(
+            shell,
+            bg=COLORS["sidebar"],
+            width=244,
+            highlightthickness=1,
+            highlightbackground=COLORS["border_soft"],
+        )
+        sidebar.grid(row=0, column=0, sticky="nsew")
+        sidebar.grid_propagate(False)
+        sidebar.grid_columnconfigure(0, weight=1)
+        sidebar.grid_rowconfigure(2, weight=1)
+
+        brand = tk.Frame(sidebar, bg=COLORS["sidebar"])
+        brand.grid(row=0, column=0, sticky="ew", padx=20, pady=(22, 28))
+        self._draw_mark(brand, size=48).pack(side="left")
+        wordmark = tk.Frame(brand, bg=COLORS["sidebar"])
+        wordmark.pack(side="left", padx=(12, 0))
         tk.Label(
-            brand,
+            wordmark,
             text="JARVIS",
-            bg="#121a29",
-            fg="#f4f7ff",
-            font=title_font,
+            bg=COLORS["sidebar"],
+            fg=COLORS["text"],
+            font=self._font(17, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            brand,
-            text="LOCAL INTELLIGENCE  •  БЕЗ ВНЕШНИХ МОДЕЛЕЙ",
-            bg="#121a29",
-            fg="#8fa1c0",
-            font=("Segoe UI", 8, "bold"),
-        ).pack(anchor="w", pady=(2, 0))
+            wordmark,
+            text="DESKTOP INTELLIGENCE",
+            bg=COLORS["sidebar"],
+            fg=COLORS["subtle"],
+            font=self._font(7, "bold"),
+        ).pack(anchor="w", pady=(1, 0))
 
-        self.status_var = tk.StringVar(value="Ожидание локального API")
         tk.Label(
-            header,
-            textvariable=self.status_var,
-            bg="#121a29",
-            fg="#9bb6ec",
-            font=("Segoe UI", 9),
-        ).pack(side="right", padx=18)
+            sidebar,
+            text="РАБОЧЕЕ ПРОСТРАНСТВО",
+            bg=COLORS["sidebar"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).grid(row=1, column=0, sticky="w", padx=22, pady=(0, 12))
 
-        api_row = tk.Frame(shell, bg="#0b1019")
-        api_row.pack(fill="x", pady=(10, 10))
+        nav = tk.Frame(sidebar, bg=COLORS["sidebar"])
+        nav.grid(row=2, column=0, sticky="new", padx=12)
+        self.nav_controls: dict[str, tuple[Any, Any]] = {}
+
+        for key, label, glyph, _description in NAV_ITEMS:
+            holder = tk.Frame(nav, bg=COLORS["sidebar"])
+            holder.pack(fill="x", pady=2)
+            indicator = tk.Frame(holder, bg=COLORS["sidebar"], width=3)
+            indicator.pack(side="left", fill="y", padx=(0, 7))
+            button = tk.Button(
+                holder,
+                text=f"{glyph}   {label}",
+                anchor="w",
+                command=lambda selected=key: self.show_page(selected),
+                bg=COLORS["sidebar"],
+                fg=COLORS["muted"],
+                activebackground=COLORS["surface_hover"],
+                activeforeground=COLORS["text"],
+                relief="flat",
+                bd=0,
+                padx=13,
+                pady=11,
+                font=self._font(10, "bold"),
+                cursor="hand2",
+                highlightthickness=0,
+            )
+            button.pack(side="left", fill="x", expand=True)
+            self.nav_controls[key] = (button, indicator)
+
+        divider = tk.Frame(sidebar, bg=COLORS["border_soft"], height=1)
+        divider.grid(row=3, column=0, sticky="ew", padx=20, pady=(16, 14))
+
+        local_card = tk.Frame(
+            sidebar,
+            bg=COLORS["surface"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border_soft"],
+        )
+        local_card.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 16))
         tk.Label(
-            api_row,
-            text="ЛОКАЛЬНЫЙ API",
-            bg="#0b1019",
-            fg="#8192ad",
-            font=("Segoe UI", 8, "bold"),
-        ).pack(side="left")
+            local_card,
+            text="ЛОКАЛЬНЫЙ УЗЕЛ",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w", padx=13, pady=(12, 5))
+        self.sidebar_api_var = tk.StringVar(value="Проверка подключения…")
         tk.Label(
-            api_row,
-            text=self.api_url,
-            bg="#0b1019",
-            fg="#9bb6ec",
-            font=("Consolas", 9),
-        ).pack(side="left", padx=(10, 0))
-        self.clear_button = tk.Button(
-            api_row,
-            text="Очистить диалог",
-            command=self.clear_history,
-            bg="#1a2435",
-            fg="#d7e1f4",
-            activebackground="#253652",
-            activeforeground="#ffffff",
+            local_card,
+            textvariable=self.sidebar_api_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(9),
+            wraplength=190,
+            justify="left",
+        ).pack(anchor="w", padx=13, pady=(0, 12))
+
+    def _draw_mark(self, parent: Any, *, size: int = 48) -> Any:
+        tk = self.tk
+        canvas = tk.Canvas(
+            parent,
+            width=size,
+            height=size,
+            bg=COLORS["sidebar"],
+            highlightthickness=0,
+            bd=0,
+        )
+        center = size / 2
+        canvas.create_oval(
+            4, 4, size - 4, size - 4,
+            outline="#29486E",
+            width=1,
+        )
+        canvas.create_oval(
+            10, 10, size - 10, size - 10,
+            outline="#527FB6",
+            width=1,
+        )
+        canvas.create_oval(
+            center - 7, center - 7, center + 7, center + 7,
+            fill="#8CBFFF",
+            outline="#D5E8FF",
+            width=1,
+        )
+        for dx, dy in ((-15, -8), (13, -13), (15, 11), (-12, 15)):
+            x, y = center + dx, center + dy
+            canvas.create_line(center, center, x, y, fill="#456A98", width=1)
+            canvas.create_oval(
+                x - 2, y - 2, x + 2, y + 2,
+                fill="#A5CBF8",
+                outline="",
+            )
+        return canvas
+
+    def _build_topbar(self, parent: Any) -> None:
+        tk = self.tk
+        topbar = tk.Frame(
+            parent,
+            bg=COLORS["background"],
+            height=76,
+            highlightthickness=0,
+        )
+        topbar.grid(row=0, column=0, sticky="ew", padx=30)
+        topbar.grid_columnconfigure(0, weight=1)
+        topbar.grid_propagate(False)
+
+        heading = tk.Frame(topbar, bg=COLORS["background"])
+        heading.grid(row=0, column=0, sticky="w", pady=(16, 10))
+        tk.Label(
+            heading,
+            textvariable=self.page_title_var,
+            bg=COLORS["background"],
+            fg=COLORS["text"],
+            font=self._font(19, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            heading,
+            text="ЛОКАЛЬНАЯ СРЕДА  /  WINDOWS",
+            bg=COLORS["background"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w", pady=(1, 0))
+
+        status = tk.Frame(
+            topbar,
+            bg=COLORS["surface"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+        )
+        status.grid(row=0, column=1, sticky="e", pady=(17, 15))
+        self.status_dot = tk.Canvas(
+            status,
+            width=12,
+            height=12,
+            bg=COLORS["surface"],
+            highlightthickness=0,
+        )
+        self.status_dot.pack(side="left", padx=(11, 5), pady=8)
+        self.status_dot.create_oval(2, 2, 10, 10, fill=COLORS["amber"], outline="")
+        tk.Label(
+            status,
+            textvariable=self.global_status_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(9, "bold"),
+        ).pack(side="left", padx=(0, 12), pady=8)
+
+    def _page_heading(self, parent: Any, title: str, subtitle: str) -> None:
+        tk = self.tk
+        block = tk.Frame(parent, bg=COLORS["background"])
+        block.pack(fill="x", pady=(0, 18))
+        tk.Label(
+            block,
+            text=title,
+            bg=COLORS["background"],
+            fg=COLORS["text"],
+            font=self._font(23, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            block,
+            text=subtitle,
+            bg=COLORS["background"],
+            fg=COLORS["muted"],
+            font=self._font(10),
+            wraplength=900,
+            justify="left",
+        ).pack(anchor="w", pady=(5, 0))
+
+    def _card(self, parent: Any, *, padding: int = 18, background: str | None = None) -> Any:
+        return self.tk.Frame(
+            parent,
+            bg=background or COLORS["surface"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            padx=padding,
+            pady=padding,
+        )
+
+    def _action_button(
+        self,
+        parent: Any,
+        text: str,
+        command: Any,
+        *,
+        primary: bool = False,
+    ) -> Any:
+        tk = self.tk
+        bg = COLORS["accent_dark"] if primary else COLORS["surface_alt"]
+        fg = "#FFFFFF" if primary else COLORS["text"]
+        hover = "#315F9E" if primary else COLORS["surface_hover"]
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=hover,
+            activeforeground="#FFFFFF",
             relief="flat",
             bd=0,
-            padx=14,
-            pady=6,
+            padx=17,
+            pady=10,
+            font=self._font(9, "bold"),
+            cursor="hand2",
+            highlightthickness=0,
+        )
+        button.bind("<Enter>", lambda _event: button.configure(bg=hover))
+        button.bind("<Leave>", lambda _event: button.configure(bg=bg))
+        return button
+
+    def _build_overview_page(self, parent: Any) -> None:
+        tk = self.tk
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(14, 28))
+        self._page_heading(
+            outer,
+            "Твой рабочий центр",
+            "Одна среда для диалога, локальной модели и инструментов Jarvis. "
+            "Состояние функций отображается честно, без декоративной имитации готовности.",
+        )
+
+        hero = self._card(outer, padding=0)
+        hero.pack(fill="x")
+        hero.grid_columnconfigure(0, weight=1)
+        hero.grid_columnconfigure(1, minsize=250)
+        copy = tk.Frame(hero, bg=COLORS["surface"])
+        copy.grid(row=0, column=0, sticky="nsew", padx=28, pady=27)
+        tk.Label(
+            copy,
+            text="ПЕРСОНАЛЬНЫЙ ЛОКАЛЬНЫЙ ИИ",
+            bg=COLORS["surface"],
+            fg=COLORS["accent"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            copy,
+            text="Меньше шума.\nБольше полезной работы.",
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            font=self._font(27, "bold"),
+            justify="left",
+        ).pack(anchor="w", pady=(12, 10))
+        tk.Label(
+            copy,
+            text="Jarvis работает через локальный API и загруженную на этом компьютере "
+                 "модель. Для фактов используй источники, а для действий требуй "
+                 "проверяемый результат.",
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(10),
+            justify="left",
+            wraplength=560,
+        ).pack(anchor="w")
+        actions = tk.Frame(copy, bg=COLORS["surface"])
+        actions.pack(anchor="w", pady=(20, 0))
+        self._action_button(
+            actions, "Открыть диалог  →", lambda: self.show_page("chat"), primary=True
+        ).pack(side="left")
+        self._action_button(
+            actions, "Состояние мозга", lambda: self.show_page("brain")
+        ).pack(side="left", padx=(9, 0))
+
+        visual = tk.Canvas(
+            hero,
+            width=250,
+            height=236,
+            bg=COLORS["surface"],
+            highlightthickness=0,
+        )
+        visual.grid(row=0, column=1, sticky="nsew", padx=(0, 16), pady=10)
+        self._draw_orb(visual)
+
+        cards = tk.Frame(outer, bg=COLORS["background"])
+        cards.pack(fill="x", pady=(18, 0))
+        for column in range(3):
+            cards.grid_columnconfigure(column, weight=1, uniform="status")
+        self._overview_stat(
+            cards, 0, "ЛОКАЛЬНЫЙ API", self.overview_api_var, "Запросы остаются на этом ПК"
+        )
+        self._overview_stat(
+            cards, 1, "ЯДРО МОДЕЛИ", self.overview_engine_var, "Используется выбранный чекпойнт"
+        )
+        self._overview_stat(
+            cards, 2, "ИСТОРИЯ ДИАЛОГА", self.overview_history_var, "Пока без постоянного хранения"
+        )
+
+        lower = tk.Frame(outer, bg=COLORS["background"])
+        lower.pack(fill="both", expand=True, pady=(18, 0))
+        lower.grid_columnconfigure(0, weight=3)
+        lower.grid_columnconfigure(1, weight=2)
+        lower.grid_rowconfigure(0, weight=1)
+
+        activity = self._card(lower, padding=20)
+        activity.grid(row=0, column=0, sticky="nsew", padx=(0, 9))
+        tk.Label(
+            activity,
+            text="БЫСТРЫЙ ДОСТУП",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        self._quick_link(activity, "Диалог", "Задать вопрос локальной модели", "chat")
+        self._quick_link(activity, "Файлы и проекты", "Рабочий раздел пока не подключён", "files")
+        self._quick_link(activity, "Управление ПК", "Действия появятся после настройки разрешений", "pc")
+
+        readiness = self._card(lower, padding=20)
+        readiness.grid(row=0, column=1, sticky="nsew", padx=(9, 0))
+        tk.Label(
+            readiness,
+            text="СОСТОЯНИЕ ПРОЕКТА",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        self._readiness_line(readiness, "Диалог с локальной моделью", "Ожидает ответа API", COLORS["amber"])
+        self._readiness_line(readiness, "Проверенная база знаний", self.overview_knowledge_var, COLORS["amber"])
+        self._readiness_line(readiness, "Постоянная память", "Не подключена", COLORS["amber"])
+        self._readiness_line(readiness, "Управление Windows", "Не подключено", COLORS["amber"])
+
+    def _draw_orb(self, canvas: Any) -> None:
+        """Draw original abstract network artwork without external image assets."""
+        cx, cy = 125, 116
+        canvas.create_oval(16, 8, 234, 224, outline="#1E3553", width=1)
+        canvas.create_oval(34, 26, 216, 206, outline="#29496F", width=1)
+        canvas.create_oval(54, 46, 196, 186, outline="#345F8D", width=1)
+        canvas.create_arc(
+            30, 30, 220, 202, start=22, extent=138,
+            outline="#76AFFF", width=2, style="arc",
+        )
+        canvas.create_arc(
+            30, 30, 220, 202, start=202, extent=116,
+            outline="#4779B3", width=2, style="arc",
+        )
+        canvas.create_oval(91, 82, 159, 150, fill="#16375D", outline="#7DB5FF", width=2)
+        canvas.create_oval(105, 96, 145, 136, fill="#8FC2FF", outline="#D6E9FF", width=1)
+        nodes = (
+            (43, 82, "#7CB2F4"), (77, 36, "#527FAF"), (182, 50, "#80B8FA"),
+            (209, 113, "#6597D0"), (171, 190, "#8FC2FF"), (62, 177, "#5C91CA"),
+        )
+        for x, y, color in nodes:
+            canvas.create_line(cx, cy, x, y, fill="#29496F", width=1)
+            canvas.create_oval(x - 4, y - 4, x + 4, y + 4, fill=color, outline="")
+        canvas.create_text(
+            cx, 232, text="LOCAL  /  PRIVATE  /  CONTROLLED",
+            fill=COLORS["subtle"], font=("Segoe UI", 7, "bold"),
+        )
+
+    def _overview_stat(
+        self, parent: Any, column: int, title: str, value: Any, note: str
+    ) -> None:
+        tk = self.tk
+        card = self._card(parent, padding=16)
+        card.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else 6, 6))
+        tk.Label(
+            card, text=title, bg=COLORS["surface"], fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        if hasattr(value, "get"):
+            tk.Label(
+                card, textvariable=value, bg=COLORS["surface"], fg=COLORS["text"],
+                font=self._font(14, "bold"),
+            ).pack(anchor="w", pady=(8, 2))
+        else:
+            tk.Label(
+                card, text=value, bg=COLORS["surface"], fg=COLORS["text"],
+                font=self._font(14, "bold"),
+            ).pack(anchor="w", pady=(8, 2))
+        tk.Label(
+            card, text=note, bg=COLORS["surface"], fg=COLORS["muted"],
+            font=self._font(8),
+        ).pack(anchor="w")
+
+    def _quick_link(self, parent: Any, title: str, description: str, page: str) -> None:
+        tk = self.tk
+        row = tk.Frame(parent, bg=COLORS["surface"])
+        row.pack(fill="x", pady=(14, 0))
+        button = tk.Button(
+            row,
+            text=title + "   →",
+            command=lambda selected=page: self.show_page(selected),
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            activebackground=COLORS["surface_hover"],
+            activeforeground=COLORS["accent_bright"],
+            relief="flat",
+            bd=0,
+            padx=0,
+            font=self._font(10, "bold"),
             cursor="hand2",
         )
-        self.clear_button.pack(side="right")
+        button.pack(anchor="w")
+        tk.Label(
+            row, text=description, bg=COLORS["surface"], fg=COLORS["muted"],
+            font=self._font(8), wraplength=420, justify="left",
+        ).pack(anchor="w", pady=(3, 0))
 
-        conversation_frame = tk.Frame(
-            shell,
-            bg="#111927",
-            highlightthickness=1,
-            highlightbackground="#25334a",
+    def _readiness_line(self, parent: Any, title: str, state: Any, color: str) -> None:
+        tk = self.tk
+        row = tk.Frame(parent, bg=COLORS["surface"])
+        row.pack(fill="x", pady=(13, 0))
+        dot = tk.Canvas(row, width=12, height=12, bg=COLORS["surface"], highlightthickness=0)
+        dot.pack(side="left", padx=(0, 8))
+        dot.create_oval(2, 2, 10, 10, fill=color, outline="")
+        labels = tk.Frame(row, bg=COLORS["surface"])
+        labels.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            labels, text=title, bg=COLORS["surface"], fg=COLORS["text"],
+            font=self._font(9, "bold"),
+        ).pack(anchor="w")
+        if hasattr(state, "get"):
+            tk.Label(
+                labels, textvariable=state, bg=COLORS["surface"], fg=COLORS["muted"],
+                font=self._font(8),
+            ).pack(anchor="w", pady=(1, 0))
+        else:
+            tk.Label(
+                labels, text=state, bg=COLORS["surface"], fg=COLORS["muted"],
+                font=self._font(8),
+            ).pack(anchor="w", pady=(1, 0))
+
+    def _build_chat_page(self, parent: Any) -> None:
+        tk = self.tk
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(12, 22))
+        heading = tk.Frame(outer, bg=COLORS["background"])
+        heading.pack(fill="x", pady=(0, 14))
+        tk.Label(
+            heading, text="Диалог", bg=COLORS["background"], fg=COLORS["text"],
+            font=self._font(22, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            heading, text="КОНТЕКСТ ПОСЛЕДНИХ СООБЩЕНИЙ",
+            bg=COLORS["background"], fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(side="left", padx=(14, 0), pady=(8, 0))
+        self._action_button(heading, "Очистить диалог", self.clear_history).pack(
+            side="right", pady=(0, 2)
         )
-        conversation_frame.pack(fill="both", expand=True)
+
+        body = tk.Frame(outer, bg=COLORS["background"])
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_columnconfigure(1, minsize=245)
+        body.grid_rowconfigure(0, weight=1)
+
+        conversation = self._card(body, padding=0)
+        conversation.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        conversation.grid_columnconfigure(0, weight=1)
+        conversation.grid_rowconfigure(0, weight=1)
 
         self.transcript = tk.Text(
-            conversation_frame,
+            conversation,
             wrap="word",
             state="disabled",
-            bg="#111927",
-            fg="#e7edf8",
-            insertbackground="#ffffff",
-            selectbackground="#294777",
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            selectbackground=COLORS["accent_dark"],
             relief="flat",
-            padx=18,
-            pady=16,
-            font=text_font,
-            spacing1=2,
-            spacing3=3,
+            padx=24,
+            pady=20,
+            font=self._font(10),
+            spacing1=3,
+            spacing3=4,
+            borderwidth=0,
+            highlightthickness=0,
         )
         scrollbar = tk.Scrollbar(
-            conversation_frame,
+            conversation,
             command=self.transcript.yview,
-            bg="#172236",
-            troughcolor="#111927",
-            activebackground="#4265a4",
+            bg=COLORS["surface_alt"],
+            troughcolor=COLORS["surface"],
+            activebackground=COLORS["accent_dark"],
             relief="flat",
+            bd=0,
         )
         self.transcript.configure(yscrollcommand=scrollbar.set)
-        self.transcript.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        self.transcript.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
 
         self.transcript.tag_configure(
-            "user", foreground="#9fc1ff", font=("Segoe UI", 10, "bold"),
-            spacing1=14,
+            "user", foreground=COLORS["accent_bright"],
+            font=self._font(9, "bold"), spacing1=15,
         )
         self.transcript.tag_configure(
-            "assistant", foreground="#7fa7ff", font=("Segoe UI", 10, "bold"),
-            spacing1=14,
+            "assistant", foreground=COLORS["green"],
+            font=self._font(9, "bold"), spacing1=15,
         )
         self.transcript.tag_configure(
-            "body", foreground="#e7edf8", font=text_font,
-            lmargin1=2, lmargin2=2, spacing1=4, spacing3=4,
+            "body", foreground=COLORS["text"], font=self._font(10),
+            lmargin1=3, lmargin2=3, spacing1=5, spacing3=4,
         )
         self.transcript.tag_configure(
-            "meta", foreground="#93a2bb", font=("Segoe UI", 8),
-            spacing1=6, spacing3=5,
+            "meta", foreground=COLORS["subtle"], font=self._font(8),
+            spacing1=7, spacing3=4,
         )
         self.transcript.tag_configure(
-            "source", foreground="#8bb4ff", font=("Segoe UI", 9, "underline"),
-            lmargin1=18, lmargin2=18, spacing1=2, spacing3=2,
+            "source", foreground=COLORS["accent_bright"],
+            font=self._font(8), lmargin1=18, lmargin2=18,
         )
         self.transcript.tag_configure(
-            "error", foreground="#ff9a9a", font=("Segoe UI", 9),
-            spacing1=6, spacing3=8,
+            "error", foreground=COLORS["red"], font=self._font(9),
+            spacing1=7, spacing3=5,
         )
 
-        footer = tk.Frame(shell, bg="#0b1019")
-        footer.pack(fill="x", pady=(12, 0))
+        context = self._card(body, padding=16)
+        context.grid(row=0, column=1, sticky="nsew")
+        tk.Label(
+            context, text="КОНТЕКСТ И РЕЖИМ",
+            bg=COLORS["surface"], fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        self.chat_api_state = tk.StringVar(value="Проверяем API…")
+        self._context_value(context, "Подключение", self.chat_api_state)
+        self._context_value(context, "Адрес API", self.api_url)
+        self._context_value(context, "Последний движок", self.last_engine_var)
+        self._context_value(context, "История", "В памяти текущего окна")
 
-        options = tk.Frame(footer, bg="#0b1019")
-        options.pack(fill="x", pady=(0, 8))
+        divider = tk.Frame(context, bg=COLORS["border"], height=1)
+        divider.pack(fill="x", pady=(17, 14))
+        tk.Label(
+            context, text="РЕЖИМ ОТВЕТА",
+            bg=COLORS["surface"], fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
         self.fallback_var = tk.BooleanVar(value=False)
         self.fallback_check = tk.Checkbutton(
-            options,
-            text="Разрешить свободную генерацию без источников",
+            context,
+            text="Разрешить ответ без источников",
             variable=self.fallback_var,
             command=self._toggle_fallback,
-            bg="#0b1019",
-            fg="#a6b4ca",
-            activebackground="#0b1019",
-            activeforeground="#ffffff",
-            selectcolor="#172236",
-            font=("Segoe UI", 9),
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            activebackground=COLORS["surface"],
+            activeforeground=COLORS["text"],
+            selectcolor=COLORS["surface_alt"],
+            font=self._font(8),
+            wraplength=190,
+            justify="left",
         )
-        self.fallback_check.pack(side="left")
+        self.fallback_check.pack(anchor="w", pady=(9, 0))
         tk.Label(
-            options,
-            text="По умолчанию Jarvis не выдаёт догадки за найденные факты",
-            bg="#0b1019",
-            fg="#71819c",
-            font=("Segoe UI", 8),
-        ).pack(side="right")
+            context,
+            text="Выключено по умолчанию. При включении модель может ответить без "
+                 "подтверждённых локальных материалов.",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8),
+            wraplength=195,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 0))
 
-        composer = tk.Frame(
-            footer,
-            bg="#151f30",
-            highlightthickness=1,
-            highlightbackground="#2a3d5d",
-        )
-        composer.pack(fill="x")
+        tk.Label(
+            context,
+            text="ИСТОЧНИКИ",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w", pady=(18, 5))
+        tk.Label(
+            context,
+            text="Ссылки из ответа показываются под сообщением. Открываются только HTTPS-адреса.",
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(8),
+            wraplength=195,
+            justify="left",
+        ).pack(anchor="w")
+
+        composer = self._card(outer, padding=12)
+        composer.pack(fill="x", pady=(12, 0))
+        composer.grid_columnconfigure(0, weight=1)
         self.input = tk.Text(
             composer,
             height=3,
             wrap="word",
-            bg="#151f30",
-            fg="#f4f7ff",
-            insertbackground="#ffffff",
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
             relief="flat",
-            padx=14,
-            pady=11,
-            font=text_font,
+            padx=13,
+            pady=10,
+            font=self._font(10),
+            borderwidth=0,
+            highlightthickness=0,
         )
-        self.input.pack(side="left", fill="both", expand=True)
+        self.input.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         self.input.bind("<Control-Return>", self._send_from_event)
-        self.send_button = tk.Button(
-            composer,
-            text="ОТПРАВИТЬ",
-            command=self.send,
-            bg="#3d72e8",
-            fg="#ffffff",
-            activebackground="#5588ff",
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            padx=18,
-            pady=12,
-            font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
+        self.input.bind("<Control-KP_Enter>", self._send_from_event)
+        controls = tk.Frame(composer, bg=COLORS["surface"])
+        controls.grid(row=0, column=1, sticky="se")
+        self.send_button = self._action_button(
+            controls, "ОТПРАВИТЬ  ↑", self.send, primary=True
         )
-        self.send_button.pack(side="right", padx=10, pady=10)
+        self.send_button.pack(anchor="e")
+        tk.Label(
+            controls,
+            text="Ctrl + Enter",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(7),
+        ).pack(anchor="e", pady=(5, 0))
 
         self._append(
             "assistant",
-            "Jarvis готов к работе через локальный API. История остаётся в памяти "
-            "этого окна до его закрытия. Подключи локальный чекпойнт через brain.server.",
+            "Jarvis готов к диалогу через локальный API. История этого окна пока "
+            "не сохраняется после закрытия приложения.",
         )
+
+    def _context_value(self, parent: Any, label: str, value: Any) -> None:
+        tk = self.tk
+        row = tk.Frame(parent, bg=COLORS["surface"])
+        row.pack(fill="x", pady=(12, 0))
+        tk.Label(
+            row, text=label.upper(), bg=COLORS["surface"],
+            fg=COLORS["subtle"], font=self._font(7, "bold"),
+        ).pack(anchor="w")
+        text = value if isinstance(value, str) else value.get()
+        variable = value if isinstance(value, str) else None
+        if variable is None:
+            tk.Label(
+                row, textvariable=value, bg=COLORS["surface"],
+                fg=COLORS["text"], font=self._font(9, "bold"),
+                wraplength=195, justify="left",
+            ).pack(anchor="w", pady=(3, 0))
+        else:
+            tk.Label(
+                row, text=text, bg=COLORS["surface"],
+                fg=COLORS["text"], font=self._font(9, "bold"),
+                wraplength=195, justify="left",
+            ).pack(anchor="w", pady=(3, 0))
+
+    def _build_info_page(self, parent: Any, key: str) -> None:
+        tk = self.tk
+        title, subtitle, status, detail = SECTION_DETAILS[key]
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(14, 28))
+        self._page_heading(outer, title, subtitle)
+
+        panel = self._card(outer, padding=26)
+        panel.pack(fill="x")
+        tk.Label(
+            panel, text=status, bg=COLORS["surface"],
+            fg=COLORS["amber"], font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            panel, text=detail, bg=COLORS["surface"],
+            fg=COLORS["text"], font=self._font(12),
+            justify="left", wraplength=850,
+        ).pack(anchor="w", pady=(13, 0))
+
+        if key == "settings":
+            divider = tk.Frame(panel, bg=COLORS["border"], height=1)
+            divider.pack(fill="x", pady=(22, 16))
+            tk.Label(
+                panel, text="ЛОКАЛЬНЫЙ API", bg=COLORS["surface"],
+                fg=COLORS["subtle"], font=self._font(8, "bold"),
+            ).pack(anchor="w")
+            tk.Label(
+                panel, text=self.api_url, bg=COLORS["surface"],
+                fg=COLORS["accent_bright"], font=("Consolas", 10),
+            ).pack(anchor="w", pady=(6, 0))
+            tk.Label(
+                panel,
+                text="Адрес проверяется функцией loopback-only. Удалённые и публичные "
+                     "адреса для этого клиента не принимаются.",
+                bg=COLORS["surface"], fg=COLORS["muted"],
+                font=self._font(9), wraplength=850, justify="left",
+            ).pack(anchor="w", pady=(7, 0))
+
+        if key == "brain":
+            self._info_note(
+                outer,
+                "Важно",
+                "Поддержка загрузки модели уже есть в ядре. Эта страница пока "
+                "информирует о состоянии интеграции, но не делает вид, будто "
+                "переключает модели или оценивает их качество.",
+            )
+        elif key == "memory":
+            self._info_note(
+                outer,
+                "Текущий режим",
+                "Контекст передаётся локальному API ограниченным окном сообщений. "
+                "Шифрованное долговременное хранилище для Windows-клиента ещё не реализовано.",
+            )
+        elif key == "pc":
+            self._info_note(
+                outer,
+                "Принцип безопасности",
+                "Будущий агент должен показывать план, запрашивать подтверждение "
+                "опасных изменений и возвращать проверяемый результат. Сейчас "
+                "системные команды не запускаются.",
+            )
+
+    def _info_note(self, parent: Any, title: str, description: str) -> None:
+        tk = self.tk
+        note = self._card(parent, padding=22, background=COLORS["surface_alt"])
+        note.pack(fill="x", pady=(16, 0))
+        tk.Label(
+            note, text=title.upper(), bg=COLORS["surface_alt"],
+            fg=COLORS["accent"], font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            note, text=description, bg=COLORS["surface_alt"],
+            fg=COLORS["muted"], font=self._font(10),
+            wraplength=850, justify="left",
+        ).pack(anchor="w", pady=(8, 0))
+
+    def show_page(self, key: str) -> None:
+        if key not in self.pages:
+            raise ValueError("unknown desktop page: " + str(key))
+        self.current_page = key
+        self.pages[key].tkraise()
+        labels = {item[0]: item[1] for item in NAV_ITEMS}
+        self.page_title_var.set(labels[key])
+        for page, (button, indicator) in self.nav_controls.items():
+            active = page == key
+            button.configure(
+                bg=COLORS["surface_alt"] if active else COLORS["sidebar"],
+                fg=COLORS["text"] if active else COLORS["muted"],
+            )
+            indicator.configure(
+                bg=COLORS["accent"] if active else COLORS["sidebar"]
+            )
+        if key == "chat" and hasattr(self, "input"):
+            self.input.focus_set()
 
     def _toggle_fallback(self) -> None:
         self.allow_transformer_fallback = bool(self.fallback_var.get())
-        self.status_var.set(
+        self.global_status_var.set(
             "Свободная генерация включена"
             if self.allow_transformer_fallback
-            else "Режим подтверждённых источников"
+            else ("Локальный API подключён" if self.api_connected else "API недоступен")
         )
 
     def _append(
@@ -400,6 +1102,8 @@ class JarvisDesktop:
         knowledge_found: bool | None = None,
         sources: list[dict[str, Any]] | None = None,
     ) -> None:
+        if not hasattr(self, "transcript"):
+            return
         self.transcript.configure(state="normal")
         label = "ВЫ" if role == "user" else "JARVIS"
         tag = "user" if role == "user" else "assistant"
@@ -427,9 +1131,7 @@ class JarvisDesktop:
                     tag_name = "source-url-" + str(id(source)) + "-" + str(index)
                     self.transcript.tag_add(tag_name, start, end)
                     self.transcript.tag_configure(
-                        tag_name,
-                        foreground="#8bb4ff",
-                        underline=True,
+                        tag_name, foreground=COLORS["accent_bright"], underline=True
                     )
                     self.transcript.tag_bind(
                         tag_name,
@@ -451,6 +1153,34 @@ class JarvisDesktop:
         self.transcript.configure(state="disabled")
         self.transcript.see("end")
 
+    def _probe_api(self) -> None:
+        def check() -> dict[str, Any]:
+            endpoint = self.api_url.rstrip("/") + "/api/v1/health"
+            request = urllib.request.Request(
+                endpoint, headers={"Accept": "application/json"}, method="GET"
+            )
+            if self.api_key:
+                request.add_header("Authorization", "Bearer " + self.api_key)
+            try:
+                with urllib.request.urlopen(request, timeout=2.5) as response:
+                    payload = response.read(64 * 1024)
+                    try:
+                        data = json.loads(payload.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        data = {}
+                    return {"ok": 200 <= response.status < 300, "data": data}
+            except (OSError, urllib.error.URLError, TimeoutError) as error:
+                return {"ok": False, "error": str(error)[:180]}
+
+        future = self.executor.submit(check)
+        future.add_done_callback(self._queue_health_result)
+
+    def _queue_health_result(self, future: Future[dict[str, Any]]) -> None:
+        try:
+            self.events.put(("health", future.result()))
+        except Exception as error:
+            self.events.put(("health", {"ok": False, "error": str(error)[:180]}))
+
     def send(self) -> None:
         if self.request_in_progress or self.closing:
             return
@@ -458,9 +1188,9 @@ class JarvisDesktop:
         if not question:
             return
         if len(question) > MAX_SINGLE_MESSAGE_CHARS:
-            self.status_var.set(
-                "Сообщение слишком длинное. Максимум " +
-                str(MAX_SINGLE_MESSAGE_CHARS) + " символов."
+            self.global_status_var.set(
+                "Сообщение слишком длинное. Максимум "
+                + str(MAX_SINGLE_MESSAGE_CHARS) + " символов."
             )
             return
 
@@ -471,13 +1201,13 @@ class JarvisDesktop:
             request_history = select_history_window(self.history)
         except ValueError as error:
             self.history.pop()
-            self.status_var.set(str(error))
+            self.global_status_var.set(str(error))
             return
 
         self.request_in_progress = True
         self.send_button.configure(state="disabled", text="ОЖИДАНИЕ…")
         self.input.configure(state="disabled")
-        self.status_var.set("Jarvis обрабатывает запрос…")
+        self.global_status_var.set("Jarvis обрабатывает запрос…")
         future = self.executor.submit(
             send_chat,
             self.api_url,
@@ -507,8 +1237,41 @@ class JarvisDesktop:
             except queue.Empty:
                 break
 
+            if kind == "health":
+                self.api_connected = bool(payload.get("ok"))
+                if self.api_connected:
+                    state = "Подключён"
+                    status = "Локальный API подключён"
+                    color = COLORS["green"]
+                else:
+                    state = "Не отвечает"
+                    status = "Локальный API недоступен"
+                    color = COLORS["amber"]
+                self.sidebar_api_var.set(state + "\n" + self.api_url)
+                self.overview_api_var.set(state)
+                health_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+                if self.api_connected:
+                    model_name = str(health_data.get("model") or "Модель загружена")
+                    self.overview_engine_var.set(model_name[:80])
+                    if bool(health_data.get("knowledge_available")):
+                        document_count = health_data.get("knowledge_documents", 0)
+                        self.overview_knowledge_var.set(
+                            "Индекс доступен · документов: " + str(document_count)
+                        )
+                    else:
+                        self.overview_knowledge_var.set("Индекс знаний не подключён")
+                else:
+                    self.overview_engine_var.set("Нет данных API")
+                    self.overview_knowledge_var.set("Нет данных API")
+                self.global_status_var.set(status)
+                self.status_dot.delete("all")
+                self.status_dot.create_oval(2, 2, 10, 10, fill=color, outline="")
+                if hasattr(self, "chat_api_state"):
+                    self.chat_api_state.set(state)
+                continue
+
             self.request_in_progress = False
-            self.send_button.configure(state="normal", text="ОТПРАВИТЬ")
+            self.send_button.configure(state="normal", text="ОТПРАВИТЬ  ↑")
             self.input.configure(state="normal")
             self.input.focus_set()
 
@@ -516,7 +1279,7 @@ class JarvisDesktop:
                 if self.history and self.history[-1]["role"] == "user":
                     self.history.pop()
                 self._append("assistant", "Ошибка локального API: " + str(payload)[:600])
-                self.status_var.set("Ошибка запроса")
+                self.global_status_var.set("Ошибка запроса")
                 continue
 
             result = payload
@@ -526,18 +1289,17 @@ class JarvisDesktop:
                 if self.history and self.history[-1]["role"] == "user":
                     self.history.pop()
                 self._append("assistant", "API не вернул текстовый ответ.")
-                self.status_var.set("Некорректный ответ API")
+                self.global_status_var.set("Некорректный ответ API")
                 continue
 
             engine = str(result.get("engine") or "unknown")
+            self.last_engine = engine
+            self.last_engine_var.set(engine)
             knowledge_found = result.get("knowledge_found")
             sources = result.get("sources")
             if not isinstance(sources, list):
                 sources = []
-            assistant_message = {
-                "role": "assistant",
-                "content": answer,
-            }
+            assistant_message = {"role": "assistant", "content": answer}
             self.history.append(assistant_message)
             self._append(
                 "assistant",
@@ -550,22 +1312,22 @@ class JarvisDesktop:
                 1 for item in sources
                 if isinstance(item, dict) and safe_source_url(item.get("source_url"))
             )
-            self.status_var.set(
-                "Готово • " + engine + " • открываемых источников: " + str(source_count)
+            self.global_status_var.set(
+                "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
             )
 
         self.root.after(80, self._poll_events)
 
     def clear_history(self) -> None:
         if self.request_in_progress:
-            self.status_var.set("Нельзя очистить историю во время запроса")
+            self.global_status_var.set("Нельзя очистить историю во время запроса")
             return
         self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.transcript.configure(state="normal")
         self.transcript.delete("1.0", "end")
         self.transcript.configure(state="disabled")
         self._append("assistant", "История этого окна очищена. Серверный чекпойнт не изменялся.")
-        self.status_var.set("Новый диалог")
+        self.global_status_var.set("Новый диалог")
 
     def close(self) -> None:
         if self.closing:
@@ -580,15 +1342,15 @@ class JarvisDesktop:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Desktop UI for the local Jarvis API or a self-hosted Jarvis checkpoint"
+        description="Windows desktop workspace for the local Jarvis API"
     )
     parser.add_argument(
         "--url",
         default=None,
         help="Existing local Jarvis API base URL (loopback only)",
     )
-    parser.add_argument("--checkpoint", default=None, help="Local Jarvis model checkpoint")
-    parser.add_argument("--tokenizer", default=None, help="Local SentencePiece tokenizer")
+    parser.add_argument("--checkpoint", default=None, help="Local model checkpoint")
+    parser.add_argument("--tokenizer", default=None, help="Tokenizer path")
     parser.add_argument(
         "--knowledge-index",
         default=None,
