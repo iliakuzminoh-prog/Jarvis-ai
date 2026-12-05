@@ -131,7 +131,7 @@ def test_curriculum_resume_matches_uninterrupted_output_byte_for_byte(tmp_path):
         seed=456,
         batch_size=17,
     )
-    assert resumed["complete"] is True
+    assert resumed["complete"] is True, resumed
     assert resumed["total_generated"] == 160
     assert baseline["total_generated"] == 160
     assert partial.read_bytes() == complete.read_bytes()
@@ -148,14 +148,14 @@ def test_curriculum_output_quota_can_pause_and_resume_with_a_larger_budget(tmp_p
     )
     assert partial["complete"] is False
     assert partial["stop_reason"] == "output_budget"
-    assert 0 < partial["total_generated"] < 20_000
+    assert 0 < partial["total_generated"] < 4_000
 
     resumed = generate_curriculum(
         output_path=output,
         count=4_000,
         seed=2026,
         batch_size=100,
-        max_output_bytes=10_000_000,
+        max_output_bytes=100_000_000,
         resume=True,
     )
     assert resumed["complete"] is True
