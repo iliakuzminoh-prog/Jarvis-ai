@@ -93,9 +93,17 @@ Every exported row retains the page title, page/revision IDs, revision timestamp
 
 This adds a sizeable factual-text source, not reasoning ability by itself. Encyclopedia text is not a substitute for reviewed instruction data, mathematical/code reasoning examples, current verified sources, or a held-out capability benchmark. It also does not mean that Jarvis has downloaded or trained on any dump: the user must supply the local input file and run the importer.
 
-## 4. Curate, tokenize and split
+## 4. Audit, curate, tokenize and split
 
-    python -m brain.prepare --data datasets/generated/teacher-examples.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
+Before training, inspect the local JSONL files without changing them:
+
+    python -m brain.audit_corpus --data datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output runs/data-audit.json
+
+The report includes explicit approval counts, source/license/language distribution, exact duplicates, conflicting answers for identical prompts, short/oversized samples, source concentration, and heuristic email/phone matches. It stores file hashes, not the underlying training text. This is a technical audit only: it does not verify facts, grant legal approval, or detect all personal data. `--strict` exits non-zero if any warning is found; review warnings instead of automatically approving records.
+
+Then curate, tokenize and split the approved material:
+
+    python -m brain.prepare --data datasets/generated/oasst1-ru-en.jsonl datasets/generated/ruwiki.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
 
 The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically.
 
