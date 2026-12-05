@@ -414,6 +414,21 @@ def test_real_jarvis_api_searches_local_knowledge_and_abstains(
         assert "Берлин" in answer["message"]["content"]
         assert answer["sources"][0]["source_url"] == "https://example.org/germany-capital"
 
+        _, android_compat = _request(
+            base_url + "/v1/chat/completions",
+            method="POST",
+            payload={
+                "messages": [
+                    {"role": "user", "content": "Какая столица Германии?"}
+                ],
+                "max_tokens": 8,
+            },
+        )
+        assert android_compat["engine"] == "local_retrieval"
+        assert android_compat["knowledge_found"] is True
+        assert "Берлин" in android_compat["choices"][0]["message"]["content"]
+        assert android_compat["sources"][0]["source_url"] == "https://example.org/germany-capital"
+
         _, calculated = _request(
             base_url + "/api/v1/ask",
             method="POST",
