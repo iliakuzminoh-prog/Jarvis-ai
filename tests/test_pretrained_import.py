@@ -115,3 +115,51 @@ def test_qwen_import_rejects_unsupported_architecture_options() -> None:
         assert "rope_scaling" in str(error)
     else:
         raise AssertionError("Unsupported RoPE scaling must fail closed")
+
+
+def test_huggingface_tokenizer_adapter_loads_qwen_chat_metadata(tmp_path) -> None:
+    from tokenizers import AddedToken, Tokenizer, models, pre_tokenizers
+
+    from brain.tokenizer import JarvisTokenizer
+
+    vocabulary = {
+        "[UNK]": 0,
+        "<|endoftext|>": 1,
+        "<|im_start|>": 2,
+        "<|im_end|>": 3,
+        "system": 4,
+        "user": 5,
+        "assistant": 6,
+        "hello": 7,
+    }
+    backend = Tokenizer(models.WordLevel(vocabulary, unk_token="[UNK]"))
+    backend.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    backend.add_special_tokens([
+        AddedToken("<|im_start|>", special=True, normalized=False),
+        AddedToken("<|im_end|>", special=True, normalized=False),
+        AddedToken("<|endoftext|>", special=True, normalized=False),
+    ])
+    tokenizer_path = tmp_path / "tokenizer.json"
+    backend.save(str(tokenizer_path))
+    (tmp_path / "tokenizer_config.json").write_text(
+        __import__("json").dumps({
+            "bos_token": "<|endoftext|>",
+            "eos_token": "<|im_end|>",
+            "pad_token": "<|endoftext|>",
+            "add_bos_token": False,
+        }),
+        encoding="utf-8",
+    )
+
+    tokenizer = JarvisTokenizer(tokenizer_path)
+    assert tokenizer.backend == "tokenizers"
+    assert tokenizer.chat_style == "qwen2"
+    assert tokenizer.add_bos_to_chat is False
+    assert tokenizer.bos_id == 1
+    assert tokenizer.eos_id == 3
+    assert tokenizer.pad_id == 1
+    assert tokenizer.vocab_size == 8
+    assert tokenizer.id_for("<|im_end|>") == 3
+    assert tokenizer.role_prefix_ids("user")[0] == 2
+    assert tokenizer.message_end_ids == [3]
+    assert tokenizer.chat_prefix_ids == []
