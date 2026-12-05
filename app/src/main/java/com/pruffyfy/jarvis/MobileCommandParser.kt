@@ -6,12 +6,16 @@ package com.pruffyfy.jarvis
  * The parser deliberately recognizes a small, explicit command vocabulary. Unknown requests
  * continue through the normal assistant path instead of being guessed as phone actions.
  */
-internal enum class DeviceNavigationAction {
-    HOME,
-    BACK,
-    RECENTS,
-    NOTIFICATIONS,
-    QUICK_SETTINGS
+internal enum class DeviceNavigationAction(val minimumApi: Int) {
+    HOME(16),
+    BACK(16),
+    RECENTS(16),
+    NOTIFICATIONS(16),
+    QUICK_SETTINGS(17),
+    POWER_DIALOG(21),
+    SPLIT_SCREEN(30),
+    LOCK_SCREEN(28),
+    TAKE_SCREENSHOT(28)
 }
 
 internal enum class DeviceSettingsPage {
@@ -104,7 +108,28 @@ internal object MobileCommandParser {
         "открой быстрые настройки" to DeviceNavigationAction.QUICK_SETTINGS,
         "шторка быстрых настроек" to DeviceNavigationAction.QUICK_SETTINGS,
         "quick settings" to DeviceNavigationAction.QUICK_SETTINGS,
-        "open quick settings" to DeviceNavigationAction.QUICK_SETTINGS
+        "open quick settings" to DeviceNavigationAction.QUICK_SETTINGS,
+        "заблокируй экран" to DeviceNavigationAction.LOCK_SCREEN,
+        "заблокируй телефон" to DeviceNavigationAction.LOCK_SCREEN,
+        "заблокируй устройство" to DeviceNavigationAction.LOCK_SCREEN,
+        "lock screen" to DeviceNavigationAction.LOCK_SCREEN,
+        "lock phone" to DeviceNavigationAction.LOCK_SCREEN,
+        "открой меню питания" to DeviceNavigationAction.POWER_DIALOG,
+        "покажи меню питания" to DeviceNavigationAction.POWER_DIALOG,
+        "открой меню выключения" to DeviceNavigationAction.POWER_DIALOG,
+        "power menu" to DeviceNavigationAction.POWER_DIALOG,
+        "open power menu" to DeviceNavigationAction.POWER_DIALOG,
+        "сделай скриншот" to DeviceNavigationAction.TAKE_SCREENSHOT,
+        "сделай снимок экрана" to DeviceNavigationAction.TAKE_SCREENSHOT,
+        "сними экран" to DeviceNavigationAction.TAKE_SCREENSHOT,
+        "take screenshot" to DeviceNavigationAction.TAKE_SCREENSHOT,
+        "take a screenshot" to DeviceNavigationAction.TAKE_SCREENSHOT,
+        "screenshot" to DeviceNavigationAction.TAKE_SCREENSHOT,
+        "включи разделенный экран" to DeviceNavigationAction.SPLIT_SCREEN,
+        "открой разделенный экран" to DeviceNavigationAction.SPLIT_SCREEN,
+        "разделенный экран" to DeviceNavigationAction.SPLIT_SCREEN,
+        "split screen" to DeviceNavigationAction.SPLIT_SCREEN,
+        "enable split screen" to DeviceNavigationAction.SPLIT_SCREEN
     )
 
     private val settingsCommands = mapOf(
