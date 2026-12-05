@@ -249,6 +249,11 @@ def test_local_tool_use_tasks_generate_strict_json_actions():
         "jarvis_memory_search",
         "jarvis_memory_save",
         "jarvis_memory_forget",
+        "desktop_list_apps",
+        "desktop_list_windows",
+        "desktop_open_app",
+        "desktop_focus_window",
+        "desktop_type_text",
     }
 
 
@@ -307,7 +312,7 @@ def test_json_tool_answer_checker_is_case_sensitive_inside_argument_values():
 def test_local_tool_protocol_contains_all_default_workspace_artifact_tools():
     from brain.tool_protocol import CURRICULUM_TOOL_SYSTEM_PROMPT
 
-    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 6_000
+    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 8_000
     for name in (
         "workspace_list_files",
         "workspace_read_file",
@@ -319,5 +324,10 @@ def test_local_tool_protocol_contains_all_default_workspace_artifact_tools():
         "jarvis_memory_search",
         "jarvis_memory_save",
         "jarvis_memory_forget",
+        "desktop_list_apps",
+        "desktop_list_windows",
+        "desktop_open_app",
+        "desktop_focus_window",
+        "desktop_type_text",
     ):
         assert name in CURRICULUM_TOOL_SYSTEM_PROMPT

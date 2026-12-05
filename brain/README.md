@@ -174,6 +174,14 @@ PowerShell:
 
 The server fails to start if a local checkpoint or tokenizer is missing. It does not fall back to a hosted model.
 
+### Windows desktop actions
+
+On Windows, Jarvis can enumerate shortcuts from the current user's and all-users' Start Menu, list visible top-level windows, open one of the returned shortcuts, focus a visible window, and type Unicode text into the active window.
+
+The desktop tools deliberately do not accept executable paths, shell commands, PowerShell snippets, or arbitrary keystroke sequences. The model receives stable application IDs from the Start Menu listing and window IDs from the visible-window listing. Opening, focusing and typing require an explicit latest user request; text entry additionally requires the target window to already be the foreground window. There is no hidden keylogger, screenshot capture or background microphone capture in this module.
+
+This is a first desktop-control layer, not universal Windows UI automation. It cannot yet click arbitrary controls, inspect every app's accessibility tree, handle all UWP applications, or operate every application identically. Some Start Menu shortcuts may be missing, and Windows may refuse a foreground-window change.
+
 ### Persistent local memory
 
 Jarvis keeps explicitly saved notes in:
@@ -197,6 +205,7 @@ The local provider checks that the requested tool is in the host allow-list. The
 The existing tool registry includes:
 - list/read/write/search text files within the workspace;
 - search, explicitly save and explicitly forget persistent local memory entries;
+- on Windows, list Start Menu shortcuts and visible windows, open a selected shortcut, focus a window and type into that active window after an explicit request;
 - create real XLSX, DOCX and PDF files;
 - build self-contained Windows x64 .NET EXE and Android debug APK in disposable containers, when explicitly enabled;
 - run fixed .NET and Android test commands in the same container boundary.
