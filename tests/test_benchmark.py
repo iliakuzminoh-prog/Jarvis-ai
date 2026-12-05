@@ -199,3 +199,26 @@ def test_sha256_is_content_sensitive(tmp_path: Path) -> None:
     path.write_bytes(b"second")
     second = benchmark.sha256_file(path)
     assert first != second
+
+
+def test_shipped_core_benchmark_has_expected_coverage() -> None:
+    benchmark_path = (
+        Path(__file__).resolve().parents[1]
+        / "brain"
+        / "benchmarks"
+        / "core_v1.jsonl"
+    )
+    items = benchmark.load_benchmark(benchmark_path)
+    assert len(items) == 29
+    categories = {item["category"] for item in items}
+    assert {
+        "math",
+        "reasoning",
+        "language",
+        "instruction_following",
+        "structured_output",
+        "context",
+        "science",
+        "code",
+    } <= categories
+    assert all(item["license"] == "CC0-1.0" for item in items)

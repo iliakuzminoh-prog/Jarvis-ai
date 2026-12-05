@@ -1,7 +1,7 @@
 # Offline capability benchmark
 
 This suite is authored for Jarvis and released as CC0-1.0. It contains a fixed
-set of 28 Russian and English tasks covering arithmetic, simple reasoning,
+set of 29 Russian and English tasks covering arithmetic, simple reasoning,
 language, instruction following, context extraction, science, structured
 output, and a basic code-generation shape check.
 
@@ -31,7 +31,7 @@ Checks are deliberately transparent:
   value; a Markdown JSON code fence is accepted.
 
 This is a regression smoke benchmark, not an exhaustive language or reasoning
-evaluation. Its 28 cases cannot establish general intelligence, broad factual
+evaluation. Its 29 cases cannot establish general intelligence, broad factual
 reliability, safety, tool competence, or AGI. Keyword checks can miss correct
 paraphrases, and exact checks intentionally reject many valid alternate
 wordings. Use a larger independently authored held-out suite and human review
