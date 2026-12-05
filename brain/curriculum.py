@@ -7,10 +7,12 @@ replacement for a broad human-reviewed language corpus.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
 import random
+import re
 import tempfile
 import unicodedata
 from collections import Counter
@@ -287,6 +289,218 @@ def _example(category: str, index: int, rng: random.Random) -> dict[str, Any]:
     }
 
 
+def verify_example(record: dict[str, Any]) -> None:
+    """Independently verify one generated example; raise on any mismatch."""
+    if not isinstance(record, dict):
+        raise ValueError("curriculum record must be an object")
+    category = record.get("category")
+    question = record.get("prompt")
+    answer = record.get("answer")
+    language = record.get("language")
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("curriculum prompt must be non-empty text")
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("curriculum answer must be non-empty text")
+    if language not in {"ru", "en"}:
+        raise ValueError("curriculum language must be ru or en")
+
+    expected: str | None = None
+
+    if category == "arithmetic":
+        match = re.search(r"(-?\d+)\s*([+*-])\s*(-?\d+)", question)
+        if match is None:
+            raise ValueError("arithmetic curriculum prompt has no supported expression")
+        left, operation, right = int(match.group(1)), match.group(2), int(match.group(3))
+        expected = str({
+            "+": left + right,
+            "-": left - right,
+            "*": left * right,
+        }[operation])
+
+    elif category == "percentages":
+        match = re.search(
+            r"(\d+)\s*(?:percent(?:age)?\s+of|процент(?:ов|а)?\s+от)\s*(\d+)",
+            question,
+            flags=re.IGNORECASE,
+        )
+        if match is None:
+            raise ValueError("percentage curriculum prompt is malformed")
+        percent, amount = int(match.group(1)), int(match.group(2))
+        value = percent * amount
+        if value % 100:
+            raise ValueError("percentage curriculum answer is not an integer")
+        expected = str(value // 100)
+
+    elif category == "linear_equations":
+        match = re.search(
+            r"(-?\d+)\s*x\s*([+-])\s*(\d+)\s*=\s*(-?\d+)",
+            question,
+            flags=re.IGNORECASE,
+        )
+        if match is None:
+            raise ValueError("linear-equation curriculum prompt is malformed")
+        coefficient = int(match.group(1))
+        signed_constant = int(match.group(3)) * (1 if match.group(2) == "+" else -1)
+        result = int(match.group(4))
+        numerator = result - signed_constant
+        if numerator % coefficient:
+            raise ValueError("linear-equation curriculum solution is not an integer")
+        expected = str(numerator // coefficient)
+
+    elif category == "sequences":
+        numbers = [int(value) for value in re.findall(r"-?\d+", question)]
+        if len(numbers) != 4:
+            raise ValueError("sequence curriculum prompt must contain exactly four values")
+        differences = [numbers[index + 1] - numbers[index] for index in range(3)]
+        if differences[0] == differences[1] == differences[2]:
+            expected = str(numbers[-1] + differences[0])
+        elif numbers[0] != 0 and numbers[1] % numbers[0] == 0:
+            ratio = numbers[1] // numbers[0]
+            if (
+                ratio != 0
+                and numbers[0] * ratio == numbers[1]
+                and numbers[1] * ratio == numbers[2]
+                and numbers[2] * ratio == numbers[3]
+            ):
+                expected = str(numbers[-1] * ratio)
+        if expected is None:
+            raise ValueError("sequence curriculum values do not match a supported progression")
+
+    elif category == "unit_conversion":
+        patterns = (
+            (r"seconds are in\s+(\d+)\s+minutes", 60),
+            (r"minutes are in\s+(\d+)\s+hours", 60),
+            (r"hours are in\s+(\d+)\s+days", 24),
+            (r"секунд в\s+(\d+)\s+минутах", 60),
+            (r"минут в\s+(\d+)\s+часах", 60),
+            (r"часов в\s+(\d+)\s+днях", 24),
+        )
+        for pattern, multiplier in patterns:
+            match = re.search(pattern, question, flags=re.IGNORECASE)
+            if match:
+                expected = str(int(match.group(1)) * multiplier)
+                break
+        if expected is None:
+            raise ValueError("unit-conversion curriculum prompt is malformed")
+
+    elif category == "logic":
+        premises = re.search(
+            r"all\s+(\w+)\s+are\s+(\w+).*all\s+\1\s+are\s+(\w+)",
+            question,
+            flags=re.IGNORECASE,
+        ) if language == "en" else re.search(
+            r"все\s+(\w+)\s+являются\s+(\w+).*все\s+\2\s+являются\s+(\w+)",
+            question,
+            flags=re.IGNORECASE,
+        )
+        if premises is None:
+            raise ValueError("logic curriculum prompt does not contain valid chained premises")
+        expected = "yes" if language == "en" else "да"
+
+    elif category == "structured_output":
+        status_match = re.search(r"""status\s*=\s*['"]([a-z]+)['"]""", question)
+        count_match = re.search(r"\bcount\s*=\s*(\d+)", question)
+        if status_match is None or count_match is None:
+            raise ValueError("structured-output curriculum prompt is malformed")
+        try:
+            actual = json.loads(answer)
+        except json.JSONDecodeError as error:
+            raise ValueError("structured-output answer is not valid JSON") from error
+        expected_object = {
+            "count": int(count_match.group(1)),
+            "status": status_match.group(1),
+        }
+        if actual != expected_object:
+            raise ValueError("structured-output answer does not match the requested object")
+        expected = answer
+
+    elif category == "language":
+        translations = {
+            "cat": "кошка",
+            "dog": "собака",
+            "water": "вода",
+            "book": "книга",
+            "tree": "дерево",
+            "sun": "солнце",
+            "apple": "яблоко",
+            "window": "окно",
+            "птица": "bird",
+            "река": "river",
+            "ночь": "night",
+            "звезда": "star",
+            "дом": "house",
+            "снег": "snow",
+        }
+        if language == "en":
+            match = re.search(
+                r"translate\s+'([^']+)'\s+into Russian",
+                question,
+                flags=re.IGNORECASE,
+            )
+            if match is None or match.group(1) not in translations:
+                raise ValueError("English vocabulary curriculum prompt is malformed")
+            expected = translations[match.group(1)]
+        else:
+            match = re.search(
+                r"слово\s+«([^»]+)»\s+на английский",
+                question,
+                flags=re.IGNORECASE,
+            )
+            reverse = {value: key for key, value in translations.items()}
+            if match is None or match.group(1) not in reverse:
+                raise ValueError("Russian vocabulary curriculum prompt is malformed")
+            expected = reverse[match.group(1)]
+
+    elif category == "code":
+        match = re.search(
+            r"(?:function named|function|функцию Python)\s+([A-Za-z_]\w*)",
+            question,
+            flags=re.IGNORECASE,
+        )
+        if match is None:
+            raise ValueError("code curriculum prompt does not specify a function name")
+        try:
+            module = ast.parse(answer)
+        except SyntaxError as error:
+            raise ValueError("code curriculum answer does not parse") from error
+        if len(module.body) != 1 or not isinstance(module.body[0], ast.FunctionDef):
+            raise ValueError("code curriculum answer must define exactly one function")
+        function = module.body[0]
+        if function.name != match.group(1):
+            raise ValueError("code curriculum function name does not match its prompt")
+        if len(function.body) != 1 or not isinstance(function.body[0], ast.Return):
+            raise ValueError("code curriculum function must contain exactly one return")
+        expression = function.body[0].value
+        if function.name.startswith("add_"):
+            expected_expression = ast.parse("a + b", mode="eval").body
+            expected_arguments = ["a", "b"]
+        elif function.name.startswith("multiply_"):
+            expected_expression = ast.parse("a * b", mode="eval").body
+            expected_arguments = ["a", "b"]
+        elif function.name.startswith("square_"):
+            expected_expression = ast.parse("n * n", mode="eval").body
+            expected_arguments = ["n"]
+        elif function.name.startswith("is_even_"):
+            expected_expression = ast.parse("n % 2 == 0", mode="eval").body
+            expected_arguments = ["n"]
+        else:
+            raise ValueError("code curriculum function name is not a supported exercise")
+        actual_arguments = [argument.arg for argument in function.args.args]
+        if actual_arguments != expected_arguments:
+            raise ValueError("code curriculum function arguments are incorrect")
+        if ast.dump(expression) != ast.dump(expected_expression):
+            raise ValueError("code curriculum function body is incorrect")
+        expected = answer
+
+    else:
+        raise ValueError(f"unknown curriculum category: {category!r}")
+
+    if expected is not None and answer != expected:
+        raise ValueError(
+            f"curriculum answer verification failed for category {category!r}"
+        )
+
+
 def iter_examples(count: int, seed: int = 42) -> Iterator[dict[str, Any]]:
     """Yield a balanced, deterministic stream of unique bilingual examples."""
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
@@ -303,6 +517,7 @@ def iter_examples(count: int, seed: int = 42) -> Iterator[dict[str, Any]]:
     while emitted < count:
         category = _CATEGORIES[emitted % len(_CATEGORIES)]
         record = _example(category, emitted, rng)
+        verify_example(record)
         prompt_digest = hashlib.sha256(
             _normalise(record["prompt"]).encode("utf-8")
         ).hexdigest()
