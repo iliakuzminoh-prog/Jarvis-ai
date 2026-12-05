@@ -274,7 +274,7 @@ def build_index(
                             """,
                             (
                                 source.strip(),
-                                str(source_id) if source_id is not None else None,
+                                str(source_id) if source_id is not None else "",
                                 title.strip(),
                                 source_url,
                                 history_url,
