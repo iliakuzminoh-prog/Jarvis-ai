@@ -118,6 +118,16 @@ def iter_pages(dump_path: str | Path) -> Iterator[ET.Element]:
             root.clear()
 
 
+def _require_markup_parser() -> None:
+    try:
+        import mwparserfromhell  # noqa: F401
+    except ImportError as error:
+        raise RuntimeError(
+            "Install the optional wiki parser with: "
+            "python -m pip install 'mwparserfromhell>=0.6.6,<1.0'"
+        ) from error
+
+
 def _validate_dump_date(value: str) -> str:
     if not re.fullmatch(r"\d{8}", value):
         raise ValueError("dump_date must use YYYYMMDD format")
@@ -229,6 +239,7 @@ def import_wikimedia_dump(
             "The first importer release supports only Russian (ru) and English (en)."
         )
     date = _validate_dump_date(dump_date)
+    _require_markup_parser()
     if not source_path.is_file():
         raise FileNotFoundError(source_path)
     if source_path.resolve() == output.resolve():
