@@ -129,13 +129,13 @@ When an index is supplied, questions without sufficient evidence are scored as a
 
 ## 7. Build a local knowledge index and run the Jarvis-owned API
 
-Place reviewed local documents in JSONL. Every record must contain `text`, `source`, `license`, and `approved: true`; optional fields such as `title`, `source_id`, `source_url`, `history_url`, `attribution`, `license_url`, and `language` are preserved as provenance. The indexer rejects unapproved or unlicensed records and accepts only HTTP(S) source links.
+Place reviewed local documents in JSONL. Every record must contain `text`, `source`, `license`, and `approved: true`; optional fields such as `title`, `source_id`, `source_url`, `history_url`, `attribution`, `license_url`, `language`, `source_dump`, `dataset_revision`, `page_id`, `revision_id`, and `revision_timestamp` are preserved as provenance. The indexer rejects unapproved or unlicensed records and accepts only HTTP(S) source links.
 
 Build the index without contacting any external service:
 
     python -m brain.knowledge build --data datasets/reviewed/ru-en.jsonl --output datasets/knowledge.sqlite
 
-The index is a local SQLite FTS5 database. It performs lexical retrieval and returns source passages; its confidence value is a text-match signal, not a probability that a source is true. `knowledge/answer` refuses to return a passage when the overlap is below the configured threshold. Review the underlying sources before treating them as authoritative.
+The index is a local SQLite FTS5 database. It performs lexical retrieval, deduplicates multiple chunks from the same document, and returns source passages with revision metadata. Single-word questions are treated as ambiguous and do not receive an extractive answer. Its confidence value is a text-match signal, not a probability that a source is true. `knowledge/answer` refuses to return a passage when the overlap is below the configured threshold. Review the underlying sources before treating them as authoritative.
 
 Start Jarvis with the optional knowledge index:
 
