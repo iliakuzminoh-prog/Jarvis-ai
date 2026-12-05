@@ -58,7 +58,7 @@ def test_recommends_conservative_profiles_for_available_resources():
             assert config["d_model"] >= 128
             assert config["layers"] >= 4
             assert config["batch_size"] >= 1
-            assert config["sequence_length"] >= 256
+            assert config["sequence_length"] >= 1024
         else:
             assert result["config"] is None
 
@@ -72,7 +72,7 @@ def test_recommendation_uses_conservative_cpu_profile_when_gpu_is_unknown():
     )
     assert result["profile"] == "cpu-smoke-test"
     assert result["config"]["batch_size"] == 1
-    assert result["config"]["sequence_length"] == 256
+    assert result["config"]["sequence_length"] == 1024
 
 
 def test_gpu_info_reports_no_accelerator_when_cuda_is_unavailable(monkeypatch):
