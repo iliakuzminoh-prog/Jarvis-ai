@@ -316,3 +316,28 @@ The first run is not expected to create a powerful general assistant. It is a me
 - Real Docker/Podman runs using preloaded .NET and Android build images. The build runner is currently tested with a mocked container process in CI.
 
 The plan is to improve the model by measured data, training and evaluation. More generated rows do not automatically mean more intelligence.
+
+## 11. Optional visible offline voice listener
+
+Voice listening is opt-in. It does not start with Windows, does not hide itself in the background, and does not save microphone audio. The process prints a visible microphone-active banner and stops on Ctrl+C. It only sends a command after the wake word "Джарвис" or "Jarvis" is recognized; the command then goes to the local Jarvis HTTP endpoint on loopback.
+
+Install the optional voice dependencies in the project environment:
+
+    python -m pip install -e ".[voice]"
+
+Download an appropriate Vosk model separately and keep the extracted model directory on a local disk. The Vosk website documents offline Russian recognition and streaming input. Jarvis does not download speech models automatically.
+
+List microphone devices:
+
+    python -m brain.voice_listener --list-devices
+
+Start the listener (adjust the model path to the folder you actually extracted):
+
+    python -m brain.voice_listener --model-path "D:/Jarvis/voice/vosk-model-small-ru-0.22"
+
+The listener reads audio in memory, discards speech before the wake word, and keeps only the last 10 chat messages in process memory for conversational context. It does not keep audio recordings or write transcripts to disk. If pyttsx3 and a Windows SAPI voice are available, Jarvis speaks the answer locally; otherwise the answer is printed. If the Russian SAPI voice is absent, install/select a suitable local Windows speech voice or use the printed text output.
+
+The listener does not run as a Windows service or at sign-in. Start it yourself when you want the microphone active. To stop it, press Ctrl+C in its terminal. The Windows microphone privacy indicator should remain visible while the stream is active.
+
+This is an initial voice layer: Vosk may miss wake words in noisy rooms or with an unsuitable model. Test microphone input and recognition accuracy before relying on voice commands. The listener does not record continuously to files, but audio is processed while the explicitly started listener is active.
+
