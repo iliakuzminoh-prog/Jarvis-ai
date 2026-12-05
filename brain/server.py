@@ -61,28 +61,28 @@ def format_messages(
             continue
         if role == "system":
             if qwen_chat:
-                parts.append(f"<|im_start|>system\\n{content}<|im_end|>\\n")
+                parts.append(f"<|im_start|>system\n{content}<|im_end|>\n")
             else:
-                parts.append(f"<|system|>\\n{content}\\n")
+                parts.append(f"<|system|>\n{content}\n")
         elif role == "user":
             has_user = True
             if qwen_chat:
-                parts.append(f"<|im_start|>user\\n{content}<|im_end|>\\n")
+                parts.append(f"<|im_start|>user\n{content}<|im_end|>\n")
             else:
-                parts.append(f"<|user|>\\n{content}\\n")
+                parts.append(f"<|user|>\n{content}\n")
         elif role == "assistant":
             if qwen_chat:
-                parts.append(f"<|im_start|>assistant\\n{content}<|im_end|>\\n")
+                parts.append(f"<|im_start|>assistant\n{content}<|im_end|>\n")
             else:
-                parts.append(f"<|assistant|>\\n{content}\\n<|end|>\\n")
+                parts.append(f"<|assistant|>\n{content}\n<|end|>\n")
         else:
             raise ValueError(f"Unsupported message role: {role!r}")
 
     if not has_user:
         raise ValueError("At least one non-empty user message is required")
     if qwen_chat:
-        return "".join(parts) + "<|im_start|>assistant\\n"
-    return "".join(parts) + "<|assistant|>\\n"
+        return "".join(parts) + "<|im_start|>assistant\n"
+    return "".join(parts) + "<|assistant|>\n"
 
 
 class JarvisRuntime:
