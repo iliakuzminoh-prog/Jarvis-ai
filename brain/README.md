@@ -24,6 +24,43 @@ The default model configuration is a small approximately 27.7-million-parameter 
 
 A responsible progression is: validate software using tiny fixtures; curate a licensed Russian/English corpus; maintain a fixed held-out benchmark; run reproducible experiments; increase model size only when compute, data and measured results justify it. Browser actions, speech, image generation/understanding and Android controls should be separate tool modules with explicit permission boundaries, not falsely represented as language-model weights.
 
+## Import a real pretrained model into Jarvis
+
+The from-scratch Jarvis model above still starts with random weights. To get real language capability now, the repository also supports importing the pinned **Qwen2.5-0.5B-Instruct** checkpoint into the Jarvis model/runtime format. This is a genuine pretrained, multilingual model (about 490 million parameters), not a newly trained Jarvis base model. The published model is Apache-2.0 licensed; its model card and immutable source revision are recorded in each imported checkpoint:
+
+- Model card: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct
+- Pinned revision: `7ae557604adf67be50417f59c2c2f167def9a775`
+- Architecture: Qwen2, 24 layers, width 896, 14 attention heads, 2 KV heads, vocabulary 151,936.
+
+Install the optional safe-weight and tokenizer dependencies:
+
+    python -m pip install -e ".[pretrained]"
+
+Download the model and create a Jarvis checkpoint:
+
+    python -m brain.import_pretrained --output-dir runs/qwen2.5-0.5b-instruct --context-length 2048
+
+The importer downloads only the pinned repository revision, reads safetensors rather than pickle weights, checks the source architecture, maps every embedding, normalization, attention, MLP and output tensor, validates all target tensor shapes, and records the model ID, revision, licence and hashes. It refuses to overwrite a non-empty output directory. The downloaded upstream weights are roughly 1 GB; the Jarvis checkpoint is stored in FP32 and is roughly 2 GB. Keep enough free disk space for both the Hugging Face cache and the converted checkpoint.
+
+Start the local API:
+
+    python -m brain.server --checkpoint runs/qwen2.5-0.5b-instruct/jarvis-pretrained.pt --tokenizer runs/qwen2.5-0.5b-instruct/tokenizer.json --host 127.0.0.1 --port 8765
+
+Or start the Windows desktop UI and its local API together:
+
+    python -m brain.desktop --checkpoint runs/qwen2.5-0.5b-instruct/jarvis-pretrained.pt --tokenizer runs/qwen2.5-0.5b-instruct/tokenizer.json --device auto
+
+To continue supervised adaptation using reviewed Russian/English conversations, first export OASST1 and then fine-tune the imported checkpoint:
+
+    python -m brain.import_oasst1 --output datasets/generated/oasst1-ru-en.jsonl --languages ru en
+    python -m brain.sft --data datasets/generated/oasst1-ru-en.jsonl --tokenizer runs/qwen2.5-0.5b-instruct/tokenizer.json --base-checkpoint runs/qwen2.5-0.5b-instruct/jarvis-pretrained.pt --output runs/jarvis-qwen-sft --sequence-length 512 --steps 1000 --batch-size 1 --gradient-accumulation 8 --learning-rate 2e-5 --min-learning-rate 2e-6 --warmup-steps 50 --evaluate-every 50
+
+This SFT command updates the pretrained model weights; it is full-parameter fine-tuning, not a lightweight adapter. It can require substantially more system RAM or GPU memory than inference and may be slow on CPU. Keep the original imported checkpoint and use a new output directory. The fine-tuned checkpoint retains its upstream model provenance.
+
+The Qwen tokenizer and native ChatML role/end tokens are preserved. Qwen's split-half RoPE convention, grouped-query attention geometry, Q/K/V biases and exact SwiGLU intermediate width are mapped explicitly. The runtime stops generation at Qwen's end-of-turn token. These compatibility details are covered by offline tests with synthetic tensor fixtures; CI does not download the 1 GB model or claim to have trained it.
+
+**Limits:** 0.5B parameters is a modest starting model. It is far smaller and less capable than large current assistants. Importing it gives Jarvis an actual pretrained language base, but does not make it more capable than ChatGPT, and OASST1 SFT alone does not provide broad current knowledge. Continue to measure it on a fixed Russian/English benchmark and use the local source-aware knowledge index for facts that must be grounded.
+
 ## Data format and rights
 
 Input is JSON Lines. Every accepted training record must contain:

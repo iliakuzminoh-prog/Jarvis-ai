@@ -8,7 +8,7 @@ import torch
 
 from brain.data import format_training_text, prepare_corpus, tokenize_text_file
 from brain.evaluate import evaluate_checkpoint, parse_judgement
-from brain.model import JarvisLanguageModel, ModelConfig
+from brain.model import JarvisLanguageModel, ModelConfig, apply_rotary
 from brain.server import format_messages
 from brain.synthetic import parse_json_array, parse_judgement as parse_teacher_judgement
 from brain.tokenizer import JarvisTokenizer
@@ -29,6 +29,11 @@ def test_model_forward_and_generate_preserves_training_mode() -> None:
     logits, loss = model(ids, ids)
     assert logits.shape == (2, 16, config.vocab_size)
     assert loss is not None and torch.isfinite(loss)
+    final_logits, no_loss = model(ids, logits_to_keep=1)
+    assert final_logits.shape == (2, 1, config.vocab_size)
+    assert no_loss is None
+    with pytest.raises(ValueError, match="training loss"):
+        model(ids, ids, logits_to_keep=1)
 
     model.train()
     generated = model.generate([1, 2, 3], max_new_tokens=2, top_k=10, top_p=0.9)
@@ -379,3 +384,37 @@ def test_end_to_end_tiny_training_inference_and_resume(tmp_path: Path) -> None:
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
     )
     assert resumed_summary["steps_completed"] == 3
+
+
+def test_qwen_split_half_rotary_embedding_layout() -> None:
+    values = torch.tensor([[[[1.0, 2.0, 3.0, 4.0]]]])
+    cosine = torch.zeros((1, 1, 1, 2))
+    sine = torch.ones((1, 1, 1, 2))
+
+    qwen_layout = apply_rotary(values, cosine, sine, interleaved=False)
+    jarvis_layout = apply_rotary(values, cosine, sine, interleaved=True)
+
+    assert torch.equal(qwen_layout, torch.tensor([[[[-3.0, -4.0, 1.0, 2.0]]]]))
+    assert torch.equal(jarvis_layout, torch.tensor([[[[-2.0, 1.0, -4.0, 3.0]]]]))
+
+
+def test_format_messages_uses_native_qwen_chatml_when_tokenizer_is_supplied() -> None:
+    class QwenTokenizer:
+        chat_style = "qwen2"
+
+    formatted = format_messages(
+        [
+            {"role": "system", "content": "Follow the rules."},
+            {"role": "user", "content": "Hello."},
+            {"role": "assistant", "content": "Hi."},
+            {"role": "user", "content": "Second question."},
+        ],
+        QwenTokenizer(),
+    )
+    assert formatted == (
+        "<|im_start|>system\nFollow the rules.<|im_end|>\n"
+        "<|im_start|>user\nHello.<|im_end|>\n"
+        "<|im_start|>assistant\nHi.<|im_end|>\n"
+        "<|im_start|>user\nSecond question.<|im_end|>\n"
+        "<|im_start|>assistant\n"
+    )

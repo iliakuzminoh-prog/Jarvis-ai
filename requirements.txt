@@ -1,3 +1,5 @@
 torch>=2.4,<3.0
 numpy>=1.26,<3.0
 sentencepiece>=0.2.0,<1.0
+# Optional dependencies for importing the pinned pretrained Qwen model:
+# python -m pip install -e ".[pretrained]"

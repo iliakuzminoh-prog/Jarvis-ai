@@ -13,9 +13,18 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 
 The Android app builds in GitHub Actions. Its chat layer sends recent conversation context and stores that conversation locally in encrypted form. It now displays which local engine handled each answer and shows clickable HTTPS source references with license labels. Engine and source metadata are saved alongside the encrypted history. The previous plaintext API-key preference is migrated only after the encrypted write succeeds.
 
-The brain package is an independently trainable software foundation. It does not include pretrained weights or a large training corpus; its initial random weights are not a capable assistant. It now includes a reproducible nine-category Russian/English curriculum whose answers are independently verified by local code, plus a read-only audit of local datasets. Source-aware retrieval, local tools, the shared question router and the own-model API are implemented and covered by tests. Useful general capability still depends on a substantial, diverse, legally usable dataset and measured training on suitable accelerator hardware.
+The from-scratch Jarvis Transformer still starts with random weights and is not a capable assistant by itself. A separate, tested import path now supports a real pretrained Qwen2.5-0.5B-Instruct checkpoint: it preserves the native Qwen tokenizer/chat format, maps the source weights into Jarvis's model, and retains upstream model provenance. This is a genuine pretrained Qwen model running inside Jarvis, not a model trained from scratch by this project. The project also includes a reproducible nine-category Russian/English curriculum, a read-only dataset auditor, source-aware retrieval, local tools, the shared question router, and Android/Windows clients.
 
-See brain/README.md for the reproducible setup, data formats, training commands, evaluation process, and limitations.
+To import the pinned pretrained model after installing the optional dependencies:
+
+    python -m pip install -e ".[pretrained]"
+    python -m brain.import_pretrained --output-dir runs/qwen2.5-0.5b-instruct --context-length 2048
+
+Start the local Windows desktop client and API with:
+
+    python -m brain.desktop --checkpoint runs/qwen2.5-0.5b-instruct/jarvis-pretrained.pt --tokenizer runs/qwen2.5-0.5b-instruct/tokenizer.json --device auto
+
+See brain/README.md for the pinned model revision, license and tensor mapping, optional assistant fine-tuning, hardware/disk considerations, data formats, evaluation and known limitations.
 
 The corpus pipeline can import Russian and English Wikimedia `pages-articles` XML dumps. It preserves revision URLs, source history, attribution and CC BY-SA 4.0 metadata through deduplication. Imported Wikimedia rows default to `approved=false`; they are not admitted to training unless explicitly approved after content and rights review. This importer does not automatically resolve third-party exceptions or replace that review.
 

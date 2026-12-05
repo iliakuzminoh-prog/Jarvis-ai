@@ -182,6 +182,10 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
             "config": config.to_dict(),
             "model_state": base_model.state_dict(),
             "tokenizer_sha256": sha256_file(tmp_path / "tokenizer.model"),
+            "model_provenance": {
+                "source_model_id": "test/Qwen-fixture",
+                "source_revision": "unit-test-revision",
+            },
         },
         base_checkpoint,
     )
@@ -228,6 +232,10 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
     ), "SFT must update at least one model parameter from the base checkpoint"
     assert payload["base_checkpoint_sha256"]
     assert payload["tokenizer_sha256"]
+    assert payload["model_provenance"] == {
+        "source_model_id": "test/Qwen-fixture",
+        "source_revision": "unit-test-revision",
+    }
     assert (run_dir / "jarvis-last.pt").is_file()
     summary = json.loads(
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
@@ -242,10 +250,13 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
     args.steps = 3
     resumed = train(args)
     assert resumed.is_file()
+    resumed_payload = torch.load(resumed, map_location="cpu", weights_only=True)
+    assert resumed_payload["model_provenance"] == payload["model_provenance"]
     resumed_summary = json.loads(
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
     )
     assert resumed_summary["steps_completed"] == 3
+    assert resumed_summary["model_provenance"] == payload["model_provenance"]
 
     from brain.server import JarvisRuntime
     runtime = JarvisRuntime(resumed, tmp_path / "tokenizer.model")
@@ -455,3 +466,56 @@ def test_sft_split_rejects_a_single_group_instead_of_leaking_turns(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="two distinct conversation groups"):
         build_sft_index(data, validation_percent=20)
+
+
+class TinyQwenTokenizer(TinyTokenizer):
+    chat_style = "qwen2"
+
+    def __init__(self) -> None:
+        self.bos_id = 1
+        self.eos_id = 2
+        self.pad_id = 3
+        self.vocab_size = 256
+        self.prefixes = {"system": [40], "user": [41], "assistant": [42]}
+
+    def encode(self, text: str) -> list[int]:
+        return [10 + ord(character) % 180 for character in text]
+
+    def role_prefix_ids(self, role: str) -> list[int]:
+        return list(self.prefixes[role])
+
+    @property
+    def chat_prefix_ids(self) -> list[int]:
+        return []
+
+    @property
+    def message_end_ids(self) -> list[int]:
+        return [43]
+
+    @property
+    def user_message_end_ids(self) -> list[int]:
+        return [43]
+
+    @property
+    def supervised_suffix_ids(self) -> list[int]:
+        return [43]
+
+
+def test_qwen_sft_uses_native_chat_markers_and_supervises_only_assistant() -> None:
+    tokenizer = TinyQwenTokenizer()
+    encoded = encode_sft_record(
+        {"prompt": "Explain the task.", "answer": "The answer is 42."},
+        tokenizer,
+        sequence_length=96,
+    )
+    inputs = encoded["input_ids"].tolist()
+    labels = encoded["labels"].tolist()
+    assert inputs[0] == 41
+    assert 43 in inputs
+    supervised = [index for index, value in enumerate(labels) if value != -100]
+    assert supervised
+    first = supervised[0]
+    assert inputs[first] == 42
+    assert labels[-1] == 43
+    assert all(value == -100 for value in labels[:first])
+    assert 1 not in inputs
