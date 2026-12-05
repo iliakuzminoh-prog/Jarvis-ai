@@ -314,7 +314,10 @@ def encode_sft_record(
     assistant_prefix_ids = _role_prefix_ids(tokenizer, "assistant")
     suffix_ids = _supervised_suffix_ids(tokenizer)
     prompt_capacity = sequence_length + 1 - len(assistant_prefix_ids) - len(answer_ids) - len(suffix_ids)
-    if prompt_capacity < 2:
+    minimum_prompt_capacity = max(
+        2, len(_role_prefix_ids(tokenizer, "user")) + 1
+    )
+    if prompt_capacity < minimum_prompt_capacity:
         raise ValueError(
             "Assistant answer is too long for this context; increase --sequence-length "
             "or remove this example"
