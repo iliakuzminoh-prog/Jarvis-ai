@@ -312,7 +312,7 @@ The first run is not expected to create a powerful general assistant. It is a me
 - A trained checkpoint that passes held-out language and reasoning benchmarks.
 - A stronger and measured tool-use fine-tuning stage that includes persistent-memory actions.
 - A locally trained image-generation model and image evaluation pipeline.
-- Speech recognition/synthesis, vision understanding and smart-home integrations; none are claimed as implemented.
+- Optional visible offline wake-word speech input and Windows SAPI text-to-speech are implemented; continuous hidden listening, auto-start, tray controls, visual understanding and smart-home integrations are not implemented.
 - Real Docker/Podman runs using preloaded .NET and Android build images. The build runner is currently tested with a mocked container process in CI.
 
 The plan is to improve the model by measured data, training and evaluation. More generated rows do not automatically mean more intelligence.

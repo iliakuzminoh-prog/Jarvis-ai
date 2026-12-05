@@ -81,12 +81,21 @@ class WakeWordGate:
         if not words:
             return None
 
-        wake_index = next(
-            (index for index, word in enumerate(words) if word in self.wake_words),
-            None,
-        )
-        if wake_index is not None:
-            remainder = " ".join(words[wake_index + 1 :]).strip()
+        token_matches = list(re.finditer(r"[^\W_]+", transcript.casefold(), flags=re.UNICODE))
+        allowed_leads = {"эй", "hey", "окей", "okay", "привет", "слушай"}
+        wake_match = None
+        for index, match in enumerate(token_matches):
+            if match.group(0) not in self.wake_words:
+                continue
+            if index == 0:
+                wake_match = match
+                break
+            if index == 1 and token_matches[0].group(0) in allowed_leads:
+                wake_match = match
+                break
+
+        if wake_match is not None:
+            remainder = transcript[wake_match.end() :].strip(" \\t,.:;!?-")
             if remainder:
                 self._awaiting_command_until = None
                 return remainder

@@ -39,6 +39,9 @@ def test_wake_word_gate_ignores_empty_and_unmatched_transcripts():
     assert gate.accept("") is None
     assert gate.accept("   ") is None
     assert gate.accept("I said Jarvis yesterday", now=1.0) is None
+    assert gate.accept("I said Jarvis", now=2.0) is None
+    assert gate.accept("Мы обсуждали Джарвиса вчера.", now=3.0) is None
+    assert gate.accept("Эй, Джарвис, открой блокнот", now=4.0) == "открой блокнот"
 
 
 def test_wake_word_gate_accepts_custom_wake_words():
@@ -132,3 +135,12 @@ def test_voice_cli_defaults_to_local_jarvis_agent():
     assert args.agent_url == "http://127.0.0.1:8766/v1/chat/completions"
     assert args.sample_rate == 16_000
     assert args.no_tts is False
+
+
+
+def test_wake_word_gate_accepts_only_short_allowed_leading_phrases():
+    gate = WakeWordGate()
+    assert gate.accept("Эй Jarvis открой блокнот", now=1.0) == "открой блокнот"
+    assert gate.accept("Окей, Джарвис", now=2.0) is None
+    assert gate.accept("открой калькулятор", now=3.0) == "открой калькулятор"
+    assert gate.accept("Yesterday, Jarvis, open an app", now=4.0) is None
