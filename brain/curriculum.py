@@ -347,9 +347,23 @@ def normalize_answer(value: str) -> str:
 
 
 def check_answer(task: dict[str, Any], candidate: str) -> bool:
-    """Strict exact checker for the generated answer types."""
+    """Strict exact checker for generated numeric, boolean and JSON actions."""
     if not isinstance(candidate, str):
         return False
+    if task["answer_type"] == "json":
+        raw = candidate.strip()
+        fence = chr(96) * 3
+        if raw.startswith(fence) and raw.endswith(fence):
+            raw = raw[len(fence):-len(fence)].strip()
+            if raw.lower().startswith("json"):
+                raw = raw[4:].strip()
+        try:
+            actual_object = json.loads(raw)
+            expected_object = json.loads(task["reference_answer"])
+        except (json.JSONDecodeError, TypeError):
+            return False
+        return actual_object == expected_object
+
     expected = normalize_answer(str(task["reference_answer"]))
     actual = normalize_answer(candidate)
     if task["answer_type"] == "integer":
@@ -360,18 +374,6 @@ def check_answer(task: dict[str, Any], candidate: str) -> bool:
             "false": {"false", "0", "нет", "ложь"},
         }
         return actual in aliases[expected]
-    if task["answer_type"] == "json":
-        fence = chr(96) * 3
-        if actual.startswith(fence) and actual.endswith(fence):
-            actual = actual[len(fence):-len(fence)].strip()
-            if actual.lower().startswith("json"):
-                actual = actual[4:].strip()
-        try:
-            actual_object = json.loads(actual)
-            expected_object = json.loads(task["reference_answer"])
-        except (json.JSONDecodeError, TypeError):
-            return False
-        return actual_object == expected_object
     return actual == expected
 
 
