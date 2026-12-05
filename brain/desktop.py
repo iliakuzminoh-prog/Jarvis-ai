@@ -85,7 +85,8 @@ def select_history_window(
 
     if total_chars() > max_chars:
         latest = conversation[-1]
-        latest["content"] = latest["content"][-max_chars:]
+        remaining = max(1, max_chars - sum(len(item["content"]) for item in system))
+        latest["content"] = latest["content"][-remaining:]
 
     return system + conversation
 
@@ -522,6 +523,8 @@ class JarvisDesktop:
             message = result.get("message", {})
             answer = message.get("content") if isinstance(message, dict) else None
             if not isinstance(answer, str) or not answer.strip():
+                if self.history and self.history[-1]["role"] == "user":
+                    self.history.pop()
                 self._append("assistant", "API не вернул текстовый ответ.")
                 self.status_var.set("Некорректный ответ API")
                 continue
