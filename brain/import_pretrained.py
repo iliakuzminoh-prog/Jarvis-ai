@@ -224,7 +224,10 @@ def convert_qwen2_state_dict(
         "mapped_tensor_count": len(consumed),
         "ignored_rope_buffers": sorted(ignorable),
         "target_tensor_count": len(converted),
-        "parameters": sum(value.numel() for value in converted.values()),
+        "parameters": sum(
+            value.numel()
+            for value in {id(tensor): tensor for tensor in converted.values()}.values()
+        ),
         "dtype": "float32",
     }
     return converted, summary
