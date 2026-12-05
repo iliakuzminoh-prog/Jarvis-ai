@@ -37,8 +37,17 @@ def format_training_text(record: dict) -> str:
         and prompt.strip()
         and answer.strip()
     ):
+        system_prompt = record.get("system_prompt")
+        prefix = ""
+        if isinstance(system_prompt, str) and system_prompt.strip():
+            prefix = (
+                "<|system|>\n"
+                + _WHITESPACE.sub(" ", system_prompt).strip()
+                + "\n"
+            )
         return (
-            "<|user|>\n"
+            prefix
+            + "<|user|>\n"
             + _WHITESPACE.sub(" ", prompt).strip()
             + "\n<|assistant|>\n"
             + _WHITESPACE.sub(" ", answer).strip()

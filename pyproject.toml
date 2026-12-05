@@ -7,11 +7,18 @@ dependencies = [
   "torch>=2.4,<3.0",
   "numpy>=1.26,<3.0",
   "sentencepiece>=0.2.0,<1.0",
+  "openpyxl>=3.1,<4.0",
+  "python-docx>=1.1,<2.0",
+  "reportlab>=4.2,<6.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0,<10.0"]
-data-import = ["datasets>=3.0,<5.0"]
+voice = [
+  "vosk>=0.3.45,<1.0",
+  "sounddevice>=0.4.7,<1.0",
+  "pyttsx3>=2.90,<3.0; sys_platform == 'win32'",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
