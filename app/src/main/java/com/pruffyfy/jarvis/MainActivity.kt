@@ -591,9 +591,14 @@ class MainActivity : Activity() {
      * Recognized words are placed in the input field and are not sent automatically.
      */
     private fun requestVoiceInput() {
-        if (requestInProgress || speechActive) return
+        if (requestInProgress) return
+        if (speechActive) {
+            cancelVoiceRecognition("Голосовой ввод остановлен пользователем.")
+            return
+        }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setVoiceButtonListening(false)
             status.text = "На устройстве нет доступной службы распознавания речи."
             return
         }
@@ -614,6 +619,7 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed) return
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setVoiceButtonListening(false)
             voiceButton.isEnabled = true
             status.text = "Служба распознавания речи недоступна."
             return
@@ -668,6 +674,7 @@ class MainActivity : Activity() {
                 speechRecognizer = created
             }
         } catch (error: Exception) {
+            setVoiceButtonListening(false)
             voiceButton.isEnabled = true
             status.text = "Не удалось запустить распознавание: " +
                 (error.message ?: "служба речи недоступна")
@@ -685,14 +692,16 @@ class MainActivity : Activity() {
         }
 
         speechActive = true
-        voiceButton.isEnabled = false
-        voiceButton.alpha = 0.55f
-        status.text = "Запрашиваю распознавание речи…"
+        setVoiceButtonListening(true)
+        voiceButton.isEnabled = true
+        voiceButton.alpha = 1f
+        status.text = "Слушаю один запрос. Нажми «Стоп», чтобы отменить."
 
         try {
             recognizer.startListening(recognitionIntent)
         } catch (error: Exception) {
             speechActive = false
+            setVoiceButtonListening(false)
             voiceButton.isEnabled = true
             voiceButton.alpha = 1f
             status.text = "Не удалось начать запись: " +
@@ -704,6 +713,7 @@ class MainActivity : Activity() {
         if (!speechActive || isFinishing || isDestroyed) return
 
         speechActive = false
+        setVoiceButtonListening(false)
         voiceButton.isEnabled = !requestInProgress
         voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
 
@@ -713,6 +723,29 @@ class MainActivity : Activity() {
             status.text = "Текст распознан. Проверь его и нажми «Отправить»."
         } else {
             status.text = message
+        }
+    }
+
+    private fun cancelVoiceRecognition(message: String) {
+        if (!speechActive) return
+        speechActive = false
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+            // The recognition service may already have released its audio session.
+        }
+        setVoiceButtonListening(false)
+        voiceButton.isEnabled = !requestInProgress
+        voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
+        status.text = message
+    }
+
+    private fun setVoiceButtonListening(listening: Boolean) {
+        voiceButton.text = if (listening) "■" else "🎙"
+        voiceButton.contentDescription = if (listening) {
+            "Остановить голосовой ввод"
+        } else {
+            "Голосовой ввод"
         }
     }
 
@@ -741,6 +774,7 @@ class MainActivity : Activity() {
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             startVoiceRecognition()
         } else {
+            setVoiceButtonListening(false)
             voiceButton.isEnabled = true
             voiceButton.alpha = 1f
             status.text = "Разрешение на микрофон не выдано. Голосовой ввод не запускался."
@@ -749,19 +783,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         if (speechActive) {
-            speechActive = false
-            try {
-                speechRecognizer?.cancel()
-            } catch (_: Exception) {
-                // The recognizer may already have stopped after a service callback.
-            }
-            if (::voiceButton.isInitialized) {
-                voiceButton.isEnabled = !requestInProgress
-                voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
-            }
-            if (::status.isInitialized) {
-                status.text = "Голосовой ввод остановлен: Jarvis ушёл в фон."
-            }
+            cancelVoiceRecognition("Голосовой ввод остановлен: Jarvis ушёл в фон.")
         }
         super.onPause()
     }
