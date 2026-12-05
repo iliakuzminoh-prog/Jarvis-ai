@@ -23,7 +23,10 @@ from .train import atomic_save, learning_rate, set_seed
 
 IGNORE_INDEX = -100
 REJECTED_LICENSES = {"unknown", "none", "unlicensed", "all rights reserved"}
-RESERVED_MARKERS = ("<|system|>", "<|user|>", "<|assistant|>", "<|end|>")
+RESERVED_MARKERS = (
+    "<|system|>", "<|user|>", "<|assistant|>", "<|end|>",
+    "<|im_start|>", "<|im_end|>", "<|endoftext|>",
+)
 
 
 def escape_reserved_markers(text: str) -> str:
@@ -220,48 +223,97 @@ def build_sft_index(
 
     return SFTIndex(path, tuple(entries), dict(counts))
 
+def _role_prefix_ids(tokenizer: JarvisTokenizer, role: str) -> list[int]:
+    method = getattr(tokenizer, "role_prefix_ids", None)
+    if callable(method):
+        return list(method(role))
+    return [tokenizer.id_for(f"<|{role}|>")]
+
+
+def _chat_prefix_ids(tokenizer: JarvisTokenizer) -> list[int]:
+    value = getattr(tokenizer, "chat_prefix_ids", None)
+    if value is not None:
+        return list(value)
+    return [tokenizer.bos_id]
+
+
+def _message_end_ids(tokenizer: JarvisTokenizer) -> list[int]:
+    value = getattr(tokenizer, "message_end_ids", None)
+    if value is not None:
+        return list(value)
+    return [tokenizer.id_for("<|end|>")]
+
+
+def _supervised_suffix_ids(tokenizer: JarvisTokenizer) -> list[int]:
+    value = getattr(tokenizer, "supervised_suffix_ids", None)
+    if value is not None:
+        return list(value)
+    return [tokenizer.id_for("<|end|>"), tokenizer.eos_id]
+
+
 def encode_sft_record(
     record: dict[str, Any],
     tokenizer: JarvisTokenizer,
     *,
     sequence_length: int,
 ) -> dict[str, Any]:
-    """Encode multi-turn chat history with targets only on the final assistant reply."""
+    """Encode chat history and supervise only the final assistant reply.
+
+    The native Jarvis SentencePiece format is kept byte-for-byte compatible.
+    Imported Qwen tokenizers use their native ChatML role and end-of-turn IDs.
+    """
     if sequence_length < 8:
         raise ValueError("sequence_length must be at least 8")
     answer = record.get("answer")
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("SFT answer must be non-empty text")
     history = _validated_history(record)
-
-    user_id = tokenizer.id_for("<|user|>")
-    assistant_id = tokenizer.id_for("<|assistant|>")
-    end_id = tokenizer.id_for("<|end|>")
-    context_ids = [tokenizer.bos_id]
+    qwen_chat = getattr(tokenizer, "chat_style", "jarvis") == "qwen2"
+    message_end_ids = _message_end_ids(tokenizer)
+    user_end_ids = (
+        list(getattr(tokenizer, "user_message_end_ids", message_end_ids))
+        if qwen_chat
+        else []
+    )
+    prefix_ids = _chat_prefix_ids(tokenizer)
+    context_ids = list(prefix_ids)
     final_user_start = 0
     final_user_ids: list[int] = []
+    final_user_prefix_ids: list[int] = []
 
     for index, message in enumerate(history):
-        marker_id = user_id if message["role"] == "user" else assistant_id
-        message_ids = tokenizer.encode(
-            "\n" + escape_reserved_markers(message["content"]) + "\n"
-        )
-        turn_ids = [marker_id] + message_ids
-        if message["role"] == "assistant":
-            turn_ids.append(end_id)
+        role = message["role"]
+        role_ids = _role_prefix_ids(tokenizer, role)
+        safe_content = escape_reserved_markers(message["content"])
+        if qwen_chat:
+            message_ids = tokenizer.encode(safe_content)
+            turn_ids = [*role_ids, *message_ids]
+            turn_ids.extend(user_end_ids if role == "user" else message_end_ids)
+            turn_ids.extend(tokenizer.encode("\n"))
+        else:
+            message_ids = tokenizer.encode("\n" + safe_content + "\n")
+            turn_ids = [*role_ids, *message_ids]
+            if role == "assistant":
+                turn_ids.extend(message_end_ids)
+
         if index == len(history) - 1:
             final_user_start = len(context_ids)
+            final_user_prefix_ids = role_ids
             final_user_ids = turn_ids
         context_ids.extend(turn_ids)
 
-    answer_ids = tokenizer.encode("\n" + escape_reserved_markers(answer.strip()) + "\n")
+    safe_answer = escape_reserved_markers(answer.strip())
+    answer_ids = (
+        tokenizer.encode(safe_answer)
+        if qwen_chat
+        else tokenizer.encode("\n" + safe_answer + "\n")
+    )
     if not answer_ids:
         raise ValueError("SFT answer produced no tokens")
 
-    suffix_ids = [end_id, tokenizer.eos_id]
-    # Total token sequence is context + assistant marker + answer + suffix.
-    # Do not subtract the current context length here; this is its maximum budget.
-    prompt_capacity = sequence_length + 1 - 1 - len(answer_ids) - len(suffix_ids)
+    assistant_prefix_ids = _role_prefix_ids(tokenizer, "assistant")
+    suffix_ids = _supervised_suffix_ids(tokenizer)
+    prompt_capacity = sequence_length + 1 - len(assistant_prefix_ids) - len(answer_ids) - len(suffix_ids)
     if prompt_capacity < 2:
         raise ValueError(
             "Assistant answer is too long for this context; increase --sequence-length "
@@ -271,22 +323,31 @@ def encode_sft_record(
     truncated = len(context_ids) > prompt_capacity
     if truncated:
         if len(final_user_ids) >= prompt_capacity:
-            # Keep the final user marker plus the most recent prompt tokens.
-            context_ids = [user_id] + final_user_ids[-(prompt_capacity - 1):]
+            # Keep the complete role prefix and the newest portion of the final user turn.
+            prefix_budget = min(len(final_user_prefix_ids), prompt_capacity)
+            body_budget = prompt_capacity - prefix_budget
+            context_ids = (
+                final_user_prefix_ids[:prefix_budget]
+                + (final_user_ids[len(final_user_prefix_ids):][-body_budget:] if body_budget else [])
+            )
         else:
             older_context = context_ids[:final_user_start]
             older_budget = prompt_capacity - len(final_user_ids)
             if older_budget <= 0:
                 retained_older: list[int] = []
-            elif older_budget == 1 and older_context:
-                retained_older = [tokenizer.bos_id]
-            elif older_context and older_context[0] == tokenizer.bos_id:
-                retained_older = [tokenizer.bos_id] + older_context[-(older_budget - 1):]
+            elif (
+                prefix_ids
+                and older_context[:len(prefix_ids)] == prefix_ids
+                and older_budget >= len(prefix_ids)
+            ):
+                retained_older = prefix_ids + older_context[-(older_budget - len(prefix_ids)):] if older_budget > len(prefix_ids) else list(prefix_ids)
+            elif older_context and older_context[0] == tokenizer.bos_id and not qwen_chat:
+                retained_older = [tokenizer.bos_id] + older_context[-(older_budget - 1):] if older_budget > 1 else [tokenizer.bos_id]
             else:
                 retained_older = older_context[-older_budget:]
             context_ids = retained_older + final_user_ids
 
-    all_ids = context_ids + [assistant_id] + answer_ids + suffix_ids
+    all_ids = context_ids + assistant_prefix_ids + answer_ids + suffix_ids
     input_ids = all_ids[:-1]
     labels = all_ids[1:]
     labels[:len(context_ids)] = [IGNORE_INDEX] * len(context_ids)
@@ -300,7 +361,6 @@ def encode_sft_record(
         "prompt_truncated": truncated,
         "assistant_tokens": sum(value != IGNORE_INDEX for value in labels),
     }
-
 
 class SFTConversationDataset(Dataset):
     def __init__(
