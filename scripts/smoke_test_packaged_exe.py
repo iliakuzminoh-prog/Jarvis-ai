@@ -58,12 +58,25 @@ def find_windows_for_process(process_id: int) -> list[int]:
     is_window_visible = user32.IsWindowVisible
     is_window_visible.argtypes = [wintypes.HWND]
     is_window_visible.restype = wintypes.BOOL
+    get_window_text_length = user32.GetWindowTextLengthW
+    get_window_text_length.argtypes = [wintypes.HWND]
+    get_window_text_length.restype = ctypes.c_int
+    get_window_text = user32.GetWindowTextW
+    get_window_text.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    get_window_text.restype = ctypes.c_int
 
     @callback_type
     def callback(hwnd: int, _lparam: int) -> bool:
         owner = wintypes.DWORD()
         get_window_pid(hwnd, ctypes.byref(owner))
-        if owner.value == process_id and is_window_visible(hwnd):
+        if owner.value != process_id or not is_window_visible(hwnd):
+            return True
+
+        title_length = get_window_text_length(hwnd)
+        title_buffer = ctypes.create_unicode_buffer(title_length + 1)
+        get_window_text(hwnd, title_buffer, len(title_buffer))
+        title = title_buffer.value.strip()
+        if title == "JARVIS | Рабочее пространство":
             windows.append(hwnd)
         return True
 
