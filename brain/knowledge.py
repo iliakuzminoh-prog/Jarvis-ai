@@ -374,7 +374,7 @@ class LocalKnowledgeIndex:
         if not terms:
             return []
         match_expression = " OR ".join(f'"{term.replace(chr(34), "")}"' for term in terms)
-        with sqlite3.connect(f"file:{self.path.as_posix()}?mode=ro", uri=True) as db:
+        with sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True) as db:
             db.execute("PRAGMA query_only=ON")
             rows = db.execute(
                 """
@@ -445,7 +445,7 @@ class LocalKnowledgeIndex:
         self,
         query: str,
         *,
-        min_confidence: float = 0.45,
+        min_confidence: float = 0.62,
     ) -> dict[str, Any]:
         if not isinstance(min_confidence, (int, float)) or isinstance(min_confidence, bool):
             raise ValueError("min_confidence must be a number")
