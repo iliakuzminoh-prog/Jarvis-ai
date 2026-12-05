@@ -112,7 +112,8 @@ class AndroidTaskAgentTest {
         assertFalse(result.succeeded)
         assertTrue(result.stoppedEarly)
         assertEquals(1, result.events.size)
-        assertEquals(1, result.totalSteps)
+        assertEquals(1, result.attemptedSteps)
+        assertEquals(2, result.totalSteps)
         assertEquals(0, result.completedSteps)
         assertEquals(listOf(plan.steps.first().command), executed)
     }
