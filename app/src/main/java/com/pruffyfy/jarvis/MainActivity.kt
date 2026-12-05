@@ -695,6 +695,8 @@ class MainActivity : Activity() {
         setVoiceButtonListening(true)
         voiceButton.isEnabled = true
         voiceButton.alpha = 1f
+        sendButton.isEnabled = false
+        sendButton.alpha = 0.55f
         status.text = "Слушаю один запрос. Нажми «Стоп», чтобы отменить."
 
         try {
@@ -704,6 +706,8 @@ class MainActivity : Activity() {
             setVoiceButtonListening(false)
             voiceButton.isEnabled = true
             voiceButton.alpha = 1f
+            sendButton.isEnabled = true
+            sendButton.alpha = 1f
             status.text = "Не удалось начать запись: " +
                 (error.message ?: "служба речи недоступна")
         }
@@ -716,6 +720,8 @@ class MainActivity : Activity() {
         setVoiceButtonListening(false)
         voiceButton.isEnabled = !requestInProgress
         voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
+        sendButton.isEnabled = !requestInProgress
+        sendButton.alpha = if (sendButton.isEnabled) 1f else 0.55f
 
         if (!recognizedText.isNullOrBlank()) {
             input.setText(recognizedText)
@@ -737,6 +743,8 @@ class MainActivity : Activity() {
         setVoiceButtonListening(false)
         voiceButton.isEnabled = !requestInProgress
         voiceButton.alpha = if (voiceButton.isEnabled) 1f else 0.55f
+        sendButton.isEnabled = !requestInProgress
+        sendButton.alpha = if (sendButton.isEnabled) 1f else 0.55f
         status.text = message
     }
 
@@ -789,7 +797,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendMessage() {
-        if (requestInProgress) return
+        if (requestInProgress || speechActive) return
 
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
@@ -1024,12 +1032,12 @@ class MainActivity : Activity() {
 
     private fun setControlsEnabled(enabled: Boolean) {
         input.isEnabled = enabled
-        sendButton.isEnabled = enabled
-        voiceButton.isEnabled = enabled && !speechActive
+        sendButton.isEnabled = enabled && !speechActive
+        voiceButton.isEnabled = enabled
         settingsButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
-        sendButton.alpha = if (enabled) 1f else 0.55f
-        voiceButton.alpha = if (enabled && !speechActive) 1f else 0.55f
+        sendButton.alpha = if (enabled && !speechActive) 1f else 0.55f
+        voiceButton.alpha = if (enabled) 1f else 0.55f
     }
 
     private fun scrollToBottom() {
