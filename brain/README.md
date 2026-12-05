@@ -11,6 +11,8 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Next-token pretraining with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, deterministic validation windows, early stopping, metrics and resumable best/latest checkpoints.
 - Local HTTP inference endpoint backed by a Jarvis checkpoint.
 - Deterministic offline tools for safe arithmetic, rectangle geometry, unambiguous arithmetic sequences, and basic time-unit conversion. The API reports whether each answer came from a local tool or the Transformer.
+- License-aware local SQLite FTS5 knowledge index. It accepts only explicitly approved JSONL records with source and license metadata, chunks long documents, and preserves attribution and revision URLs.
+- Extractive offline retrieval with source citations and an explicit insufficient-evidence result. The API exposes `/api/v1/knowledge/search`, `/api/v1/knowledge/answer`, and an orchestrating `/api/v1/ask` endpoint that routes supported questions through local tools, then local evidence, then the local Transformer.
 - Fixed benchmark runner that records Jarvis answers, including the engine responsible for each answer.
 - Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
 
@@ -121,13 +123,27 @@ Run Jarvis-generated predictions:
 
 For offline grading only, set GEMINI_API_KEY and pass --judge-model MODEL_ID. The benchmark should remain fixed between checkpoints.
 
-## 7. Run the Jarvis-owned inference server
+## 7. Build a local knowledge index and run the Jarvis-owned API
 
-Local-only:
+Place reviewed local documents in JSONL. Every record must contain `text`, `source`, `license`, and `approved: true`; optional fields such as `title`, `source_id`, `source_url`, `history_url`, `attribution`, `license_url`, and `language` are preserved as provenance. The indexer rejects unapproved or unlicensed records and accepts only HTTP(S) source links.
 
-    python -m brain.server --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --host 127.0.0.1 --port 8765
+Build the index without contacting any external service:
 
-GET /health reports runtime status; POST /v1/chat/completions generates from the loaded Jarvis weights.
+    python -m brain.knowledge build --data datasets/reviewed/ru-en.jsonl --output datasets/knowledge.sqlite
+
+The index is a local SQLite FTS5 database. It performs lexical retrieval and returns source passages; its confidence value is a text-match signal, not a probability that a source is true. `knowledge/answer` refuses to return a passage when the overlap is below the configured threshold. Review the underlying sources before treating them as authoritative.
+
+Start Jarvis with the optional knowledge index:
+
+    python -m brain.server --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --host 127.0.0.1 --port 8765
+
+The API exposes `POST /api/v1/knowledge/search` for ranked passages, `POST /api/v1/knowledge/answer` for extractive evidence-only answers, and `POST /api/v1/ask` to route a question through deterministic tools, local evidence, then the own Transformer. `GET /api/v1/health` reports whether a knowledge index is loaded. These capabilities work offline once the input files, dependencies, tokenizer and checkpoint are on disk.
+
+In another terminal, ask the local API:
+
+    python -m brain.console --url http://127.0.0.1:8765
+
+GET /health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
