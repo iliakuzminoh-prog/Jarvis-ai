@@ -385,7 +385,7 @@ def verify_example(record: dict[str, Any]) -> None:
 
     elif category == "logic":
         premises = re.search(
-            r"all\s+(\w+)\s+are\s+(\w+).*all\s+\1\s+are\s+(\w+)",
+            r"all\s+(\w+)\s+are\s+(\w+).*all\s+\2\s+are\s+(\w+)",
             question,
             flags=re.IGNORECASE,
         ) if language == "en" else re.search(
