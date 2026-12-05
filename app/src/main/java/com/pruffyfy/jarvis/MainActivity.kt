@@ -208,18 +208,29 @@ private class ConversationMemory(context: Context) {
                                 val title = source.optString("title").ifBlank {
                                     source.optString("source", "Локальный источник")
                                 }
-                                val url = source.optString("url")
-                                    .takeIf { it.startsWith("https://", ignoreCase = true) }
-                                val license = source.optString("license")
-                                    .takeIf { it.isNotBlank() }
+                                val url = if (source.isNull("url")) {
+                                    null
+                                } else {
+                                    source.optString("url")
+                                        .takeIf { OpenAiCompatibleEngine.isTrustedSourceUrl(it) }
+                                }
+                                val license = if (source.isNull("license")) {
+                                    null
+                                } else {
+                                    source.optString("license").takeIf { it.isNotBlank() }
+                                }
                                 add(SourceReference(title, url, license))
                             }
                         }
-                        val engine = item.optString("engine").takeIf { it.isNotBlank() }
-                        val knowledgeFound = if (item.has("knowledge_found")) {
-                            item.optBoolean("knowledge_found")
-                        } else {
+                        val engine = if (item.isNull("engine")) {
                             null
+                        } else {
+                            item.optString("engine").takeIf { it.isNotBlank() }
+                        }
+                        val knowledgeFound = if (item.isNull("knowledge_found")) {
+                            null
+                        } else {
+                            item.optBoolean("knowledge_found")
                         }
                         add(
                             ChatMessage(
