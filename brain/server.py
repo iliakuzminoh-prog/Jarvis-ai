@@ -690,11 +690,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 messages = [{"role": "user", "content": prompt}]
             elif path == "/api/v1/ask":
                 question = payload.get("question")
-                if not isinstance(question, str) or not question.strip():
-                    raise ValueError("question must be non-empty text")
-                if len(question) > 1_000:
-                    raise ValueError("question must be at most 1000 characters")
-                messages = [{"role": "user", "content": question}]
+                messages = []
             else:
                 messages = payload.get("messages")
                 if not isinstance(messages, list):
@@ -706,56 +702,20 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             evidence_confidence = 0.0
 
             if path == "/api/v1/ask":
-                local_tool_result = run_local_tool(messages)
-                if local_tool_result is not None:
-                    answer, prompt_tokens, completion_tokens = self.runtime.complete(
-                        messages,
-                        **options,
-                    )
-                    engine = self.runtime.completion_engine
-                else:
-                    knowledge = getattr(self.runtime, "knowledge_index", None)
-                    evidence = (
-                        knowledge.answer(question)
-                        if knowledge is not None
-                        else {"found": False, "confidence": 0.0, "sources": []}
-                    )
-                    evidence_found = bool(evidence["found"])
-                    evidence_confidence = float(evidence["confidence"])
-                    if evidence_found:
-                        answer = str(evidence["answer"])
-                        sources = evidence["sources"]
-                        engine = "local_retrieval"
-                        prompt_tokens = len(
-                            self.runtime.tokenizer.encode(
-                                format_messages(messages),
-                                add_bos=True,
-                            )
-                        )
-                        completion_tokens = len(self.runtime.tokenizer.encode(answer))
-                    else:
-                        allow_fallback = payload.get("allow_transformer_fallback", False)
-                        if not isinstance(allow_fallback, bool):
-                            raise ValueError("allow_transformer_fallback must be a boolean")
-                        if knowledge is not None and not allow_fallback:
-                            answer = (
-                                "В локальной базе знаний не найдено достаточно подтверждений. "
-                                "Я не буду придумывать ответ. Проверьте источники или дополните базу знаний."
-                            )
-                            engine = "local_retrieval"
-                            prompt_tokens = len(
-                                self.runtime.tokenizer.encode(
-                                    format_messages(messages),
-                                    add_bos=True,
-                                )
-                            )
-                            completion_tokens = len(self.runtime.tokenizer.encode(answer))
-                        else:
-                            answer, prompt_tokens, completion_tokens = self.runtime.complete(
-                                messages,
-                                **options,
-                            )
-                            engine = self.runtime.completion_engine
+                routed = self.runtime.route_question(
+                    question,
+                    allow_transformer_fallback=payload.get(
+                        "allow_transformer_fallback", False
+                    ),
+                    **options,
+                )
+                answer = routed["answer"]
+                engine = routed["engine"]
+                prompt_tokens = routed["prompt_tokens"]
+                completion_tokens = routed["completion_tokens"]
+                evidence_found = routed["knowledge_found"]
+                evidence_confidence = routed["knowledge_confidence"]
+                sources = routed["sources"]
             else:
                 answer, prompt_tokens, completion_tokens = self.runtime.complete(
                     messages,
