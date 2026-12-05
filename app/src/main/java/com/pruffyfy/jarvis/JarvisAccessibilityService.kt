@@ -56,10 +56,10 @@ class JarvisAccessibilityService : AccessibilityService() {
         private var activeService: WeakReference<JarvisAccessibilityService>? = null
 
         internal fun performAction(action: DeviceNavigationAction): DeviceActionStatus {
-            val service = activeService?.get() ?: return DeviceActionStatus.SERVICE_DISABLED
             if (Build.VERSION.SDK_INT < action.minimumApi) {
                 return DeviceActionStatus.UNSUPPORTED
             }
+            val service = activeService?.get() ?: return DeviceActionStatus.SERVICE_DISABLED
 
             return try {
                 if (action == DeviceNavigationAction.SPLIT_SCREEN) {
