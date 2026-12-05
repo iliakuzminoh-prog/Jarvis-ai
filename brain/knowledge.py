@@ -408,6 +408,7 @@ class LocalKnowledgeIndex:
         if not terms:
             return []
         match_expression = " OR ".join(f'"{term.replace(chr(34), "")}"' for term in terms)
+        candidate_documents = min(max(limit * 4, 20), 80)
         rows: list[tuple[Any, ...]] = []
         seen_document_ids: set[int] = set()
         with sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True) as db:
@@ -449,7 +450,7 @@ class LocalKnowledgeIndex:
                     continue
                 seen_document_ids.add(document_id)
                 rows.append(row)
-                if len(rows) >= limit:
+                if len(rows) >= candidate_documents:
                     break
 
         results: list[dict[str, Any]] = []
