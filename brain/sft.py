@@ -252,7 +252,9 @@ def encode_sft_record(
         raise ValueError("SFT answer produced no tokens")
 
     suffix_ids = [end_id, tokenizer.eos_id]
-    prompt_capacity = sequence_length + 1 - len(context_ids) - 1 - len(answer_ids) - len(suffix_ids)
+    # Total token sequence is context + assistant marker + answer + suffix.
+    # Do not subtract the current context length here; this is its maximum budget.
+    prompt_capacity = sequence_length + 1 - 1 - len(answer_ids) - len(suffix_ids)
     if prompt_capacity < 2:
         raise ValueError(
             "Assistant answer is too long for this context; increase --sequence-length "
