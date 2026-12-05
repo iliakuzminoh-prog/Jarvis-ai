@@ -24,9 +24,20 @@ _MAX_READ_BYTES = 1024 * 1024
 _MAX_LIST_FILES = 500
 _MAX_RUN_SECONDS = 120
 _EXCLUDED_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache"}
-_SENSITIVE_NAMES = {".env", ".npmrc", ".pypirc", "credentials.json", "secrets.json", "id_rsa", "id_ed25519"}
+_SENSITIVE_NAMES = {".env", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "secrets.json", "id_rsa", "id_ed25519"}
 _SENSITIVE_SUFFIXES = {".key", ".pem", ".p12", ".pfx", ".kdbx"}
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _is_sensitive_name(value: str) -> bool:
+    name = value.casefold()
+    return (
+        name in _SENSITIVE_NAMES
+        or name.startswith(".env.")
+        or name.startswith("credentials.")
+        or name.startswith("secrets.")
+        or Path(name).suffix in _SENSITIVE_SUFFIXES
+    )
 
 
 def _sha256_bytes(value: bytes) -> str:
@@ -55,8 +66,7 @@ class WorkspaceAgent:
             raise ValueError("this workspace path is excluded")
         if any(part.startswith(".jarvis") for part in pure.parts):
             raise ValueError("Jarvis internal files are reserved")
-        filename = pure.name.casefold()
-        if filename in _SENSITIVE_NAMES or filename.startswith(".env.") or Path(filename).suffix in _SENSITIVE_SUFFIXES:
+        if _is_sensitive_name(pure.name):
             raise ValueError("credential and private-key files are excluded from the coding workspace")
         return pure
 
@@ -111,7 +121,7 @@ class WorkspaceAgent:
             ]
             for name in sorted(filenames):
                 path = Path(current_root) / name
-                if path.is_symlink():
+                if path.is_symlink() or _is_sensitive_name(name):
                     continue
                 try:
                     relative = path.relative_to(self.root).as_posix()

@@ -84,6 +84,18 @@ def test_workspace_rejects_symlink_reads_and_excluded_directories(tmp_path: Path
         agent.read_file(".git/config")
 
 
+def test_workspace_listing_hides_environment_and_private_key_files(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "main.py").write_text("value = 1\n", encoding="utf-8")
+    (root / ".env").write_text("TOKEN=secret\n", encoding="utf-8")
+    (root / ".env.local").write_text("TOKEN=secret\n", encoding="utf-8")
+    (root / "credentials.json").write_text("{}\n", encoding="utf-8")
+    (root / "id_ed25519").write_text("private", encoding="utf-8")
+    files = WorkspaceAgent(root).list_files()
+    assert [item["path"] for item in files] == ["main.py"]
+
+
 def test_workspace_blocks_environment_and_private_key_files(tmp_path: Path) -> None:
     agent = WorkspaceAgent(tmp_path / "project")
     with pytest.raises(ValueError, match="credential and private-key"):

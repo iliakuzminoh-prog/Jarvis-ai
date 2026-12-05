@@ -68,8 +68,10 @@ The capability branch adds three separate local services:
   user's permissions.
 
 The local API exposes separate memory, library, and workspace endpoints. The
-Windows UI still needs controls for managing these services; backend endpoints
-are not a substitute for a finished desktop workflow.
+Tkinter Windows UI now exposes user-confirmed memory management, private document
+add/import/search/delete, workspace browsing/editing with diff preview and
+confirmation, and explicit project-check actions. It remains a controlled
+workspace tool rather than an autonomous coding agent.
 
 Acceptance evidence for this stage:
 - restart persistence, explicit-confirmation, expiry, export, and deletion tests;
@@ -77,6 +79,7 @@ Acceptance evidence for this stage:
 - workspace diff/hash checks and fixed command-profile tests;
 - API tests through a loopback HTTP server, plus the full CI suite.
 
-Subsequent stages: connect memory/library/workspace controls to the Windows UI,
-add a genuine coding plan/patch/review loop, and only then integrate image/video
-backends and deterministic EXE/APK build pipelines.
+Subsequent stages: implement a genuine model-driven coding plan/patch/review loop
+with structured build diagnostics; add a provider abstraction and measured hardware
+checks for local image/video models; then integrate reproducible EXE/APK build
+pipelines with signing kept under the user's control.

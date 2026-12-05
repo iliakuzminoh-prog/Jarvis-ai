@@ -43,8 +43,7 @@ Useful local endpoints:
 
 A document import or memory write is not a training operation. The services are
 separate from the model checkpoint, and all stored information remains local.
-The desktop pages still need their full management controls; the API backends are
-available independently and do not imply that every GUI workflow is finished.
+The Windows desktop exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and explicit project-check actions. These are controlled local tools, not an autonomous coding agent: proposed edits must be reviewed. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
 
 ## Live web research (opt-in)
 
