@@ -150,6 +150,7 @@ def import_local_corpus(
     min_chars: int = 80,
     max_files: int = _DEFAULT_MAX_FILES,
     max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    max_total_source_bytes: int = 5_000_000_000,
     max_output_bytes: int = 5_000_000_000,
     source_label: str = "user-supplied-local-documents",
 ) -> dict[str, Any]:
@@ -171,6 +172,8 @@ def import_local_corpus(
         raise ValueError("max_files must be between 1 and 100000")
     if not 1_024 <= max_file_bytes <= 2_000_000_000:
         raise ValueError("max_file_bytes must be between 1024 and 2000000000")
+    if not 1_000_000 <= max_total_source_bytes <= 50_000_000_000:
+        raise ValueError("max_total_source_bytes must be between 1 MB and 50 GB")
     if not 1_000_000 <= max_output_bytes <= 500_000_000_000:
         raise ValueError("max_output_bytes must be between 1 MB and 500 GB")
     if not 200 <= max_chars <= 20_000:
@@ -226,6 +229,10 @@ def import_local_corpus(
                             f"{max_file_bytes} byte per-file limit"
                         )
                     total_source_bytes += size
+                    if total_source_bytes > max_total_source_bytes:
+                        raise LocalCorpusError(
+                            "Imported source files exceed the configured total input-size limit"
+                        )
                     try:
                         raw = source_path.read_text(encoding="utf-8", errors="strict")
                     except UnicodeDecodeError as error:
@@ -330,6 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-chars", type=int, default=80)
     parser.add_argument("--max-files", type=int, default=_DEFAULT_MAX_FILES)
     parser.add_argument("--max-file-mb", type=int, default=100)
+    parser.add_argument("--max-source-gb", type=float, default=5.0)
     parser.add_argument("--max-output-gb", type=float, default=5.0)
     parser.add_argument("--source-label", default=_SOURCE)
     return parser
@@ -339,6 +347,8 @@ def main() -> None:
     args = build_parser().parse_args()
     if not 0.001 <= args.max_output_gb <= 500:
         raise SystemExit("--max-output-gb must be between 0.001 and 500")
+    if not 0.001 <= args.max_source_gb <= 50:
+        raise SystemExit("--max-source-gb must be between 0.001 and 50")
     result = import_local_corpus(
         inputs=args.input,
         output_path=args.output,
@@ -350,6 +360,7 @@ def main() -> None:
         min_chars=args.min_chars,
         max_files=args.max_files,
         max_file_bytes=args.max_file_mb * 1_000_000,
+        max_total_source_bytes=int(args.max_source_gb * 1_000_000_000),
         max_output_bytes=int(args.max_output_gb * 1_000_000_000),
         source_label=args.source_label,
     )
