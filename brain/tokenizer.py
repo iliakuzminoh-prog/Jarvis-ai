@@ -65,6 +65,13 @@ class JarvisTokenizer:
     def vocab_size(self) -> int:
         return int(self.processor.get_piece_size())
 
+    @property
+    def pad_id(self) -> int:
+        token_id = int(self.processor.pad_id())
+        if token_id < 0:
+            raise ValueError("Tokenizer must define a PAD token")
+        return token_id
+
     def encode(
         self,
         text: str,
