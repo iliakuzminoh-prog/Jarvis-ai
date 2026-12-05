@@ -23,6 +23,7 @@ internal object PhoneActionExecutor {
     fun execute(activity: Activity, command: MobileCommand): String {
         return when (command) {
             is MobileCommand.NavigateSystem -> navigateSystem(activity, command.action)
+            is MobileCommand.OpenSystemSettings -> openSystemSettings(activity, command.page)
             is MobileCommand.SetTimer -> setTimer(activity, command.seconds)
             is MobileCommand.SetAlarm -> setAlarm(activity, command.hour, command.minute)
             is MobileCommand.DialNumber -> openDialler(activity, command.number)
@@ -31,6 +32,27 @@ internal object PhoneActionExecutor {
             is MobileCommand.OpenApplication -> openApplication(activity, command.name)
             MobileCommand.BatteryStatus -> readBatteryStatus(activity)
         }
+    }
+
+    private fun openSystemSettings(
+        activity: Activity,
+        page: DeviceSettingsPage
+    ): String {
+        val (action, label) = when (page) {
+            DeviceSettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS to "Wi-Fi"
+            DeviceSettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS to "Bluetooth"
+            DeviceSettingsPage.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS to "геолокации"
+            DeviceSettingsPage.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS to "экрана"
+            DeviceSettingsPage.SOUND -> Settings.ACTION_SOUND_SETTINGS to "звука"
+            DeviceSettingsPage.NOTIFICATIONS -> Settings.ACTION_NOTIFICATION_SETTINGS to "уведомлений"
+            DeviceSettingsPage.BATTERY -> Settings.ACTION_BATTERY_SAVER_SETTINGS to "энергосбережения"
+        }
+        return launch(
+            activity,
+            Intent(action),
+            "Открыл настройки $label. Переключатель остаётся под твоим управлением.",
+            "На этом устройстве Android не предоставил страницу настроек $label."
+        )
     }
 
     private fun navigateSystem(
