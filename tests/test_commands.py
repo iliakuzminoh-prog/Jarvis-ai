@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from brain.commands import CustomCommandStore
+from brain.commands import CustomCommandResolver, CustomCommandStore
 
 
 def _save(store: CustomCommandStore, **overrides):
@@ -84,6 +84,62 @@ def test_custom_command_rejects_duplicate_names_and_invalid_examples(tmp_path: P
     with pytest.raises(ValueError, match="examples"):
         _save(store, examples=[])
 
+
+
+class FakeCommandSelector:
+    def __init__(self, response: str) -> None:
+        self.response = response
+        self.calls: list[tuple[str, int]] = []
+
+    def __call__(self, prompt: str, max_tokens: int) -> str:
+        self.calls.append((prompt, max_tokens))
+        return self.response
+
+
+def test_custom_command_resolver_uses_local_model_for_different_wording(tmp_path: Path) -> None:
+    store = CustomCommandStore(tmp_path / "commands.sqlite")
+    command = _save(store)
+    selector = FakeCommandSelector(
+        '{"command_id":"' + command["id"] + '"}'
+    )
+    resolver = CustomCommandResolver(store, selector)
+
+    result = resolver.resolve("можешь глянуть почему приложение ломается")
+
+    assert result["selection_mode"] == "local_model_semantic_review"
+    assert result["selected_command"]["id"] == command["id"]
+    assert selector.calls
+    assert selector.calls[0][1] == 48
+    assert command["instructions"] not in selector.calls[0][0]
+
+
+def test_custom_command_resolver_can_return_no_match_or_reject_unknown_id(tmp_path: Path) -> None:
+    store = CustomCommandStore(tmp_path / "commands.sqlite")
+    _save(store)
+    selector = FakeCommandSelector('{"command_id":null}')
+    resolver = CustomCommandResolver(store, selector)
+
+    no_match = resolver.resolve("пожалуйста, расскажи кратко о возможностях")
+    assert no_match["selected_command"] is None
+    assert no_match["selection_mode"] == "model_no_match"
+
+    selector.response = '{"command_id":"not-a-candidate"}'
+    invalid = resolver.resolve("пожалуйста, расскажи кратко о возможностях")
+    assert invalid["selected_command"] is None
+    assert invalid["selection_mode"] == "model_no_match"
+
+
+def test_custom_command_resolver_skips_model_for_unambiguous_match(tmp_path: Path) -> None:
+    store = CustomCommandStore(tmp_path / "commands.sqlite")
+    command = _save(store)
+    selector = FakeCommandSelector("not-json")
+    resolver = CustomCommandResolver(store, selector)
+
+    result = resolver.resolve("проверь проектом")
+
+    assert result["selection_mode"] == "high_confidence_match"
+    assert result["selected_command"]["id"] == command["id"]
+    assert selector.calls == []
 
 def test_custom_command_count_limit_and_disabled_filter(tmp_path: Path) -> None:
     store = CustomCommandStore(tmp_path / "commands.sqlite")

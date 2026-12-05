@@ -1767,14 +1767,21 @@ class JarvisDesktop:
             self._clear_custom_command_form()
             self._refresh_custom_commands()
         elif action=="Проверка распознавания команды":
-            candidates=data.get("commands",[])
-            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Найдено кандидатов: "+str(len(candidates)),""]
+            candidates=data.get("candidates",[])
+            selected=data.get("selected_command")
+            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Кандидатов рассмотрено: "+str(len(candidates)),""]
+            if isinstance(selected,dict):
+                lines.extend(["ВЫБРАНА КОМАНДА: "+str(selected.get("name") or ""),str(selected.get("description") or ""),""])
+                self.command_status_var.set("Распознана команда: "+str(selected.get("name") or ""))
+            else:
+                lines.extend(["КОМАНДА НЕ ВЫБРАНА","Не найдено достаточно подходящей команды. Обычный запрос останется обычным запросом."])
+                self.command_status_var.set("Фраза не привязана ни к одной команде")
+            lines.append("КАНДИДАТЫ:")
             for index,item in enumerate(candidates,start=1):
                 lines.extend([
                     str(index)+". "+str(item.get("name") or ""),
-                    "   Совпадение: "+str(item.get("match_score",0)),
+                    "   Совпадение слов: "+str(item.get("match_score",0)),
                     "   Примеры: "+", ".join(str(value) for value in item.get("examples",[])),
-                    "   Решение: подходящую команду окончательно выберет локальная модель.",
                     "",
                 ])
             self.command_match_output.configure(state="normal")
@@ -2424,9 +2431,11 @@ class JarvisDesktop:
                 1 for item in sources
                 if isinstance(item, dict) and safe_source_url(item.get("source_url"))
             )
-            self.global_status_var.set(
-                "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
-            )
+            status_text = "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
+            custom_command = result.get("custom_command")
+            if isinstance(custom_command, dict) and custom_command.get("name"):
+                status_text += "  ·  Команда: " + str(custom_command["name"])[:60]
+            self.global_status_var.set(status_text)
 
         self.root.after(80, self._poll_events)
 

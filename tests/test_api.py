@@ -17,7 +17,7 @@ from brain.memory import PersistentMemoryStore
 from brain.library import DocumentLibrary
 from brain.workspace import WorkspaceAgent
 from brain.coding_agent import CodingAgent
-from brain.commands import CustomCommandStore
+from brain.commands import CustomCommandResolver, CustomCommandStore
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -92,6 +92,17 @@ def local_api_with_capabilities(tmp_path: Path):
 
     runtime.coding_agent = CodingAgent(runtime.workspace_agent, ApiFakeCodingGenerator())
     runtime.command_store = CustomCommandStore(tmp_path / "commands.sqlite")
+
+    class ApiFakeCommandSelector:
+        def __call__(self, prompt: str, max_tokens: int) -> str:
+            payload_text = prompt.split("\n", 1)[-1]
+            candidates = json.loads(payload_text)["candidates"]
+            return json.dumps({"command_id": candidates[0]["id"]})
+
+    runtime.command_resolver = CustomCommandResolver(
+        runtime.command_store,
+        ApiFakeCommandSelector(),
+    )
     server = create_server(runtime, host="127.0.0.1", port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -230,8 +241,8 @@ def test_custom_command_api_save_update_match_and_delete_requires_confirmation(
         payload={"query": "проверь проектом", "limit": 5},
     )
     assert matched["count"] == 1
-    assert matched["commands"][0]["id"] == command_id
-    assert matched["selection_mode"] == "lexical_candidates"
+    assert matched["selected_command"]["id"] == command_id
+    assert matched["selection_mode"] == "high_confidence_match"
 
     updated_command = {
         **command,
@@ -258,7 +269,7 @@ def test_custom_command_api_save_update_match_and_delete_requires_confirmation(
     )
     assert semantic["count"] == 1
     assert semantic["selection_mode"] == "local_model_semantic_review"
-    assert semantic["commands"][0]["candidate_mode"] == "semantic_review"
+    assert semantic["selected_command"]["id"] == command_id
 
     with pytest.raises(HTTPError) as denied_delete:
         _request(
