@@ -1099,7 +1099,7 @@ class MainActivity : Activity() {
             activeSpeakButton?.text = "▶ Озвучить"
             activeSpeakButton = messageSpeakButton
             messageSpeakButton.text = "…"
-            if (speechOutput?.speak(text) != true) {
+            if (speechOutput?.speak(messageText) != true) {
                 messageSpeakButton.text = "▶ Озвучить"
                 activeSpeakButton = null
             }
