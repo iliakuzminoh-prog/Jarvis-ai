@@ -511,7 +511,11 @@ class LocalKnowledgeIndex:
                 "policy": "insufficient_local_evidence",
                 "reason": "query_too_short",
             }
-        found = best is not None and best["confidence"] >= float(min_confidence)
+        found = (
+            best is not None
+            and best["confidence"] >= float(min_confidence)
+            and best["term_coverage"] >= 0.75
+        )
         if not found:
             return {
                 "found": False,
