@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from brain.data import format_training_text, prepare_corpus, tokenize_text_file
-from brain.evaluate import evaluate_checkpoint, parse_judgement
+from brain.evaluate import evaluate_checkpoint
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import format_messages
 from brain.tokenizer import JarvisTokenizer
