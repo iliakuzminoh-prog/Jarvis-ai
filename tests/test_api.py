@@ -256,17 +256,28 @@ def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
             ("Ответь только числом: 19 + 23.", "42", "local_calculator"),
             ("144 разделить на 12", "12", "local_calculator"),
             ("Сколько составляет 15 процентов от 200?", "30", "local_calculator"),
+            ("What is 25 percent of 80? Reply with only the number.", "20", "local_calculator"),
+            ("Вычисли (3 + 5) * 2", "16", "local_calculator"),
             (
                 "Прямоугольник имеет стороны 4 и 7. Найди периметр.",
                 "22",
                 "local_geometry",
             ),
+            ("Найди периметр прямоугольника со сторонами 4 и 7", "22", "local_geometry"),
+            ("Площадь прямоугольника со сторонами 4 и 7", "28", "local_geometry"),
             (
                 "Продолжи последовательность: 3, 6, 12, 24.",
                 "48",
                 "local_sequence_solver",
             ),
+            (
+                "Continue the sequence 5, 10, 20, 40. Give only the next number.",
+                "80",
+                "local_sequence_solver",
+            ),
             ("Сколько секунд в трех минутах?", "180", "local_unit_converter"),
+            ("How many minutes are in 2 hours?", "120", "local_unit_converter"),
+            ("Сколько часов в двух днях?", "48", "local_unit_converter"),
         ]
         for question, expected, engine in questions:
             response = send_chat(
@@ -280,6 +291,22 @@ def test_real_jarvis_checkpoint_answers_via_local_api(tmp_path: Path) -> None:
             assert response["engine"] == engine
             assert response["model"] == "jarvis-own-checkpoint"
             assert response["usage"]["prompt_tokens"] > 0
+
+        # Conversation history must not make an older tool result override
+        # the latest user request.
+        contextual = send_chat(
+            base_url,
+            [
+                {"role": "user", "content": "19 + 23"},
+                {"role": "assistant", "content": "42"},
+                {"role": "user", "content": "15 процентов от 200"},
+            ],
+            max_tokens=8,
+            temperature=0.7,
+            top_k=1,
+        )
+        assert contextual["message"]["content"] == "30"
+        assert contextual["engine"] == "local_calculator"
 
         # A non-tool question must still go through the local Transformer.
         response = send_chat(
