@@ -23,6 +23,13 @@ from .train import atomic_save, learning_rate, set_seed
 
 IGNORE_INDEX = -100
 REJECTED_LICENSES = {"unknown", "none", "unlicensed", "all rights reserved"}
+RESERVED_MARKERS = ("<|system|>", "<|user|>", "<|assistant|>", "<|end|>")
+
+
+def escape_reserved_markers(text: str) -> str:
+    for marker in RESERVED_MARKERS:
+        text = text.replace(marker, marker.replace("<", "‹").replace(">", "›"))
+    return text
 
 
 @dataclass(frozen=True)
@@ -147,8 +154,8 @@ def encode_sft_record(
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("SFT answer must be non-empty text")
 
-    prompt_ids = tokenizer.encode("\n" + prompt.strip() + "\n")
-    answer_ids = tokenizer.encode("\n" + answer.strip() + "\n")
+    prompt_ids = tokenizer.encode("\n" + escape_reserved_markers(prompt.strip()) + "\n")
+    answer_ids = tokenizer.encode("\n" + escape_reserved_markers(answer.strip()) + "\n")
     if not answer_ids:
         raise ValueError("SFT answer produced no tokens")
 
