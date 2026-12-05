@@ -167,11 +167,15 @@ In another terminal, ask the local API from the interactive Python console:
 
     python -m brain.console --url http://127.0.0.1:8765
 
-Or open the desktop chat window:
+Or open the desktop chat window against an already-running local API:
 
     python -m brain.desktop --url http://127.0.0.1:8765
 
-The desktop UI is built on Python's standard Tkinter library. It is designed for a normal Windows Python installation with Tcl/Tk enabled. It keeps chat context in memory, shows the producing engine, displays source references and only opens HTTPS links. Its free-generation switch is off by default. Both clients connect only to loopback; the API itself runs from the checkpoint and optional local knowledge index. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
+Or start the local API and desktop window together in one command:
+
+    python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --device auto
+
+The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The desktop UI is built on Python's standard Tkinter library. It is designed for a normal Windows Python installation with Tcl/Tk enabled. It keeps chat context in memory, shows the producing engine, displays source references and only opens HTTPS links. Its free-generation switch is off by default. Both desktop modes connect only to loopback. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
