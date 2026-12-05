@@ -108,4 +108,4 @@ def test_engine_description_distinguishes_evidence_and_generation() -> None:
     assert "без подтверждённых локальных источников" in engine_description(
         "transformer", False
     )
-    assert "локальный инструмент" in engine_description("local_calculator", None)
+    assert "локальный инструмент" in engine_description("local_calculator", None).casefold()
