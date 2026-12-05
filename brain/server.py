@@ -25,7 +25,10 @@ from .local_tools import run_local_tool
 from .model import JarvisLanguageModel, ModelConfig
 from .tokenizer import JarvisTokenizer
 
-_RESERVED_MARKERS = ("<|system|>", "<|user|>", "<|assistant|>", "<|end|>")
+_RESERVED_MARKERS = (
+    "<|system|>", "<|user|>", "<|assistant|>", "<|end|>",
+    "<|im_start|>", "<|im_end|>", "<|endoftext|>",
+)
 _MAX_REQUEST_BYTES = 1_000_000
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -36,12 +39,16 @@ def escape_reserved_markers(content: str) -> str:
     return content
 
 
-def format_messages(messages: list[dict[str, Any]]) -> str:
+def format_messages(
+    messages: list[dict[str, Any]],
+    tokenizer: JarvisTokenizer | None = None,
+) -> str:
     if not isinstance(messages, list) or not messages:
         raise ValueError("messages must be a non-empty JSON array")
 
     parts: list[str] = []
     has_user = False
+    qwen_chat = tokenizer is not None and tokenizer.chat_style == "qwen2"
     for index, message in enumerate(messages):
         if not isinstance(message, dict):
             raise ValueError(f"messages[{index}] must be a JSON object")
@@ -53,18 +60,29 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
         if not content:
             continue
         if role == "system":
-            parts.append(f"<|system|>\n{content}\n")
+            if qwen_chat:
+                parts.append(f"<|im_start|>system\\n{content}<|im_end|>\\n")
+            else:
+                parts.append(f"<|system|>\\n{content}\\n")
         elif role == "user":
             has_user = True
-            parts.append(f"<|user|>\n{content}\n")
+            if qwen_chat:
+                parts.append(f"<|im_start|>user\\n{content}<|im_end|>\\n")
+            else:
+                parts.append(f"<|user|>\\n{content}\\n")
         elif role == "assistant":
-            parts.append(f"<|assistant|>\n{content}\n<|end|>\n")
+            if qwen_chat:
+                parts.append(f"<|im_start|>assistant\\n{content}<|im_end|>\\n")
+            else:
+                parts.append(f"<|assistant|>\\n{content}\\n<|end|>\\n")
         else:
             raise ValueError(f"Unsupported message role: {role!r}")
 
     if not has_user:
         raise ValueError("At least one non-empty user message is required")
-    return "".join(parts) + "<|assistant|>\n"
+    if qwen_chat:
+        return "".join(parts) + "<|im_start|>assistant\\n"
+    return "".join(parts) + "<|assistant|>\\n"
 
 
 class JarvisRuntime:
@@ -123,8 +141,19 @@ class JarvisRuntime:
         if self.tokenizer.vocab_size != self.config.vocab_size:
             raise ValueError("Tokenizer vocabulary does not match model checkpoint")
 
-        self.end_token_id = self.tokenizer.id_for("<|end|>")
-        self.model_name = "jarvis-own-checkpoint"
+        self.end_token_id = (
+            self.tokenizer.id_for("<|im_end|>")
+            if self.tokenizer.chat_style == "qwen2"
+            else self.tokenizer.id_for("<|end|>")
+        )
+        self.model_provenance = checkpoint.get("model_provenance", {})
+        if not isinstance(self.model_provenance, dict):
+            self.model_provenance = {}
+        source_model = self.model_provenance.get("source_model_id")
+        self.model_name = (
+            f"jarvis-local:{source_model}" if isinstance(source_model, str) and source_model
+            else "jarvis-own-checkpoint"
+        )
         self.lock = threading.Lock()
         self._completion_state = threading.local()
         self.knowledge_index = (
@@ -217,7 +246,9 @@ class JarvisRuntime:
                     messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": question})
             formatted = format_messages(messages)
-        prompt_tokens = len(self.tokenizer.encode(formatted, add_bos=True))
+        prompt_tokens = len(
+            self.tokenizer.encode(formatted, add_bos=self.tokenizer.add_bos_to_chat)
+        )
         knowledge_available = self.knowledge_index is not None
         knowledge_found = False
         knowledge_confidence = 0.0
