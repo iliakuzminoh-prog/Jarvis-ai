@@ -20,7 +20,7 @@ internal object SpeechText {
         }
 
         return when {
-            cyrillicLetters > latinLetters -> "ru-RU"
+            cyrillicLetters > 0 && cyrillicLetters >= latinLetters -> "ru-RU"
             latinLetters > 0 -> "en-US"
             fallbackTag.isNotBlank() -> fallbackTag
             else -> "en-US"
