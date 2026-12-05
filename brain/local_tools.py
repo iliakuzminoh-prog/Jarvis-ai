@@ -55,6 +55,13 @@ def _normalise_question(question: str) -> str:
     return text
 
 
+def _parse_number(value: str) -> float:
+    numeric = float(value.replace(",", "."))
+    if not math.isfinite(numeric) or abs(numeric) > 1e12:
+        raise ValueError("Input number is outside the supported range")
+    return numeric
+
+
 def _format_number(value: int | float) -> str:
     numeric = float(value)
     if not math.isfinite(numeric) or abs(numeric) > 1e15:
@@ -94,7 +101,13 @@ def evaluate_arithmetic_expression(expression: str) -> int | float:
             if isinstance(node.op, ast.Pow) and abs(float(right)) > 8:
                 raise ValueError("Exponent is outside the supported range")
             result = _ALLOWED_BINOPS[type(node.op)](left, right)
-            if not math.isfinite(float(result)) or abs(float(result)) > 1e15:
+            if isinstance(result, complex):
+                raise ValueError("Complex results are not supported")
+            try:
+                numeric_result = float(result)
+            except (TypeError, OverflowError) as error:
+                raise ValueError("Intermediate result is not a real number") from error
+            if not math.isfinite(numeric_result) or abs(numeric_result) > 1e15:
                 raise ValueError("Intermediate result is outside the supported range")
             return result
         raise ValueError(f"Unsupported arithmetic syntax: {type(node).__name__}")
@@ -111,7 +124,7 @@ def _try_sequence(question: str) -> LocalToolResult | None:
     raw_numbers = re.findall(_NUMBER, question)
     if not 3 <= len(raw_numbers) <= 8:
         return None
-    values = [float(number.replace(",", ".")) for number in raw_numbers]
+    values = [_parse_number(number) for number in raw_numbers]
     differences = [
         values[index + 1] - values[index]
         for index in range(len(values) - 1)
@@ -159,7 +172,7 @@ def _try_geometry(question: str) -> LocalToolResult | None:
     )
     match = re.search(operation_before, question) or re.search(operation_after, question)
     if match:
-        first, second = float(match.group(1).replace(",", ".")), float(match.group(2).replace(",", "."))
+        first, second = _parse_number(match.group(1)), _parse_number(match.group(2))
         return LocalToolResult("local_geometry", _format_number(2 * (first + second)))
 
     area_before = (
@@ -171,7 +184,7 @@ def _try_geometry(question: str) -> LocalToolResult | None:
     )
     match = re.search(area_before, question) or re.search(area_after, question)
     if match:
-        first, second = float(match.group(1).replace(",", ".")), float(match.group(2).replace(",", "."))
+        first, second = _parse_number(match.group(1)), _parse_number(match.group(2))
         return LocalToolResult("local_geometry", _format_number(first * second))
     return None
 
@@ -206,7 +219,7 @@ def _try_unit_conversion(question: str) -> LocalToolResult | None:
     for pattern, multiplier in patterns:
         match = re.search(pattern, question)
         if match:
-            amount = float(match.group(1).replace(",", "."))
+            amount = _parse_number(match.group(1))
             return LocalToolResult(
                 "local_unit_converter",
                 _format_number(amount * multiplier),
@@ -220,30 +233,29 @@ def solve_local_question(question: str) -> LocalToolResult | None:
         return None
     text = _normalise_question(question)
 
-    sequence = _try_sequence(text)
-    if sequence is not None:
-        return sequence
+    try:
+        sequence = _try_sequence(text)
+        if sequence is not None:
+            return sequence
 
-    percentage = re.search(
+        percentage = re.search(
         rf"({_NUMBER})\s*(?:%|процент(?:а|ов)?|percent(?:age)?|per\s+cent)"
         rf"\s*(?:от|of)\s*({_NUMBER})",
         text,
     )
-    if percentage:
-        value = (
-            float(percentage.group(1).replace(",", "."))
-            * float(percentage.group(2).replace(",", "."))
-            / 100
-        )
-        return LocalToolResult("local_calculator", _format_number(value))
+        if percentage:
+            value = _parse_number(percentage.group(1)) * _parse_number(percentage.group(2)) / 100
+            return LocalToolResult("local_calculator", _format_number(value))
 
-    geometry = _try_geometry(text)
-    if geometry is not None:
-        return geometry
+        geometry = _try_geometry(text)
+        if geometry is not None:
+            return geometry
 
-    conversion = _try_unit_conversion(text)
-    if conversion is not None:
-        return conversion
+        conversion = _try_unit_conversion(text)
+        if conversion is not None:
+            return conversion
+    except (ValueError, OverflowError, TypeError):
+        return None
 
     expression = text
     prefixes = (
