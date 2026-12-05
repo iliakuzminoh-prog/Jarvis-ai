@@ -230,8 +230,18 @@ class JarvisLanguageModel(nn.Module):
             nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
     def forward(
-        self, token_ids: Tensor, targets: Tensor | None = None
+        self,
+        token_ids: Tensor,
+        targets: Tensor | None = None,
+        *,
+        logits_to_keep: int = 0,
     ) -> tuple[Tensor, Tensor | None]:
+        if isinstance(logits_to_keep, bool) or not isinstance(logits_to_keep, int):
+            raise ValueError("logits_to_keep must be an integer")
+        if logits_to_keep < 0:
+            raise ValueError("logits_to_keep cannot be negative")
+        if targets is not None and logits_to_keep:
+            raise ValueError("logits_to_keep cannot be used while calculating a training loss")
         if token_ids.ndim != 2:
             raise ValueError("token_ids must have shape [batch, sequence]")
         _, sequence = token_ids.shape
@@ -242,7 +252,10 @@ class JarvisLanguageModel(nn.Module):
         cosine, sine = self.rotary(sequence, device=x.device, dtype=x.dtype)
         for block in self.blocks:
             x = block(x, cosine, sine)
-        logits = self.language_head(self.final_norm(x))
+        x = self.final_norm(x)
+        if logits_to_keep:
+            x = x[:, -logits_to_keep:, :]
+        logits = self.language_head(x)
 
         loss = None
         if targets is not None:
@@ -292,7 +305,7 @@ class JarvisLanguageModel(nn.Module):
             generated = torch.tensor(prompt_ids, dtype=torch.long, device=device).unsqueeze(0)
             for _ in range(max_new_tokens):
                 context = generated[:, -self.config.context_length:]
-                logits, _ = self(context)
+                logits, _ = self(context, logits_to_keep=1)
                 next_logits = logits[:, -1, :] / temperature
 
                 if 0 < top_k < next_logits.size(-1):
