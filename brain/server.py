@@ -346,8 +346,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("Request JSON must be an object")
         return payload
 
-    @staticmethod
-    def _generation_options(payload: dict[str, Any]) -> dict[str, Any]:
+    def _generation_options(self, payload: dict[str, Any]) -> dict[str, Any]:
         options = {
             "max_tokens": payload.get("max_tokens", 128),
             "temperature": payload.get("temperature", 0.8),
