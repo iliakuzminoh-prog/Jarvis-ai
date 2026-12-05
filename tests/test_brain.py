@@ -139,7 +139,7 @@ def test_prepare_corpus_keeps_attribution_for_duplicate_content(
         },
     ]
     source.write_text(
-        "\\n".join(json.dumps(item, ensure_ascii=False) for item in records) + "\\n",
+        "\n".join(json.dumps(item, ensure_ascii=False) for item in records) + "\n",
         encoding="utf-8",
     )
 
