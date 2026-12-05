@@ -186,7 +186,7 @@ The current Android branch has:
 - Russian/English one-shot voice input with explicit microphone permission.
 - Local Android commands for timer, alarm, dialler hand-off, browser search, HTTPS site opening, app launching and battery status.
 
-The Android voice-output implementation is being added in this development stage. Image generation, video generation, general browser research, a provider router and trained Jarvis-owned general-purpose model are not yet complete. Do not describe them as implemented until their adapters, UI, tests and runtime verification exist.
+The current Android branch includes device-native speech output: individual assistant replies can be read aloud, and an optional auto-speak preference is persisted locally. Speech uses the installed Android TTS engine; actual voice availability and offline behavior still require validation on target devices. Image generation, video generation, citation-verified browser research, a provider router and a trained Jarvis-owned general-purpose model are not yet complete. Do not describe them as implemented until their adapters, UI, tests and runtime verification exist.
 
 ## Upstream API references
 
