@@ -18,9 +18,17 @@ import java.util.Locale
  * It never places calls, sends messages, changes system settings, or performs purchases directly.
  * Dialling opens the system dialler; timers and alarms are handed to the Clock app for review.
  */
+internal data class PhoneActionResult(
+    val succeeded: Boolean,
+    val message: String
+)
+
 internal object PhoneActionExecutor {
 
-    fun execute(activity: Activity, command: MobileCommand): String {
+    private fun success(message: String) = PhoneActionResult(true, message)
+    private fun failure(message: String) = PhoneActionResult(false, message)
+
+    fun execute(activity: Activity, command: MobileCommand): PhoneActionResult {
         return when (command) {
             is MobileCommand.NavigateSystem -> navigateSystem(activity, command.action)
             is MobileCommand.OpenSystemSettings -> openSystemSettings(activity, command.page)
@@ -37,7 +45,7 @@ internal object PhoneActionExecutor {
     private fun openSystemSettings(
         activity: Activity,
         page: DeviceSettingsPage
-    ): String {
+    ): PhoneActionResult {
         val intent = when (page) {
             DeviceSettingsPage.WIFI -> Intent(Settings.ACTION_WIFI_SETTINGS)
             DeviceSettingsPage.BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
@@ -68,14 +76,14 @@ internal object PhoneActionExecutor {
     private fun navigateSystem(
         activity: Activity,
         action: DeviceNavigationAction
-    ): String {
+    ): PhoneActionResult {
         if (JarvisAccessibilityService.performAction(action)) {
             return when (action) {
-                DeviceNavigationAction.HOME -> "Открыл главный экран Android."
-                DeviceNavigationAction.BACK -> "Выполнил системную команду «Назад»."
-                DeviceNavigationAction.RECENTS -> "Открыл список последних приложений."
-                DeviceNavigationAction.NOTIFICATIONS -> "Открыл панель уведомлений."
-                DeviceNavigationAction.QUICK_SETTINGS -> "Открыл быстрые настройки Android."
+                DeviceNavigationAction.HOME -> success("Открыл главный экран Android.")
+                DeviceNavigationAction.BACK -> success("Выполнил системную команду «Назад».")
+                DeviceNavigationAction.RECENTS -> success("Открыл список последних приложений.")
+                DeviceNavigationAction.NOTIFICATIONS -> success("Открыл панель уведомлений.")
+                DeviceNavigationAction.QUICK_SETTINGS -> success("Открыл быстрые настройки Android.")
             }
         }
 
@@ -101,13 +109,15 @@ internal object PhoneActionExecutor {
             }
             .show()
 
-        return "Android пока не разрешил системную навигацию. " +
-            "Я показал, где можно отдельно включить и в любой момент отключить эту возможность."
+        return failure(
+            "Android пока не разрешил системную навигацию. " +
+                "Я показал, где можно отдельно включить и в любой момент отключить эту возможность."
+        )
     }
 
-    private fun setTimer(activity: Activity, seconds: Int): String {
+    private fun setTimer(activity: Activity, seconds: Int): PhoneActionResult {
         if (seconds !in 1..MAX_TIMER_SECONDS) {
-            return "Для таймера допустимо от 1 секунды до 24 часов."
+            return failure("Для таймера допустимо от 1 секунды до 24 часов.")
         }
 
         val intent = Intent(AlarmClock.ACTION_SET_TIMER)
@@ -124,9 +134,9 @@ internal object PhoneActionExecutor {
         )
     }
 
-    private fun setAlarm(activity: Activity, hour: Int, minute: Int): String {
+    private fun setAlarm(activity: Activity, hour: Int, minute: Int): PhoneActionResult {
         if (hour !in 0..23 || minute !in 0..59) {
-            return "Время будильника должно быть в диапазоне 00:00–23:59."
+            return failure("Время будильника должно быть в диапазоне 00:00–23:59.")
         }
 
         val intent = Intent(AlarmClock.ACTION_SET_ALARM)
@@ -144,14 +154,14 @@ internal object PhoneActionExecutor {
         )
     }
 
-    private fun openDialler(activity: Activity, number: String): String {
+    private fun openDialler(activity: Activity, number: String): PhoneActionResult {
         val safeNumber = number.filter { it.isDigit() || it == '+' }
         val digitCount = safeNumber.count(Char::isDigit)
         if (digitCount !in 3..20 ||
             safeNumber.count { it == '+' } > 1 ||
             (safeNumber.contains('+') && !safeNumber.startsWith('+'))
         ) {
-            return "Номер выглядит некорректно. Я не стал открывать набор."
+            return failure("Номер выглядит некорректно. Я не стал открывать набор.")
         }
 
         val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", safeNumber, null))
@@ -163,10 +173,10 @@ internal object PhoneActionExecutor {
         )
     }
 
-    private fun searchWeb(activity: Activity, query: String): String {
+    private fun searchWeb(activity: Activity, query: String): PhoneActionResult {
         val safeQuery = query.trim()
         if (safeQuery.isBlank() || safeQuery.length > MAX_SEARCH_LENGTH) {
-            return "Поисковый запрос пустой или слишком длинный."
+            return failure("Поисковый запрос пустой или слишком длинный.")
         }
 
         val uri = Uri.parse("https://www.google.com/search")
@@ -181,22 +191,22 @@ internal object PhoneActionExecutor {
         )
     }
 
-    private fun openWebsite(activity: Activity, address: String): String {
+    private fun openWebsite(activity: Activity, address: String): PhoneActionResult {
         val rawAddress = address.trim()
         val normalized = when {
             rawAddress.startsWith("https://", ignoreCase = true) -> rawAddress
             rawAddress.startsWith("http://", ignoreCase = true) ->
-                return "Для безопасности открываю сайты только по HTTPS. Укажи HTTPS-адрес."
+                return failure("Для безопасности открываю сайты только по HTTPS. Укажи HTTPS-адрес.")
             else -> "https://$rawAddress"
         }
 
         val uri = try {
             Uri.parse(normalized)
         } catch (_: Exception) {
-            return "Адрес сайта некорректен."
+            return failure("Адрес сайта некорректен.")
         }
         if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
-            return "Адрес сайта некорректен. Нужен обычный HTTPS-адрес."
+            return failure("Адрес сайта некорректен. Нужен обычный HTTPS-адрес.")
         }
 
         return launch(
@@ -207,10 +217,10 @@ internal object PhoneActionExecutor {
         )
     }
 
-    private fun openApplication(activity: Activity, requestedName: String): String {
+    private fun openApplication(activity: Activity, requestedName: String): PhoneActionResult {
         val query = normalize(requestedName)
         if (query.isBlank() || query.length > MAX_APP_QUERY_LENGTH) {
-            return "Название приложения пустое или слишком длинное."
+            return failure("Название приложения пустое или слишком длинное.")
         }
 
         val launcherIntent = Intent(Intent.ACTION_MAIN)
@@ -230,8 +240,10 @@ internal object PhoneActionExecutor {
                 }
                 .distinctBy { it.packageName }
         } catch (error: Exception) {
-            return "Android не разрешил получить список приложений: " +
-                (error.message ?: "неизвестная ошибка")
+            return failure(
+                "Android не разрешил получить список приложений: " +
+                    (error.message ?: "неизвестная ошибка")
+            )
         }
 
         val exactMatches = installedApps.filter { normalize(it.label) == query }
@@ -244,24 +256,26 @@ internal object PhoneActionExecutor {
         }
 
         if (candidates.isEmpty()) {
-            return "Не нашёл установленное приложение «$requestedName». " +
-                "Проверь название в меню приложений."
+            return failure(
+                "Не нашёл установленное приложение «$requestedName». " +
+                    "Проверь название в меню приложений."
+            )
         }
         if (candidates.size > 1) {
             val names = candidates.take(MAX_SUGGESTIONS).joinToString("、") { it.label }
-            return "Нашёл несколько приложений: $names. Уточни точное название."
+            return failure("Нашёл несколько приложений: $names. Уточни точное название.")
         }
 
         val selected = candidates.single()
         if (selected.packageName == activity.packageName) {
-            return "Jarvis уже открыт."
+            return success("Jarvis уже открыт.")
         }
 
         val launchIntent = try {
             activity.packageManager.getLaunchIntentForPackage(selected.packageName)
         } catch (_: Exception) {
             null
-        } ?: return "Android не предоставил экран запуска для «${selected.label}»."
+        } ?: return failure("Android не предоставил экран запуска для «${selected.label}».")
 
         return launch(
             activity,
@@ -271,20 +285,22 @@ internal object PhoneActionExecutor {
         )
     }
 
-    private fun readBatteryStatus(activity: Activity): String {
+    private fun readBatteryStatus(activity: Activity): PhoneActionResult {
         val battery = try {
             activity.registerReceiver(
                 null,
                 IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             )
         } catch (error: Exception) {
-            return "Не удалось прочитать состояние батареи: " +
-                (error.message ?: "неизвестная ошибка")
-        } ?: return "Android не предоставил данные о батарее."
+            return failure(
+                "Не удалось прочитать состояние батареи: " +
+                    (error.message ?: "неизвестная ошибка")
+            )
+        } ?: return failure("Android не предоставил данные о батарее.")
 
         val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        if (level < 0 || scale <= 0) return "Android вернул некорректные данные о заряде."
+        if (level < 0 || scale <= 0) return failure("Android вернул некорректные данные о заряде.")
 
         val percent = (level * 100f / scale).toInt().coerceIn(0, 100)
         val state = when (battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
@@ -294,7 +310,7 @@ internal object PhoneActionExecutor {
             BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "зарядка не идёт"
             else -> "статус зарядки неизвестен"
         }
-        return "Заряд батареи: $percent%. Состояние: $state."
+        return success("Заряд батареи: $percent%. Состояние: $state.")
     }
 
     private fun launch(
@@ -302,16 +318,16 @@ internal object PhoneActionExecutor {
         intent: Intent,
         successMessage: String,
         unavailableMessage: String
-    ): String {
+    ): PhoneActionResult {
         return try {
             activity.startActivity(intent)
-            successMessage
+            success(successMessage)
         } catch (_: ActivityNotFoundException) {
-            unavailableMessage
+            failure(unavailableMessage)
         } catch (error: SecurityException) {
-            "Android заблокировал это действие: ${error.message ?: "нет разрешения"}"
+            failure("Android заблокировал это действие: ${error.message ?: "нет разрешения"}")
         } catch (error: Exception) {
-            "Не удалось передать действие Android: ${error.message ?: "неизвестная ошибка"}"
+            failure("Не удалось передать действие Android: ${error.message ?: "неизвестная ошибка"}")
         }
     }
 
