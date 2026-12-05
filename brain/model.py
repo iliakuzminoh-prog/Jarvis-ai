@@ -25,6 +25,10 @@ class ModelConfig:
     dropout: float = 0.0
     norm_eps: float = 1e-5
     rope_theta: float = 10_000.0
+    intermediate_size: int | None = None
+    qkv_bias: bool = False
+    rope_interleaved: bool = True
+    tie_word_embeddings: bool = True
 
     def validate(self) -> None:
         if self.vocab_size < 16:
@@ -48,6 +52,14 @@ class ModelConfig:
             raise ValueError("norm_eps must be finite and positive")
         if not math.isfinite(self.rope_theta) or self.rope_theta <= 0:
             raise ValueError("rope_theta must be finite and positive")
+        if self.intermediate_size is not None and self.intermediate_size < 32:
+            raise ValueError("intermediate_size must be >= 32 when specified")
+        if not isinstance(self.qkv_bias, bool):
+            raise ValueError("qkv_bias must be a boolean")
+        if not isinstance(self.rope_interleaved, bool):
+            raise ValueError("rope_interleaved must be a boolean")
+        if not isinstance(self.tie_word_embeddings, bool):
+            raise ValueError("tie_word_embeddings must be a boolean")
 
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> "ModelConfig":
@@ -90,13 +102,31 @@ class RotaryEmbedding(nn.Module):
         )
 
 
-def apply_rotary(x: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
-    even = x[..., 0::2]
-    odd = x[..., 1::2]
-    rotated = torch.stack(
-        (even * cosine - odd * sine, even * sine + odd * cosine), dim=-1
-    )
-    return rotated.flatten(-2)
+def apply_rotary(
+    x: Tensor,
+    cosine: Tensor,
+    sine: Tensor,
+    *,
+    interleaved: bool = True,
+) -> Tensor:
+    """Apply RoPE using either adjacent-pair or split-half channel layout.
+
+    Jarvis's original checkpoints use adjacent even/odd pairs. Llama/Qwen
+    checkpoints use the split-half layout used by their reference models.
+    """
+    if interleaved:
+        even = x[..., 0::2]
+        odd = x[..., 1::2]
+        rotated = torch.stack(
+            (even * cosine - odd * sine, even * sine + odd * cosine), dim=-1
+        )
+        return rotated.flatten(-2)
+
+    half = x.shape[-1] // 2
+    cosine_full = torch.cat((cosine, cosine), dim=-1)
+    sine_full = torch.cat((sine, sine), dim=-1)
+    rotated_half = torch.cat((-x[..., half:], x[..., :half]), dim=-1)
+    return x * cosine_full + rotated_half * sine_full
 
 
 class GroupedQueryAttention(nn.Module):
@@ -106,9 +136,16 @@ class GroupedQueryAttention(nn.Module):
         self.n_kv_heads = config.n_kv_heads
         self.head_dim = config.d_model // config.n_heads
         self.dropout = config.dropout
-        self.query = nn.Linear(config.d_model, config.n_heads * self.head_dim, bias=False)
-        self.key = nn.Linear(config.d_model, config.n_kv_heads * self.head_dim, bias=False)
-        self.value = nn.Linear(config.d_model, config.n_kv_heads * self.head_dim, bias=False)
+        self.rope_interleaved = config.rope_interleaved
+        self.query = nn.Linear(
+            config.d_model, config.n_heads * self.head_dim, bias=config.qkv_bias
+        )
+        self.key = nn.Linear(
+            config.d_model, config.n_kv_heads * self.head_dim, bias=config.qkv_bias
+        )
+        self.value = nn.Linear(
+            config.d_model, config.n_kv_heads * self.head_dim, bias=config.qkv_bias
+        )
         self.output = nn.Linear(config.d_model, config.d_model, bias=False)
         self.residual_dropout = nn.Dropout(config.dropout)
 
@@ -117,8 +154,8 @@ class GroupedQueryAttention(nn.Module):
         q = self.query(x).view(batch, sequence, self.n_heads, self.head_dim).transpose(1, 2)
         k = self.key(x).view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
         v = self.value(x).view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
-        q = apply_rotary(q, cosine, sine)
-        k = apply_rotary(k, cosine, sine)
+        q = apply_rotary(q, cosine, sine, interleaved=self.rope_interleaved)
+        k = apply_rotary(k, cosine, sine, interleaved=self.rope_interleaved)
 
         if self.n_kv_heads != self.n_heads:
             repeats = self.n_heads // self.n_kv_heads
@@ -139,8 +176,11 @@ class GroupedQueryAttention(nn.Module):
 class SwiGLU(nn.Module):
     def __init__(self, config: ModelConfig) -> None:
         super().__init__()
-        hidden = int((8 * config.d_model) / 3)
-        hidden = ((hidden + 63) // 64) * 64
+        if config.intermediate_size is None:
+            hidden = int((8 * config.d_model) / 3)
+            hidden = ((hidden + 63) // 64) * 64
+        else:
+            hidden = config.intermediate_size
         self.gate_up = nn.Linear(config.d_model, 2 * hidden, bias=False)
         self.down = nn.Linear(hidden, config.d_model, bias=False)
         self.dropout = nn.Dropout(config.dropout)
@@ -176,7 +216,8 @@ class JarvisLanguageModel(nn.Module):
         )
         self.final_norm = RMSNorm(config.d_model, config.norm_eps)
         self.language_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
-        self.language_head.weight = self.token_embedding.weight
+        if config.tie_word_embeddings:
+            self.language_head.weight = self.token_embedding.weight
         self.apply(self._initialize_weights)
 
     @staticmethod
