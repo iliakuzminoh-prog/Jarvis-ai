@@ -184,6 +184,9 @@ def main() -> None:
                 app.root.after(50, verify_connection_and_toggle)
                 return
 
+            if app.current_page != "brain":
+                app.show_page("brain")
+
             if not app.custom_commands:
                 if time.monotonic() >= deadline:
                     outcome["error"] = (

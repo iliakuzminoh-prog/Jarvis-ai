@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from scripts.command_recognition_benchmark import load_dataset, score_results
+from scripts.command_recognition_benchmark import (
+    is_allowed_api_base_url,
+    load_dataset,
+    score_results,
+)
 
 
 def test_load_dataset_validates_labelled_jsonl(tmp_path: Path) -> None:
@@ -73,3 +77,15 @@ def test_score_results_requires_one_response_per_case() -> None:
             [{"id": "a", "query": "one", "expected_command": None}],
             [],
         )
+
+
+
+def test_benchmark_url_allows_loopback_and_https_but_rejects_lookalikes() -> None:
+    assert is_allowed_api_base_url("http://127.0.0.1:8000")
+    assert is_allowed_api_base_url("http://localhost:8000")
+    assert is_allowed_api_base_url("http://[::1]:8000")
+    assert is_allowed_api_base_url("https://jarvis.example")
+    assert not is_allowed_api_base_url("http://localhost.attacker.example")
+    assert not is_allowed_api_base_url("http://127.0.0.1.attacker.example")
+    assert not is_allowed_api_base_url("http://user:secret@localhost:8000")
+    assert not is_allowed_api_base_url("file:///tmp/jarvis")

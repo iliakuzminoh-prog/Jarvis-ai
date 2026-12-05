@@ -16,6 +16,7 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 _MAX_DATASET_BYTES = 1_000_000
 _MAX_CASES = 250
@@ -203,6 +204,23 @@ def run_benchmark(
     return report
 
 
+def is_allowed_api_base_url(value: str) -> bool:
+    try:
+        parts = urlsplit(value)
+        hostname = parts.hostname
+    except ValueError:
+        return False
+    if not hostname or parts.username is not None or parts.password is not None:
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and hostname.casefold() in {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Benchmark natural-language command matching against a running local Jarvis API."
@@ -218,8 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not args.base_url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]", "https://")):
-        parser.error("--base-url must target localhost/loopback or use HTTPS")
+    if not is_allowed_api_base_url(args.base_url):
+        parser.error("--base-url must target localhost/loopback or use HTTPS without embedded credentials")
     if not 0.1 <= args.timeout <= 300:
         parser.error("--timeout must be between 0.1 and 300 seconds")
 
