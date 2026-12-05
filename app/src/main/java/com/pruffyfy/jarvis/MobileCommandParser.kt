@@ -76,8 +76,8 @@ internal object MobileCommandParser {
         RegexOption.IGNORE_CASE
     )
     private val batteryCommand = Regex(
-        "^(?:покажи\\s+)?(?:заряд(?:\\s+батареи)?|уровень\\s+батареи|" +
-            "сколько\\s+заряда|battery(?:\\s+status|\\s+level)?)$",
+        "^(?:(?:покажи|проверь|посмотри|check|show)\\s+)?(?:заряд(?:\\s+батареи)?|" +
+            "уровень\\s+батареи|сколько\\s+заряда|battery(?:\\s+status|\\s+level)?)$",
         RegexOption.IGNORE_CASE
     )
     private val navigationCommands = mapOf(
