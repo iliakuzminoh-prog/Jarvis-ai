@@ -6,6 +6,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
 - The Android app also handles a bounded set of native phone commands offline: timers, alarms, dialler hand-off, web search, HTTPS site opening, launcher-app opening and battery status. Unknown requests still use the configured assistant endpoint.
+- **Push-to-talk voice input:** the microphone permission is requested only after the user taps the mic button. Android's speech service recognizes one phrase and places it in the chat input for review; the user must press Send. Recognition is cancelled when the app goes to the background. There is no background microphone listener.
 - brain/ — Jarvis's own decoder-only Transformer, tokenizer, OASST1 importer, provenance-aware data preparation, teacher/judge synthetic-data pipeline, pretraining, benchmark evaluation and local inference server.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
