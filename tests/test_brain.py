@@ -83,6 +83,90 @@ def test_prepare_corpus_guarantees_both_partitions_with_two_records(
     assert (output / "train.txt").stat().st_size > 0
     assert (output / "validation.txt").stat().st_size > 0
     assert manifest["counts"]["records_accepted"] == 2
+    assert (output / "provenance.jsonl").is_file()
+    provenance = [
+        json.loads(line)
+        for line in (output / "provenance.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(provenance) == 2
+    assert all(item["included_in_training"] is True for item in provenance)
+    assert {item["split"] for item in provenance} == {"train", "validation"}
+
+
+def test_prepare_corpus_keeps_attribution_for_duplicate_content(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "with-provenance.jsonl"
+    shared_text = "A repeated encyclopedia sample with the same normalized content."
+    records = [
+        {
+            "text": shared_text,
+            "source": "Wikimedia:ru",
+            "source_id": "page-1:revision-1",
+            "title": "Article One",
+            "source_url": "https://ru.wikipedia.org/w/index.php?oldid=1",
+            "history_url": "https://ru.wikipedia.org/wiki/Article_One?action=history",
+            "attribution": "Wikipedia contributors",
+            "license": "CC-BY-SA-4.0",
+            "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+            "approved": True,
+        },
+        {
+            "text": shared_text,
+            "source": "Wikimedia:ru",
+            "source_id": "page-2:revision-2",
+            "title": "Article Two",
+            "source_url": "https://ru.wikipedia.org/w/index.php?oldid=2",
+            "history_url": "https://ru.wikipedia.org/wiki/Article_Two?action=history",
+            "attribution": "Wikipedia contributors",
+            "license": "CC-BY-SA-4.0",
+            "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+            "approved": True,
+        },
+        {
+            "text": "A unique sample about biology and scientific observation.",
+            "source": "manual",
+            "source_id": "manual-3",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+        {
+            "text": "A separate unique sample about mathematics and clear reasoning.",
+            "source": "manual",
+            "source_id": "manual-4",
+            "license": "CC0-1.0",
+            "approved": True,
+        },
+    ]
+    source.write_text(
+        "\\n".join(json.dumps(item, ensure_ascii=False) for item in records) + "\\n",
+        encoding="utf-8",
+    )
+
+    output = tmp_path / "prepared"
+    manifest = prepare_corpus([source], output, validation_percent=10)
+    provenance = [
+        json.loads(line)
+        for line in (output / "provenance.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+
+    assert manifest["counts"]["records_accepted"] == 3
+    assert manifest["counts"]["records_duplicate"] == 1
+    assert len(provenance) == 4
+
+    duplicate = next(item for item in provenance if item["included_in_training"] is False)
+    assert duplicate["source_id"] == "page-2:revision-2"
+    assert duplicate["source_url"].endswith("oldid=2")
+    assert duplicate["license"] == "CC-BY-SA-4.0"
+    assert duplicate["exclusion_reason"] == "duplicate_content"
+
+    included_wikimedia = next(
+        item for item in provenance
+        if item.get("source_id") == "page-1:revision-1"
+    )
+    assert included_wikimedia["included_in_training"] is True
+    assert included_wikimedia["attribution"] == "Wikipedia contributors"
+    assert included_wikimedia["history_url"].endswith("action=history")
 
 
 def test_prepare_corpus_rejects_unlicensed_records(tmp_path: Path) -> None:
