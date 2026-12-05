@@ -198,7 +198,7 @@ internal class AndroidTaskAgent(
         const val MAX_RESULT_CHARS = 2_000
 
         val SEQUENCE_SEPARATOR = Regex(
-            """(?iu)\\s*(?:;|\\n|\\b(?:и\\s+)?(?:затем|потом)\\b|\\b(?:and\\s+then|then|after\\s+that)\\b)\\s*"""
+            """(?iu)\s*(?:;|\n|\b(?:и\s+)?(?:затем|потом)\b|\b(?:and\s+then|then|after\s+that)\b)\s*"""
         )
     }
 }
