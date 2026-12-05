@@ -355,6 +355,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input", required=True, help="Approved benchmark or stress JSONL")
     parser.add_argument("--output", required=True, help="Prediction JSONL output")
     parser.add_argument("--workspace", default="./jarvis-workspace")
+    parser.add_argument("--checkpoint", default=None, help="Local Jarvis checkpoint; defaults to JARVIS_CHECKPOINT")
+    parser.add_argument("--tokenizer", default=None, help="Local Jarvis tokenizer; defaults to JARVIS_TOKENIZER")
     parser.add_argument("--limit", type=int, required=True, help="Maximum number of benchmark cases (each may require multiple model calls)")
     parser.add_argument("--batch-size", type=int, default=25)
     parser.add_argument("--include-unreviewed", action="store_true")
@@ -366,19 +368,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    base_url = os.environ.get("JARVIS_MODEL_BASE_URL", "").strip()
-    model_name = os.environ.get("JARVIS_MODEL_NAME", "").strip()
-    if not base_url or not model_name:
-        raise SystemExit("Set JARVIS_MODEL_BASE_URL and JARVIS_MODEL_NAME")
+    checkpoint = args.checkpoint or os.environ.get("JARVIS_CHECKPOINT", "")
+    tokenizer = args.tokenizer or os.environ.get("JARVIS_TOKENIZER", "")
+    if not checkpoint or not tokenizer:
+        raise SystemExit(
+            "Pass --checkpoint and --tokenizer or set JARVIS_CHECKPOINT and JARVIS_TOKENIZER"
+        )
 
     agent = build_agent(
-        base_url=base_url,
-        model_name=model_name,
-        provider_api_key=os.environ.get("JARVIS_MODEL_API_KEY"),
+        checkpoint_path=checkpoint,
+        tokenizer_path=tokenizer,
         workspace=args.workspace,
         max_steps=args.max_steps,
         max_tool_calls=args.max_tool_calls,
     )
+    model_name = getattr(agent.provider, "model_name", "jarvis-local-checkpoint")
     summary = run_agent_benchmark(
         agent=agent,
         model_name=model_name,
