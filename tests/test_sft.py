@@ -180,6 +180,9 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
             "format_version": 2,
             "config": config.to_dict(),
             "model_state": base_model.state_dict(),
+            "tokenizer_sha256": __import__("brain.sft", fromlist=["sha256_file"]).sha256_file(
+                tmp_path / "tokenizer.model"
+            ),
         },
         base_checkpoint,
     )
@@ -220,6 +223,7 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
     assert payload["format_version"] == 2
     assert payload["training_stage"] == "assistant_sft"
     assert payload["base_checkpoint_sha256"]
+    assert payload["tokenizer_sha256"]
     assert (run_dir / "jarvis-last.pt").is_file()
     summary = json.loads(
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
@@ -238,6 +242,19 @@ def test_assistant_sft_training_from_base_checkpoint_and_resume(tmp_path: Path) 
         (run_dir / "training_summary.json").read_text(encoding="utf-8")
     )
     assert resumed_summary["steps_completed"] == 3
+
+    from brain.server import JarvisRuntime
+    runtime = JarvisRuntime(resumed, tmp_path / "tokenizer.model")
+    assert runtime.config == config
+
+    changed_tokenizer = tmp_path / "changed-tokenizer.model"
+    changed_tokenizer.write_bytes((tmp_path / "tokenizer.model").read_bytes() + b"x")
+    with pytest.raises(ValueError, match="Tokenizer SHA-256"):
+        JarvisRuntime(resumed, changed_tokenizer)
+
+    raw.write_text(raw.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="data_sha256"):
+        train(args)
 
 
 def test_sft_escapes_role_markers_inside_user_content() -> None:
