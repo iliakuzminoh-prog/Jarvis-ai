@@ -121,7 +121,7 @@ Run Jarvis-generated predictions:
 
     python -m brain.evaluate --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --output runs/jarvis-experiment-01/benchmark-predictions.jsonl
 
-For offline grading only, set GEMINI_API_KEY and pass --judge-model MODEL_ID. The benchmark should remain fixed between checkpoints.
+The fully offline grading path uses the benchmark's deterministic local checks. The benchmark should remain fixed between checkpoints.
 
 ## 7. Build a local knowledge index and run the Jarvis-owned API
 
@@ -137,7 +137,7 @@ Start Jarvis with the optional knowledge index:
 
     python -m brain.server --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --host 127.0.0.1 --port 8765
 
-The API exposes `POST /api/v1/knowledge/search` for ranked passages, `POST /api/v1/knowledge/answer` for extractive evidence-only answers, and `POST /api/v1/ask` to route a question through deterministic tools, local evidence, then the own Transformer. `GET /api/v1/health` reports whether a knowledge index is loaded. These capabilities work offline once the input files, dependencies, tokenizer and checkpoint are on disk.
+The API exposes `POST /api/v1/knowledge/search` for ranked passages, `POST /api/v1/knowledge/answer` for extractive evidence-only answers, and `POST /api/v1/ask` to route a question through deterministic tools, local evidence, then the own Transformer. The default evidence threshold is 0.62, and this score is based on lexical overlap, not factual certainty. When an index is configured but does not contain enough evidence, `/api/v1/ask` abstains rather than inventing an answer; set `allow_transformer_fallback: true` only when you explicitly want an ungrounded model generation. `GET /api/v1/health` reports whether a knowledge index is loaded. These capabilities work offline once the input files, dependencies, tokenizer and checkpoint are on disk.
 
 In another terminal, ask the local API:
 
