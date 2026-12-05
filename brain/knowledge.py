@@ -215,7 +215,7 @@ def build_index(
                 )
                 """
             )
-            db.execute("PRAGMA user_version=1")
+            db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
             for input_path in input_paths:
                 path = Path(input_path)
