@@ -221,7 +221,7 @@ class JarvisRuntime:
                 raise ValueError("system_prompt cannot be combined with an explicit messages history")
             if not isinstance(messages, list) or not messages:
                 raise ValueError("messages must be a non-empty array")
-            formatted = format_messages(messages, self.tokenizer)
+            formatted = format_messages(messages, getattr(self.runtime, 'tokenizer', None))
             latest_message = next(
                 (
                     item for item in reversed(messages)
@@ -245,7 +245,7 @@ class JarvisRuntime:
                 if system_prompt.strip():
                     messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": question})
-            formatted = format_messages(messages, self.tokenizer)
+            formatted = format_messages(messages, getattr(self.runtime, 'tokenizer', None))
         prompt_tokens = len(
             self.tokenizer.encode(formatted, add_bos=self.tokenizer.add_bos_to_chat)
         )
@@ -333,7 +333,7 @@ class JarvisRuntime:
         if isinstance(top_k, bool) or not 0 <= top_k <= self.config.vocab_size:
             raise ValueError("top_k is outside the model vocabulary range")
 
-        formatted = format_messages(messages, self.tokenizer)
+        formatted = format_messages(messages, getattr(self.runtime, 'tokenizer', None))
         prompt_ids = self.tokenizer.encode(
             formatted, add_bos=self.tokenizer.add_bos_to_chat
         )
@@ -773,7 +773,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     messages = payload.get("messages")
                     if not isinstance(messages, list) or not messages:
                         raise ValueError("messages must be a non-empty JSON array")
-                    format_messages(messages, self.tokenizer)
+                    format_messages(messages, getattr(self.runtime, 'tokenizer', None))
                     if (
                         not isinstance(messages[-1], dict)
                         or str(messages[-1].get("role", "")).strip().lower() != "user"
@@ -791,7 +791,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 messages = payload.get("messages")
                 if not isinstance(messages, list):
                     raise ValueError("messages must be a JSON array")
-                format_messages(messages, self.tokenizer)
+                format_messages(messages, getattr(self.runtime, 'tokenizer', None))
                 if path == "/v1/chat/completions" and (
                     not messages
                     or not isinstance(messages[-1], dict)
