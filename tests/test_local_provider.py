@@ -260,3 +260,88 @@ def test_default_registered_tool_schemas_fit_local_prompt_budget(tmp_path):
         agent.registry.schemas(),
     )
     assert result["content"] == "ok"
+
+
+class CharacterTokenizer:
+    def encode(self, text, *, add_bos=False):
+        values = list(text)
+        return ([0] + values) if add_bos else values
+
+
+class ContextAwareRuntime(FakeRuntime):
+    def __init__(self, outputs, *, context_length):
+        super().__init__(outputs)
+        from types import SimpleNamespace
+        self.config = SimpleNamespace(context_length=context_length)
+        self.tokenizer = CharacterTokenizer()
+
+
+def test_local_provider_trims_old_history_but_keeps_latest_request_tool_result_and_schema():
+    tool_result = '{"ok":true,"data":{"files":["a.txt","b.txt"]}}'
+    runtime = ContextAwareRuntime(
+        ['{"action":"final","content":"Файлы найдены."}'],
+        context_length=5_000,
+    )
+    provider = LocalJarvisToolProvider(runtime)
+    messages = [
+        {"role": "system", "content": "System rules. " * 20},
+        {"role": "user", "content": "Old request. " * 1_000},
+        {"role": "assistant", "content": "Old answer. " * 1_000},
+        {"role": "user", "content": "Найди файлы в папке."},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                    "name": "workspace_list_files",
+                    "arguments": '{"directory":"."}',
+                },
+            }
+        ]},
+        {"role": "tool", "tool_call_id": "call-1", "content": tool_result},
+    ]
+    result = provider.complete(messages, tool_schema("workspace_list_files"))
+
+    prompt_messages = runtime.calls[0]["messages"]
+    encoded_count = len(CharacterTokenizer().encode(
+        __import__("brain.server", fromlist=["format_messages"]).format_messages(prompt_messages),
+        add_bos=True,
+    ))
+    serialized = "\n".join(item["content"] for item in prompt_messages)
+    assert result["content"] == "Файлы найдены."
+    assert encoded_count <= 5_000
+    assert "Найди файлы в папке." in serialized
+    assert tool_result in serialized
+    assert "Old request." not in serialized
+    assert "workspace_list_files" in serialized
+
+
+def test_local_provider_fails_before_inference_when_tool_schema_exceeds_model_context():
+    runtime = ContextAwareRuntime(
+        ['{"action":"final","content":"should not be called"}'],
+        context_length=100,
+    )
+    provider = LocalJarvisToolProvider(runtime)
+    with pytest.raises(LocalProviderError, match="context is too small"):
+        provider.complete(
+            [{"role": "user", "content": "List local files"}],
+            tool_schema("workspace_list_files"),
+        )
+    assert runtime.calls == []
+
+
+def test_training_and_inference_use_the_same_compacted_tool_definitions():
+    from brain.tool_protocol import (
+        CURRICULUM_TOOL_DEFINITIONS,
+        CURRICULUM_TOOL_SYSTEM_PROMPT,
+        compact_tool_definitions,
+        build_tool_instruction,
+    )
+
+    compact = compact_tool_definitions(CURRICULUM_TOOL_DEFINITIONS)
+    assert CURRICULUM_TOOL_SYSTEM_PROMPT == build_tool_instruction(compact)
+    assert len(CURRICULUM_TOOL_SYSTEM_PROMPT) < 4_000
+    assert all(
+        item["name"] in CURRICULUM_TOOL_SYSTEM_PROMPT
+        for item in CURRICULUM_TOOL_DEFINITIONS
+    )
