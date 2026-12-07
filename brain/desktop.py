@@ -2682,6 +2682,26 @@ class JarvisDesktop:
         state = "включён" if self.use_web_research else "выключен"
         self.global_status_var.set("Поиск по открытым источникам " + state)
 
+    def clear_history(self) -> None:
+        """Clear the visible transcript and keep only Jarvis's system prompt."""
+        if self.request_in_progress or self.tool_action_in_progress:
+            self.global_status_var.set(
+                "Нельзя очистить историю, пока Jarvis выполняет операцию"
+            )
+            return
+
+        self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.last_engine = "Пока нет ответов"
+        self.last_engine_var.set(self.last_engine)
+        self.transcript.configure(state="normal")
+        self.transcript.delete("1.0", "end")
+        self.transcript.configure(state="disabled")
+        self._append(
+            "assistant",
+            "История диалога очищена. Начинаем новый разговор.",
+        )
+        self.global_status_var.set("История текущего диалога очищена")
+
     def _append(
         self,
         role: str,
