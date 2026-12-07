@@ -60,6 +60,7 @@ COLORS = {
 NAV_ITEMS = (
     ("overview", "Обзор", "⌂", "Главная панель"),
     ("chat", "Диалог", "◉", "Работа с локальной моделью"),
+    ("browser", "Браузер", "◎", "Поиск, чтение и открытие публичных веб-страниц"),
     ("brain", "Мои команды", "◇", "Команды и пользовательские сценарии"),
     ("capabilities", "Возможности", "✣", "Реестр подключённых функций и инструментов"),
     ("memory", "Память", "◷", "История и заметки"),
@@ -262,6 +263,7 @@ class JarvisDesktop:
         self.custom_commands_available = False
         self.custom_commands: list[dict[str, Any]] = []
         self.capabilities: list[dict[str, Any]] = []
+        self.browser_results: list[dict[str, Any]] = []
         self.selected_command_id: str | None = None
         self.coding_session_id: str | None = None
         self.coding_proposal: dict[str, Any] | None = None
@@ -297,8 +299,7 @@ class JarvisDesktop:
         self.overview_workspace_var = tk.StringVar(master=self.root, value="Проверяется…")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self.root.after(80, self._poll_events)
-        self._probe_api()
+        self.root.after(80, self._poll_events)        self._probe_api()
 
     def _font(self, size: int, weight: str = "normal") -> tuple[str, int, str]:
         return ("Segoe UI", size, weight)
@@ -349,6 +350,7 @@ class JarvisDesktop:
 
         self._build_overview_page(self.pages["overview"])
         self._build_chat_page(self.pages["chat"])
+        self._build_browser_page(self.pages["browser"])
         self._build_memory_page(self.pages["memory"])
         self._build_files_page(self.pages["files"])
         self._build_pc_page(self.pages["pc"])
@@ -597,8 +599,7 @@ class JarvisDesktop:
             bg=bg,
             fg=fg,
             activebackground=hover,
-            activeforeground="#FFFFFF",
-            relief="flat",
+            activeforeground="#FFFFFF",            relief="flat",
             bd=0,
             padx=17,
             pady=10,
@@ -897,8 +898,7 @@ class JarvisDesktop:
         self.transcript.tag_configure(
             "meta", foreground=COLORS["subtle"], font=self._font(8),
             spacing1=7, spacing3=4,
-        )
-        self.transcript.tag_configure(
+        )        self.transcript.tag_configure(
             "source", foreground=COLORS["accent_bright"],
             font=self._font(8), lmargin1=18, lmargin2=18,
         )
@@ -1122,6 +1122,207 @@ class JarvisDesktop:
         except Exception as error:
             self.events.put(("tool_failure", {"error": str(error)[:700]}))
 
+    def _build_browser_page(self, parent: Any) -> None:
+        tk = self.tk
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(14, 24))
+        self._page_heading(
+            outer,
+            "Браузер Jarvis",
+            "Ищи по подключённым источникам, читай содержимое публичных HTTPS-страниц и открывай полный сайт в браузере Windows.",
+        )
+
+        controls = self._card(outer, padding=16)
+        controls.pack(fill="x", pady=(8, 12))
+        tk.Label(
+            controls,
+            text="ПОИСК В ИНТЕРНЕТЕ",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        search_row = tk.Frame(controls, bg=COLORS["surface"])
+        search_row.pack(fill="x", pady=(7, 10))
+        self.browser_query_entry = tk.Entry(
+            search_row,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=self._font(10),
+        )
+        self.browser_query_entry.pack(side="left", fill="x", expand=True, ipady=8)
+        self.browser_query_entry.bind("<Return>", lambda _event: self._browser_search())
+        self._action_button(
+            search_row, "Найти", self._browser_search, primary=True
+        ).pack(side="left", padx=(8, 0))
+
+        tk.Label(
+            controls,
+            text="АДРЕС СТРАНИЦЫ · HTTPS",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        address_row = tk.Frame(controls, bg=COLORS["surface"])
+        address_row.pack(fill="x", pady=(7, 0))
+        self.browser_url_entry = tk.Entry(
+            address_row,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=self._font(9),
+        )
+        self.browser_url_entry.pack(side="left", fill="x", expand=True, ipady=8)
+        self.browser_url_entry.bind("<Return>", lambda _event: self._browser_open_url())
+        self._action_button(
+            address_row, "Прочитать", self._browser_open_url
+        ).pack(side="left", padx=(8, 0))
+        self.browser_status_var = tk.StringVar(
+            value="Поиск требует включённого веб-исследования. Прямое чтение HTTPS-страниц доступно отдельно."
+        )
+        tk.Label(
+            controls,
+            textvariable=self.browser_status_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(8),
+            wraplength=950,
+            justify="left",
+        ).pack(anchor="w", pady=(10, 0))
+
+        body = tk.Frame(outer, bg=COLORS["background"])
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=2, minsize=250)
+        body.grid_columnconfigure(1, weight=5)
+        body.grid_rowconfigure(0, weight=1)
+
+        results_panel = self._card(body, padding=14)
+        results_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        tk.Label(
+            results_panel,
+            text="РЕЗУЛЬТАТЫ ПОИСКА",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        self.browser_results_list = tk.Listbox(
+            results_panel,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            selectbackground=COLORS["accent_dark"],
+            selectforeground="#FFFFFF",
+            relief="flat",
+            highlightthickness=0,
+            font=self._font(9),
+            activestyle="none",
+        )
+        self.browser_results_list.pack(fill="both", expand=True, pady=(9, 8))
+        self.browser_results_list.bind(
+            "<Double-Button-1>", lambda _event: self._browser_open_selected()
+        )
+        self._action_button(
+            results_panel,
+            "Прочитать выбранную страницу",
+            self._browser_open_selected,
+            primary=True,
+        ).pack(fill="x")
+        self._action_button(
+            results_panel,
+            "Обновить поиск",
+            self._browser_search,
+        ).pack(fill="x", pady=(7, 0))
+
+        reader = self._card(body, padding=14)
+        reader.grid(row=0, column=1, sticky="nsew")
+        self.browser_page_meta_var = tk.StringVar(value="Публичная страница не открыта")
+        tk.Label(
+            reader,
+            textvariable=self.browser_page_meta_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(8),
+            wraplength=800,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+        self.browser_page_text = tk.Text(
+            reader,
+            wrap="word",
+            state="disabled",
+            bg="#0A111C",
+            fg=COLORS["text"],
+            relief="flat",
+            padx=14,
+            pady=12,
+            font=self._font(9),
+        )
+        self.browser_page_text.pack(fill="both", expand=True)
+        self._action_button(
+            reader,
+            "Открыть полный сайт во внешнем браузере",
+            self._browser_open_external,
+        ).pack(anchor="w", pady=(8, 0))
+
+    def _browser_search(self) -> None:
+        query = self.browser_query_entry.get().strip()
+        if not query:
+            self.browser_status_var.set("Введи поисковый запрос.")
+            return
+        self.browser_status_var.set("Выполняется поиск по подключённым источникам…")
+        self._submit_api_action(
+            "Поиск браузера",
+            "/api/v1/browser/search",
+            {"query": query, "limit": 8},
+            timeout=45.0,
+        )
+
+    def _browser_open_url(self) -> None:
+        value = self.browser_url_entry.get().strip()
+        if not value:
+            self.browser_status_var.set("Введи HTTPS-адрес страницы.")
+            return
+        if not value.lower().startswith("https://"):
+            self.browser_status_var.set("Разрешены только полные HTTPS-адреса.")
+            return
+        self.browser_status_var.set("Загружается и проверяется публичная страница…")
+        self._submit_api_action(
+            "Чтение веб-страницы",
+            "/api/v1/browser/open",
+            {"url": value},
+            timeout=30.0,
+        )
+
+    def _browser_open_selected(self) -> None:
+        selected = self.browser_results_list.curselection()
+        if not selected or selected[0] >= len(self.browser_results):
+            self.browser_status_var.set("Сначала выбери результат поиска.")
+            return
+        item = self.browser_results[selected[0]]
+        url = str(item.get("url") or "")
+        if not url.startswith("https://"):
+            self.browser_status_var.set("Результат не содержит допустимого HTTPS-адреса.")
+            return
+        self.browser_url_entry.delete(0, "end")
+        self.browser_url_entry.insert(0, url)
+        self._browser_open_url()
+
+    def _browser_open_external(self) -> None:
+        value = self.browser_url_entry.get().strip()
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            self.browser_status_var.set("Внешнее открытие разрешено только для HTTPS-ссылок.")
+            return
+        try:
+            opened = webbrowser.open(value, new=2)
+        except Exception as error:
+            self.browser_status_var.set("Не удалось запустить браузер Windows: " + str(error)[:250])
+            return
+        self.browser_status_var.set(
+            "Ссылка передана браузеру Windows." if opened
+            else "Windows не подтвердил запуск браузера по умолчанию."
+        )
+
     def _build_memory_page(self, parent: Any) -> None:
         tk = self.tk
         outer = tk.Frame(parent, bg=COLORS["background"])
@@ -1197,8 +1398,7 @@ class JarvisDesktop:
 
     def _refresh_memory(self) -> None:
         if not self.memory_available:
-            self.memory_status_var.set("Память недоступна: проверь настройки локального API")
-            return
+            self.memory_status_var.set("Память недоступна: проверь настройки локального API")            return
         self._submit_api_action("Загрузка памяти","/api/v1/memory/list",{"limit":500})
 
     def _save_memory(self) -> None:
@@ -1497,8 +1697,7 @@ class JarvisDesktop:
         ).pack(anchor="w")
         tk.Label(
             agent_panel,
-            text=(
-                "Текущая модель может не справиться с большой задачей или вернуть "
+            text=(                "Текущая модель может не справиться с большой задачей или вернуть "
                 "неверный формат. В таком случае патч будет отклонён. Сейчас агент "
                 "работает с небольшими файлами и не запускает код сам."
             ),
@@ -1797,8 +1996,7 @@ class JarvisDesktop:
             self._refresh_custom_commands()
         elif action=="Проверка распознавания команды":
             candidates=data.get("candidates",[])
-            selected=data.get("selected_command")
-            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Кандидатов рассмотрено: "+str(len(candidates)),""]
+            selected=data.get("selected_command")            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Кандидатов рассмотрено: "+str(len(candidates)),""]
             if isinstance(selected,dict):
                 lines.extend(["ВЫБРАНА КОМАНДА: "+str(selected.get("name") or ""),str(selected.get("description") or ""),""])
                 self.command_status_var.set("Распознана команда: "+str(selected.get("name") or ""))
@@ -1946,6 +2144,46 @@ class JarvisDesktop:
             self.pc_output.delete("1.0","end")
             self.pc_output.insert("end",output)
             self.pc_output.configure(state="disabled")
+        elif action=="Поиск браузера":
+            self.browser_results = [
+                item for item in data.get("results", []) if isinstance(item, dict)
+            ]
+            self.browser_results_list.delete(0, "end")
+            for item in self.browser_results:
+                title = str(item.get("title") or "Без названия")[:110]
+                provider = str(item.get("provider") or "Источник")
+                date = str(item.get("published_at") or item.get("revised_at") or "дата не указана")
+                self.browser_results_list.insert("end", title + "\n" + provider + " · " + date)
+            providers = ", ".join(str(value) for value in data.get("providers", [])) or "нет данных"
+            errors = data.get("provider_errors", {})
+            error_note = (
+                " · ошибки провайдеров: " + ", ".join(str(key) + " (" + str(value) + ")" for key, value in errors.items())
+                if isinstance(errors, dict) and errors else ""
+            )
+            self.browser_status_var.set(
+                "Найдено результатов: " + str(len(self.browser_results))
+                + " · провайдеры: " + providers + error_note
+            )
+        elif action=="Чтение веб-страницы":
+            title = str(data.get("title") or "Веб-страница")
+            url = str(data.get("url") or data.get("requested_url") or "")
+            self.browser_url_entry.delete(0, "end")
+            self.browser_url_entry.insert(0, url)
+            date = str(data.get("published_at") or "дата публикации не определена")
+            fetched = str(data.get("fetched_at") or "")
+            meta = (
+                title + "\n" + url + "\n" + date + " · получено: " + fetched
+                + " · слов: " + str(data.get("word_count", 0))
+                + (" · текст ограничен по размеру" if data.get("truncated") else "")
+            )
+            self.browser_page_meta_var.set(meta[:2_000])
+            body = str(data.get("description") or "")
+            body += ("\n\n" if body else "") + str(data.get("text") or "")
+            self.browser_page_text.configure(state="normal")
+            self.browser_page_text.delete("1.0", "end")
+            self.browser_page_text.insert("end", body[:38_000])
+            self.browser_page_text.configure(state="disabled")
+            self.browser_status_var.set("Страница прочитана. Скрипты не запускались, файлы не скачивались.")
         elif action=="Загрузка каталога возможностей":
             self.capabilities=[
                 item for item in data.get("capabilities",[]) if isinstance(item,dict)
@@ -1960,7 +2198,7 @@ class JarvisDesktop:
 
     def _handle_tool_failure(self, payload: dict[str, Any]) -> None:
         error=str(payload.get("error") or "Неизвестная ошибка")
-        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var","command_status_var"):
+        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var","command_status_var","browser_status_var"):
             value=getattr(self,key,None)
             if value is not None:
                 value.set(error[:450])
@@ -2097,8 +2335,7 @@ class JarvisDesktop:
         if not selected or selected[0]>=len(self.custom_commands):
             self.command_status_var.set("Сначала выбери команду")
             return
-        item=self.custom_commands[selected[0]]
-        enabled=not bool(item.get("enabled",True))
+        item=self.custom_commands[selected[0]]        enabled=not bool(item.get("enabled",True))
         from tkinter import messagebox
         action="включить" if enabled else "отключить"
         if not messagebox.askyesno(
@@ -2397,8 +2634,7 @@ class JarvisDesktop:
 
     def show_page(self, key: str) -> None:
         if key not in self.pages:
-            raise ValueError("unknown desktop page: " + str(key))
-        self.current_page = key
+            raise ValueError("unknown desktop page: " + str(key))        self.current_page = key
         self.pages[key].tkraise()
         labels = {item[0]: item[1] for item in NAV_ITEMS}
         self.page_title_var.set(labels[key])
@@ -2697,166 +2933,3 @@ class JarvisDesktop:
             self.send_button.configure(state="normal", text="ОТПРАВИТЬ  ↑")
             self.input.configure(state="normal")
             self.input.focus_set()
-
-            if kind == "failure":
-                if self.history and self.history[-1]["role"] == "user":
-                    self.history.pop()
-                self._append("assistant", "Ошибка локального API: " + str(payload)[:600])
-                self.global_status_var.set("Ошибка запроса")
-                continue
-
-            result = payload
-            message = result.get("message", {})
-            answer = message.get("content") if isinstance(message, dict) else None
-            if not isinstance(answer, str) or not answer.strip():
-                if self.history and self.history[-1]["role"] == "user":
-                    self.history.pop()
-                self._append("assistant", "API не вернул текстовый ответ.")
-                self.global_status_var.set("Некорректный ответ API")
-                continue
-
-            engine = str(result.get("engine") or "unknown")
-            self.last_engine = engine
-            self.last_engine_var.set(engine)
-            knowledge_found = result.get("knowledge_found")
-            sources = result.get("sources")
-            if not isinstance(sources, list):
-                sources = []
-            assistant_message = {"role": "assistant", "content": answer}
-            self.history.append(assistant_message)
-            self._append(
-                "assistant",
-                answer,
-                engine=engine,
-                knowledge_found=knowledge_found if isinstance(knowledge_found, bool) else None,
-                sources=[item for item in sources if isinstance(item, dict)],
-            )
-            source_count = sum(
-                1 for item in sources
-                if isinstance(item, dict) and safe_source_url(item.get("source_url"))
-            )
-            status_text = "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
-            custom_command = result.get("custom_command")
-            if isinstance(custom_command, dict) and custom_command.get("name"):
-                status_text += "  ·  Команда: " + str(custom_command["name"])[:60]
-            self.global_status_var.set(status_text)
-
-        self.root.after(80, self._poll_events)
-
-    def clear_history(self) -> None:
-        if self.request_in_progress:
-            self.global_status_var.set("Нельзя очистить историю во время запроса")
-            return
-        self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
-        self.transcript.configure(state="normal")
-        self.transcript.delete("1.0", "end")
-        self.transcript.configure(state="disabled")
-        self._append("assistant", "История этого окна очищена. Серверный чекпойнт не изменялся.")
-        self.global_status_var.set("Новый диалог")
-
-    def close(self) -> None:
-        if self.closing:
-            return
-        self.closing = True
-        self.executor.shutdown(wait=False, cancel_futures=True)
-        self.root.destroy()
-
-    def run(self) -> None:
-        self.root.mainloop()
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Windows desktop workspace for the local Jarvis API"
-    )
-    parser.add_argument(
-        "--url",
-        default=None,
-        help="Existing local Jarvis API base URL (loopback only)",
-    )
-    parser.add_argument("--checkpoint", default=None, help="Local model checkpoint")
-    parser.add_argument("--tokenizer", default=None, help="Tokenizer path")
-    parser.add_argument(
-        "--knowledge-index",
-        default=None,
-        help="Optional local SQLite knowledge index",
-    )
-    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--max-tokens", type=int, default=128)
-    parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
-    from .server import default_data_directory
-    data_dir = default_data_directory()
-    parser.add_argument("--memory-db", default=str(data_dir / "memory.sqlite"))
-    parser.add_argument("--library-db", default=str(data_dir / "documents.sqlite"))
-    parser.add_argument("--document-import-root", default=str(Path.home() / "Documents"))
-    parser.add_argument("--workspace", default=str(Path.home() / "JarvisWorkspace"))
-    parser.add_argument("--commands-db", default=str(data_dir / "commands.sqlite"))
-    args = parser.parse_args()
-    if not 1 <= args.max_tokens <= 512:
-        raise SystemExit("--max-tokens must be between 1 and 512")
-    if not 1 <= args.port <= 65535:
-        raise SystemExit("--port must be between 1 and 65535")
-
-    self_hosted = any(
-        value is not None
-        for value in (args.checkpoint, args.tokenizer, args.knowledge_index)
-    )
-    if self_hosted and (not args.checkpoint or not args.tokenizer):
-        raise SystemExit("--checkpoint and --tokenizer must be provided together")
-    if self_hosted and args.url:
-        raise SystemExit("Use either --url or --checkpoint/--tokenizer, not both")
-
-    local_server = None
-    server_thread = None
-    try:
-        if self_hosted:
-            from .server import JarvisRuntime, create_server
-
-            runtime = JarvisRuntime(
-                args.checkpoint,
-                args.tokenizer,
-                device=args.device,
-                knowledge_index_path=args.knowledge_index,
-                memory_db_path=args.memory_db,
-                document_library_path=args.library_db,
-                document_import_root=args.document_import_root,
-                workspace_root=args.workspace,
-                commands_db_path=args.commands_db,
-            )
-            local_server = create_server(
-                runtime,
-                host="127.0.0.1",
-                port=args.port,
-            )
-            server_thread = threading.Thread(
-                target=local_server.serve_forever,
-                name="jarvis-desktop-local-api",
-                daemon=True,
-            )
-            server_thread.start()
-            api_url = "http://127.0.0.1:" + str(local_server.server_address[1])
-        else:
-            api_url = args.url or "http://127.0.0.1:8765"
-
-        app = JarvisDesktop(
-            api_url=api_url,
-            max_tokens=args.max_tokens,
-            api_key=os.environ.get("JARVIS_API_KEY") or None,
-        )
-        if args.smoke_test:
-            # Exercise the same close callback used by the window's title-bar X.
-            app.root.after(5000, app.close)
-        app.run()
-    except (RuntimeError, ValueError, OSError) as error:
-        raise SystemExit(str(error)) from error
-    finally:
-        if local_server is not None:
-            local_server.shutdown()
-            local_server.server_close()
-        if server_thread is not None:
-            server_thread.join(timeout=3)
-
-
-if __name__ == "__main__":
-    main()
