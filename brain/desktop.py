@@ -2959,3 +2959,110 @@ class JarvisDesktop:
             self.send_button.configure(state="normal", text="ОТПРАВИТЬ  ↑")
             self.input.configure(state="normal")
             self.input.focus_set()
+
+def close(self) -> None:
+        if self.closing:
+            return
+        self.closing = True
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        self.root.destroy()
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Windows desktop workspace for the local Jarvis API"
+    )
+    parser.add_argument(
+        "--url",
+        default=None,
+        help="Existing local Jarvis API base URL (loopback only)",
+    )
+    parser.add_argument("--checkpoint", default=None, help="Local model checkpoint")
+    parser.add_argument("--tokenizer", default=None, help="Tokenizer path")
+    parser.add_argument(
+        "--knowledge-index",
+        default=None,
+        help="Optional local SQLite knowledge index",
+    )
+    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--max-tokens", type=int, default=128)
+    parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
+    from .server import default_data_directory
+    data_dir = default_data_directory()
+    parser.add_argument("--memory-db", default=str(data_dir / "memory.sqlite"))
+    parser.add_argument("--library-db", default=str(data_dir / "documents.sqlite"))
+    parser.add_argument("--document-import-root", default=str(Path.home() / "Documents"))
+    parser.add_argument("--workspace", default=str(Path.home() / "JarvisWorkspace"))
+    parser.add_argument("--commands-db", default=str(data_dir / "commands.sqlite"))
+    args = parser.parse_args()
+    if not 1 <= args.max_tokens <= 512:
+        raise SystemExit("--max-tokens must be between 1 and 512")
+    if not 1 <= args.port <= 65535:
+        raise SystemExit("--port must be between 1 and 65535")
+
+    self_hosted = any(
+        value is not None
+        for value in (args.checkpoint, args.tokenizer, args.knowledge_index)
+    )
+    if self_hosted and (not args.checkpoint or not args.tokenizer):
+        raise SystemExit("--checkpoint and --tokenizer must be provided together")
+    if self_hosted and args.url:
+        raise SystemExit("Use either --url or --checkpoint/--tokenizer, not both")
+
+    local_server = None
+    server_thread = None
+    try:
+        if self_hosted:
+            from .server import JarvisRuntime, create_server
+
+            runtime = JarvisRuntime(
+                args.checkpoint,
+                args.tokenizer,
+                device=args.device,
+                knowledge_index_path=args.knowledge_index,
+                memory_db_path=args.memory_db,
+                document_library_path=args.library_db,
+                document_import_root=args.document_import_root,
+                workspace_root=args.workspace,
+                commands_db_path=args.commands_db,
+            )
+            local_server = create_server(
+                runtime,
+                host="127.0.0.1",
+                port=args.port,
+            )
+            server_thread = threading.Thread(
+                target=local_server.serve_forever,
+                name="jarvis-desktop-local-api",
+                daemon=True,
+            )
+            server_thread.start()
+            api_url = "http://127.0.0.1:" + str(local_server.server_address[1])
+        else:
+            api_url = args.url or "http://127.0.0.1:8765"
+
+        app = JarvisDesktop(
+            api_url=api_url,
+            max_tokens=args.max_tokens,
+            api_key=os.environ.get("JARVIS_API_KEY") or None,
+        )
+        if args.smoke_test:
+            # Exercise the same close callback used by the window's title-bar X.
+            app.root.after(5000, app.close)
+        app.run()
+    except (RuntimeError, ValueError, OSError) as error:
+        raise SystemExit(str(error)) from error
+    finally:
+        if local_server is not None:
+            local_server.shutdown()
+            local_server.server_close()
+        if server_thread is not None:
+            server_thread.join(timeout=3)
+
+
+if __name__ == "__main__":
+    main()
