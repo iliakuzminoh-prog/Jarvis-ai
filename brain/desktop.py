@@ -2961,6 +2961,8 @@ class JarvisDesktop:
             self.input.configure(state="normal")
             self.input.focus_set()
 
+        self.root.after(80, self._poll_events)
+
     def close(self) -> None:
         if self.closing:
             return
