@@ -135,7 +135,7 @@ def main() -> None:
         app.root.withdraw()
 
         required_pages = {
-            "overview", "chat", "brain", "memory", "files", "pc", "settings"
+            "overview", "chat", "brain", "capabilities", "memory", "files", "pc", "settings"
         }
         missing_pages = required_pages.difference(app.pages)
         if missing_pages:
@@ -152,6 +152,8 @@ def main() -> None:
             "memory_listbox",
             "library_listbox",
             "workspace_editor",
+            "capability_output",
+            "capability_filter_entry",
         )
         missing_controls = [
             name for name in required_controls if not hasattr(app, name)

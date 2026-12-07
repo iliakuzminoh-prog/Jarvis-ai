@@ -20,6 +20,7 @@ from brain.workspace import WorkspaceAgent
 from brain.project_inspector import ProjectInspector
 from brain.coding_agent import CodingAgent
 from brain.commands import CustomCommandResolver, CustomCommandStore
+from brain.capabilities import build_capability_catalog
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer
@@ -435,6 +436,34 @@ def test_project_inspection_api_is_read_only_and_returns_project_evidence(
     assert report["scanned_files"] == 1
     assert report["projects"][0]["language"] == "Node.js"
     assert report["projects"][0]["details"]["package_name"] == "sample-ui"
+
+
+
+def test_capability_catalog_reports_only_real_runtime_services(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    status, catalog = _request(
+        base + "/api/v1/capabilities/list",
+        method="POST",
+        payload={},
+    )
+    assert status == 200
+    assert catalog["object"] == "jarvis.capability_catalog"
+    assert catalog["total"] == len(catalog["capabilities"])
+    assert catalog["available_count"] + catalog["unavailable_count"] == catalog["total"]
+
+    items = {item["capability_id"]: item for item in catalog["capabilities"]}
+    assert items["memory.remember"]["available"] is True
+    assert items["library.search"]["available"] is True
+    assert items["workspace.inspect"]["available"] is True
+    assert items["coding.plan"]["available"] is True
+    assert items["research.web"]["available"] is False
+    assert items["knowledge.search"]["available"] is False
+    assert items["workspace.write"]["confirmation"] != "Не требуется"
+
+    ids = [item["capability_id"] for item in catalog["capabilities"]]
+    assert len(ids) == len(set(ids))
 
 
 def test_workspace_api_previews_writes_and_requires_confirmation_for_checks(

@@ -125,3 +125,28 @@ Gradle project-root discovery treats a root-level settings file as the owner of
 nested module build files. A multi-module Android project is reported as one
 project root with its settings and module manifests, rather than duplicated
 entries for the root and each module. Regression coverage asserts this shape.
+
+
+## Grounded capability registry and extensible function inventory
+
+The Windows client now has a dedicated capability catalogue backed by a server
+registry. Each listed entry maps to an implemented API route and a real runtime
+service. The catalogue reports live availability, category, purpose, endpoint,
+operation class, network use, project-code execution and confirmation policy.
+It excludes roadmap ideas and inactive providers from the available count.
+
+The catalogue currently contains the implemented route/tool capabilities
+listed in brain/capabilities.py. This is a starting point for the much larger
+function-library target, not a claim that one thousand functions already exist.
+New capabilities must register a stable ID, input/output contract, provider,
+permission model, failure behaviour, audit information, and automated tests.
+A registry entry is not counted as available merely because a button or label
+exists.
+
+Acceptance gates for each added capability:
+- one stable registry ID and a typed request/response contract;
+- actual runtime provider and explicit unavailable reason when missing;
+- permission and confirmation policy matching server enforcement;
+- unit tests and API integration tests, including negative cases;
+- observable success/failure state in the client and useful diagnostics;
+- independent benchmark or acceptance test for user-visible quality.

@@ -61,6 +61,7 @@ NAV_ITEMS = (
     ("overview", "Обзор", "⌂", "Главная панель"),
     ("chat", "Диалог", "◉", "Работа с локальной моделью"),
     ("brain", "Мои команды", "◇", "Команды и пользовательские сценарии"),
+    ("capabilities", "Возможности", "✣", "Реестр подключённых функций и инструментов"),
     ("memory", "Память", "◷", "История и заметки"),
     ("files", "Файлы и проекты", "▧", "Рабочие материалы"),
     ("pc", "Проверка проектов", "⌘", "Сборка и тестирование кода"),
@@ -260,6 +261,7 @@ class JarvisDesktop:
         self.coding_agent_available = False
         self.custom_commands_available = False
         self.custom_commands: list[dict[str, Any]] = []
+        self.capabilities: list[dict[str, Any]] = []
         self.selected_command_id: str | None = None
         self.coding_session_id: str | None = None
         self.coding_proposal: dict[str, Any] | None = None
@@ -351,6 +353,7 @@ class JarvisDesktop:
         self._build_files_page(self.pages["files"])
         self._build_pc_page(self.pages["pc"])
         self._build_commands_page(self.pages["brain"])
+        self._build_capabilities_page(self.pages["capabilities"])
         self._build_info_page(self.pages["settings"], "settings")
 
         self.show_page("overview")
@@ -1943,6 +1946,16 @@ class JarvisDesktop:
             self.pc_output.delete("1.0","end")
             self.pc_output.insert("end",output)
             self.pc_output.configure(state="disabled")
+        elif action=="Загрузка каталога возможностей":
+            self.capabilities=[
+                item for item in data.get("capabilities",[]) if isinstance(item,dict)
+            ]
+            available=int(data.get("available_count",0))
+            total=int(data.get("total",len(self.capabilities)))
+            self.capability_count_var.set(
+                str(available)+" доступны · "+str(max(0,total-available))+" не подключены · всего "+str(total)
+            )
+            self._render_capabilities()
         self.global_status_var.set("Операция завершена: "+action)
 
     def _handle_tool_failure(self, payload: dict[str, Any]) -> None:
@@ -2134,6 +2147,178 @@ class JarvisDesktop:
             {"query":query,"limit":5},
         )
 
+    def _build_capabilities_page(self, parent: Any) -> None:
+        tk = self.tk
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(14, 24))
+        self._page_heading(
+            outer,
+            "Возможности Jarvis",
+            "Реестр реальных функций. Здесь видно, что реализовано, какие локальные сервисы подключены и какие действия требуют отдельного подтверждения.",
+        )
+
+        panel = self._card(outer, padding=18)
+        panel.pack(fill="both", expand=True, pady=(14, 0))
+
+        header = tk.Frame(panel, bg=COLORS["surface"])
+        header.pack(fill="x")
+        self.capability_count_var = tk.StringVar(value="Ожидает подключения к API")
+        tk.Label(
+            header,
+            textvariable=self.capability_count_var,
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            font=self._font(11, "bold"),
+        ).pack(side="left")
+        self._action_button(
+            header, "Обновить каталог", self._refresh_capabilities, primary=True
+        ).pack(side="right")
+
+        filter_row = tk.Frame(panel, bg=COLORS["surface"])
+        filter_row.pack(fill="x", pady=(14, 10))
+        tk.Label(
+            filter_row, text="ПОИСК ПО ФУНКЦИЯМ",
+            bg=COLORS["surface"], fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        self.capability_filter_var = tk.StringVar(value="")
+        self.capability_filter_entry = tk.Entry(
+            filter_row,
+            textvariable=self.capability_filter_var,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=self._font(10),
+        )
+        self.capability_filter_entry.pack(fill="x", ipady=8, pady=(5, 0))
+        self.capability_filter_entry.bind(
+            "<KeyRelease>", lambda _event: self._render_capabilities()
+        )
+
+        body = tk.Frame(panel, bg=COLORS["surface"])
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=1)
+        body.grid_rowconfigure(0, weight=1)
+        self.capability_output = tk.Text(
+            body,
+            wrap="word",
+            state="disabled",
+            bg="#0A111C",
+            fg=COLORS["text"],
+            relief="flat",
+            padx=14,
+            pady=12,
+            font=self._font(9),
+            spacing1=2,
+            spacing3=3,
+            borderwidth=0,
+            highlightthickness=0,
+        )
+        scroll = tk.Scrollbar(body, command=self.capability_output.yview)
+        self.capability_output.configure(yscrollcommand=scroll.set)
+        self.capability_output.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.capability_output.tag_configure(
+            "category", foreground=COLORS["accent_bright"],
+            font=self._font(9, "bold"), spacing1=12,
+        )
+        self.capability_output.tag_configure(
+            "ready", foreground=COLORS["green"],
+            font=self._font(8, "bold"),
+        )
+        self.capability_output.tag_configure(
+            "missing", foreground=COLORS["amber"],
+            font=self._font(8, "bold"),
+        )
+        self.capability_output.tag_configure(
+            "body", foreground=COLORS["text"], font=self._font(9),
+        )
+        self.capability_output.tag_configure(
+            "meta", foreground=COLORS["muted"], font=self._font(8),
+        )
+        self.capability_status_var = tk.StringVar(
+            value="Каталог ещё не загружен. Сначала подключи локальный API."
+        )
+        tk.Label(
+            panel,
+            textvariable=self.capability_status_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(8),
+            wraplength=950,
+            justify="left",
+        ).pack(anchor="w", pady=(9, 0))
+
+    def _refresh_capabilities(self) -> None:
+        if not self.api_connected:
+            self.capability_status_var.set("Локальный API недоступен")
+            return
+        self._submit_api_action(
+            "Загрузка каталога возможностей",
+            "/api/v1/capabilities/list",
+            {},
+            timeout=30.0,
+        )
+
+    def _render_capabilities(self) -> None:
+        if not hasattr(self, "capability_output"):
+            return
+        query = self.capability_filter_var.get().strip().casefold()
+        items = [
+            item for item in self.capabilities
+            if not query or query in " ".join(
+                str(item.get(key) or "")
+                for key in ("name", "category", "description", "capability_id", "endpoint")
+            ).casefold()
+        ]
+        output = self.capability_output
+        output.configure(state="normal")
+        output.delete("1.0", "end")
+
+        current_category = None
+        for item in items:
+            category = str(item.get("category") or "Прочее")
+            if category != current_category:
+                current_category = category
+                output.insert("end", "\n" + category.upper() + "\n", "category")
+            available = bool(item.get("available"))
+            output.insert(
+                "end",
+                ("● ДОСТУПНА  " if available else "○ НЕ ПОДКЛЮЧЕНА  "),
+                "ready" if available else "missing",
+            )
+            output.insert(
+                "end",
+                str(item.get("name") or item.get("capability_id") or "Без названия") + "\n",
+                "body",
+            )
+            description = str(item.get("description") or "").strip()
+            if description:
+                output.insert("end", "  " + description + "\n", "meta")
+            endpoint = str(item.get("endpoint") or "").strip()
+            if endpoint:
+                output.insert("end", "  " + endpoint + "\n", "meta")
+            confirmation = str(item.get("confirmation") or "").strip()
+            if confirmation and confirmation != "Не требуется":
+                output.insert("end", "  Защита: " + confirmation + "\n", "meta")
+            reason = str(item.get("availability_reason") or "").strip()
+            if not available and reason:
+                output.insert("end", "  Причина: " + reason + "\n", "missing")
+            output.insert("end", "\n", "meta")
+
+        if not items:
+            output.insert(
+                "end",
+                "По этому запросу ничего не найдено. Проверь название или очисти фильтр.\n",
+                "meta",
+            )
+        output.configure(state="disabled")
+        self.capability_status_var.set(
+            "Показано: " + str(len(items)) + " из " + str(len(self.capabilities))
+            + " зарегистрированных возможностей."
+        )
+
     def _build_info_page(self, parent: Any, key: str) -> None:
         tk = self.tk
         title, subtitle, status, detail = SECTION_DETAILS[key]
@@ -2237,6 +2422,8 @@ class JarvisDesktop:
                 self._refresh_workspace()
         elif key == "brain" and self.api_connected:
             self._refresh_custom_commands()
+        elif key == "capabilities" and self.api_connected:
+            self._refresh_capabilities()
 
     def _toggle_fallback(self) -> None:
         self.allow_transformer_fallback = bool(self.fallback_var.get())

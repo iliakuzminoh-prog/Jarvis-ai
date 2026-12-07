@@ -27,6 +27,7 @@ from .memory import PersistentMemoryStore
 from .library import DocumentLibrary
 from .workspace import WorkspaceAgent
 from .project_inspector import ProjectInspector
+from .capabilities import build_capability_catalog
 from .coding_agent import CodingAgent, CodingAgentError
 from .commands import CustomCommandResolver, CustomCommandStore
 from .model import JarvisLanguageModel, ModelConfig
@@ -885,6 +886,18 @@ def openapi_document() -> dict[str, Any]:
                     "responses": {"200": {"description": "Evidence result or an explicit no-evidence response"}, "503": {"description": "No local knowledge index configured"}},
                 }
             },
+            "/api/v1/capabilities/list": {
+                "post": {
+                    "summary": "List implemented Jarvis capabilities and their current runtime availability",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {}}}},
+                    },
+                    "responses": {
+                        "200": {"description": "Grounded capability inventory and availability status"},
+                    },
+                }
+            },
             "/api/v1/workspace/inspect": {
                 "post": {
                     "summary": "Read-only project structure, manifest, and installed toolchain inspection",
@@ -1220,6 +1233,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             "/api/v1/workspace/read",
             "/api/v1/workspace/preview-write",
             "/api/v1/workspace/write",
+            "/api/v1/capabilities/list",
             "/api/v1/workspace/check",
             "/api/v1/workspace/inspect",
             "/api/v1/coding/plan",
@@ -1245,6 +1259,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         try:
             payload = self.request_payload()
             options = self._generation_options(payload)
+
+            if path == "/api/v1/capabilities/list":
+                self.send_json(200, build_capability_catalog(self.runtime))
+                return
 
             if path.startswith("/api/v1/memory/"):
                 memory = getattr(self.runtime, "memory_store", None)
