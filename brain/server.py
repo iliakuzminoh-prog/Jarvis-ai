@@ -23,6 +23,7 @@ import torch
 from .knowledge import LocalKnowledgeIndex
 from .local_tools import run_local_tool
 from .research import ResearchService, build_research_service
+from .browser import BrowserError, BrowserService
 from .memory import PersistentMemoryStore
 from .library import DocumentLibrary
 from .workspace import WorkspaceAgent
@@ -186,6 +187,7 @@ class JarvisRuntime:
         )
         self.parameter_count = self.model.parameter_count()
         self.research_service = research_service
+        self.browser_service = BrowserService(research_service=self.research_service)
         self.memory_store = (
             PersistentMemoryStore(memory_db_path) if memory_db_path is not None else None
         )
@@ -397,8 +399,7 @@ class JarvisRuntime:
         local_tool_result = early_local_tool_result
         if local_tool_result is not None:
             answer = local_tool_result.answer
-            engine = local_tool_result.tool_name
-            knowledge_reason = "answered_by_local_tool"
+            engine = local_tool_result.tool_name            knowledge_reason = "answered_by_local_tool"
             completion_tokens = len(self.tokenizer.encode(answer))
             self._completion_state.engine = engine
         else:
@@ -797,8 +798,7 @@ def openapi_document() -> dict[str, Any]:
                             "application/json": {
                                 "schema": {
                                     "type": "object",
-                                    "properties": {
-                                        "messages": {
+                                    "properties": {                                        "messages": {
                                             "type": "array",
                                             "items": message_schema,
                                             "minItems": 1,
@@ -885,6 +885,45 @@ def openapi_document() -> dict[str, Any]:
                     },
                     "responses": {"200": {"description": "Evidence result or an explicit no-evidence response"}, "503": {"description": "No local knowledge index configured"}},
                 }
+            },
+            "/api/v1/browser/search": {
+                "post": {
+                    "summary": "Search configured public-source providers for browser results",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {
+                                "query": {"type": "string", "minLength": 1, "maxLength": 500},
+                                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 8},
+                            },
+                            "required": ["query"],
+                        }}},
+                    },
+                    "responses": {
+                        "200": {"description": "Search results with provider, URL, publication and revision metadata"},
+                        "503": {"description": "Search providers are not configured"},
+                    },
+                },
+            },
+            "/api/v1/browser/open": {
+                "post": {
+                    "summary": "Read a public HTTPS page as bounded text without executing its scripts",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {"url": {"type": "string", "format": "uri", "maxLength": 2048}},
+                            "required": ["url"],
+                        }}},
+                    },
+                    "responses": {
+                        "200": {"description": "Page title, metadata, source URL and extracted readable text"},
+                        "400": {"description": "Unsafe URL or private network target"},
+                        "415": {"description": "Unsupported page content type"},
+                        "502": {"description": "Remote page could not be fetched"},
+                    },
+                },
             },
             "/api/v1/capabilities/list": {
                 "post": {
@@ -1173,6 +1212,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "knowledge_chunks": getattr(getattr(self.runtime, "knowledge_index", None), "chunk_count", 0),
                     "web_research_enabled": getattr(self.runtime, "research_service", None) is not None,
                     "web_research_providers": list(getattr(getattr(self.runtime, "research_service", None), "provider_names", ())),
+                    "browser_reader_enabled": getattr(self.runtime, "browser_service", None) is not None,
+                    "browser_search_enabled": getattr(getattr(self.runtime, "browser_service", None), "search_available", False),
                     "persistent_memory_enabled": getattr(self.runtime, "memory_store", None) is not None,
                     "memory_entries": getattr(getattr(self.runtime, "memory_store", None), "entry_count", 0),
                     "document_library_enabled": getattr(self.runtime, "document_library", None) is not None,
@@ -1197,8 +1238,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         {
                             "id": self.runtime.model_name,
                             "object": "model",
-                            "owned_by": "jarvis",
-                            "source_model": getattr(self.runtime, "model_provenance", {}),
+                            "owned_by": "jarvis",                            "source_model": getattr(self.runtime, "model_provenance", {}),
                             "parameters": self.runtime.parameter_count,
                             "device": str(self.runtime.device),
                             "context_length": self.runtime.config.context_length,
@@ -1218,6 +1258,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             "/api/v1/ask",
             "/api/v1/knowledge/search",
             "/api/v1/knowledge/answer",
+            "/api/v1/browser/search",
+            "/api/v1/browser/open",
             "/api/v1/memory/remember",
             "/api/v1/memory/list",
             "/api/v1/memory/recall",
@@ -1259,6 +1301,24 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         try:
             payload = self.request_payload()
             options = self._generation_options(payload)
+
+            if path.startswith("/api/v1/browser/"):
+                browser = getattr(self.runtime, "browser_service", None)
+                if browser is None:
+                    browser = BrowserService(
+                        research_service=getattr(self.runtime, "research_service", None)
+                    )
+                if path == "/api/v1/browser/search":
+                    result = browser.search(
+                        payload.get("query"),
+                        limit=payload.get("limit", 8),
+                    )
+                    self.send_json(200, result)
+                    return
+                if path == "/api/v1/browser/open":
+                    result = browser.open(payload.get("url"))
+                    self.send_json(200, result)
+                    return
 
             if path == "/api/v1/capabilities/list":
                 self.send_json(200, build_capability_catalog(self.runtime))
@@ -1597,8 +1657,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         not isinstance(messages[-1], dict)
                         or str(messages[-1].get("role", "")).strip().lower() != "user"
                         or not isinstance(messages[-1].get("content"), str)
-                        or not messages[-1]["content"].strip()
-                    ):
+                        or not messages[-1]["content"].strip()                    ):
                         raise ValueError("the final message must be a non-empty user message")
                     question = messages[-1]["content"].strip()
                 else:
@@ -1740,6 +1799,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "usage": usage,
                 }
             self.send_json(200, response)
+        except BrowserError as error:
+            self.send_json(error.status_code, {"error": {"message": str(error), "type": "browser_error"}})
         except CodingAgentError as error:
             self.send_json(422, {"error": {"message": str(error), "type": "coding_agent_error"}})
         except PermissionError as error:
