@@ -7,8 +7,9 @@ repeatable tests before it is marked complete.
 
 ## Product boundaries
 
-- Primary client: Windows desktop. The existing Android client is compatibility
-  code, not the current development target.
+- Clients: Windows desktop and Android app share the same API and model runtime.
+  Windows currently exposes more workspace and coding controls; Android is a
+  separate client and its feature parity is still being expanded.
 - Default inference: local model only. Public web search is a separate, opt-in
   evidence source and never silently switches to a hosted language model.
 - Free-first: prefer open standards, local runtimes, and APIs that do not require
