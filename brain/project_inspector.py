@@ -500,7 +500,16 @@ class ProjectInspector:
         projects = self._project_roots(scan["markers"])
         for project in projects:
             project["details"] = self._manifest_details(base, project)
-        tools = self._probe_toolchains() if probe_toolchains else []
+        if probe_toolchains:
+            tools = self._probe_toolchains()
+        else:
+            # The current interpreter is known without probing any external tool.
+            tools = [{
+                "tool": "python",
+                "available": True,
+                "version": sys.version.split()[0],
+                "probe": "current interpreter; external probes disabled",
+            }]
         checks = self._checks(projects, tools)
         limitations = [
             "Inspection is read-only apart from fixed version queries to installed developer tools.",

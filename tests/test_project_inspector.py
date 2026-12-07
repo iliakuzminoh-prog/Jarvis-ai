@@ -155,5 +155,5 @@ def test_inspector_does_not_probe_project_tools_when_disabled(tmp_path: Path) ->
     root.mkdir()
     (root / "pyproject.toml").write_text("[project]\nname='sample'\n", encoding="utf-8")
     result = ProjectInspector(root).inspect(probe_toolchains=False)
-    assert result["toolchains"] == []
+    assert [item["tool"] for item in result["toolchains"]] == ["python"]
     assert result["checks"][0]["profile"] == "python-compileall"
