@@ -2,9 +2,9 @@ name: Build Jarvis APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/brain-assistant-only-sft]
+    branches: [main, feature/brain-assistant-only-sft, feature/cross-platform-browser]
   pull_request:
-    branches: [main, feature/brain-offline-capability-benchmark]
+    branches: [main, feature/brain-offline-capability-benchmark, feature/project-intake-inspection]
 jobs:
   build:
     runs-on: ubuntu-latest
