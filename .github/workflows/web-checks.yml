@@ -1,26 +1,29 @@
 name: Jarvis web checks
 on:
+  workflow_dispatch:
   push:
+    branches:
+      - feature/render-web-deploy
+      - main
     paths:
       - "web/**"
-      - "functions/**"
       - "server.js"
       - "server.test.js"
       - "package.json"
-      - "wrangler.toml"
       - ".github/workflows/web-checks.yml"
   pull_request:
     paths:
       - "web/**"
-      - "functions/**"
       - "server.js"
       - "server.test.js"
       - "package.json"
-      - "wrangler.toml"
       - ".github/workflows/web-checks.yml"
+permissions:
+  contents: read
 jobs:
   syntax-and-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,14 +33,13 @@ jobs:
         run: |
           node --check web/app.js
           node --check server.js
-          node --check functions/api/chat.js
-          node --check functions/api/health.js
       - name: Run server tests
         run: npm test
-      - name: Verify required web assets
+      - name: Verify install assets
         run: |
           test -s web/index.html
           test -s web/styles.css
           test -s web/app.js
-          test -s server.js
-          test -s WEB_DEPLOYMENT.md
+          test -s web/manifest.webmanifest
+          test -s web/service-worker.js
+          test -s web/icons/jarvis.svg

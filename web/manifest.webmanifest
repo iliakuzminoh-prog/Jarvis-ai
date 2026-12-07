@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "Jarvis AI",
+  "name": "Jarvis — персональный ИИ",
   "short_name": "Jarvis",
   "start_url": "/",
   "scope": "/",
@@ -10,6 +10,18 @@
   "theme_color": "#080d18",
   "description": "Персональный ИИ-помощник Jarvis",
   "icons": [
-    {"src":"/icons/jarvis.svg","sizes":"192x192 512x512","type":"image/svg+xml","purpose":"any maskable"}
+    {
+      "src": "/icons/jarvis.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Новый диалог",
+      "short_name": "Чат",
+      "url": "/?new-chat=1"
+    }
   ]
 }

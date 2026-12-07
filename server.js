@@ -18,9 +18,8 @@ const MIME = {
   ".jpeg": "image/jpeg",
   ".ico": "image/x-icon"
 };
-const MAX_BODY = 300_000;
-const WINDOW_MS = 60_000;
-const MAX_REQUESTS_PER_WINDOW = 20;
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT = 18;
 const rateBuckets = new Map();
 
 function json(res, status, payload) {
@@ -39,10 +38,13 @@ function securityHeaders(res) {
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "microphone=(self)");
-  res.setHeader("Content-Security-Policy", "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'"
+  );
 }
 
-function equalSecret(actual, expected) {
+function constantTimeEqual(actual, expected) {
   if (typeof actual !== "string" || typeof expected !== "string") return false;
   const left = Buffer.from(actual);
   const right = Buffer.from(expected);
@@ -51,42 +53,58 @@ function equalSecret(actual, expected) {
 
 function authorized(req, env) {
   const expected = String(env.JARVIS_WEB_ACCESS_KEY || "");
-  if (expected.length < 32) return false;
-  const supplied = req.headers.authorization || "";
-  if (!supplied.startsWith("Bearer ")) return false;
-  return equalSecret(supplied.slice(7), expected);
+  const header = String(req.headers.authorization || "");
+  return expected.length >= 32 && header.startsWith("Bearer ") &&
+    constantTimeEqual(header.slice(7), expected);
 }
 
-function clientIp(req) {
-  // Render terminates TLS and supplies this header. It is used only for coarse rate limiting.
-  return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+function clientKey(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "");
+  const values = forwarded.split(",").map(value => value.trim()).filter(Boolean);
+  return values.at(-1) || String(req.socket.remoteAddress || "unknown");
 }
 
-function checkRateLimit(req) {
+function allowRequest(req) {
   const now = Date.now();
-  const key = clientIp(req);
+  const key = clientKey(req);
   let bucket = rateBuckets.get(key);
-  if (!bucket || now - bucket.startedAt >= WINDOW_MS) {
-    bucket = { startedAt: now, count: 0 };
+  if (!bucket || now - bucket.start >= RATE_WINDOW_MS) {
+    bucket = { start: now, count: 0 };
     rateBuckets.set(key, bucket);
   }
   bucket.count += 1;
   if (rateBuckets.size > 2_000) {
     for (const [ip, item] of rateBuckets) {
-      if (now - item.startedAt >= WINDOW_MS) rateBuckets.delete(ip);
+      if (now - item.start >= RATE_WINDOW_MS) rateBuckets.delete(ip);
     }
   }
-  return bucket.count <= MAX_REQUESTS_PER_WINDOW;
+  return bucket.count <= RATE_LIMIT;
 }
 
-async function readJson(req) {
+function requireAccess(req, res, env) {
+  if (String(env.JARVIS_WEB_ACCESS_KEY || "").length < 32) {
+    json(res, 503, { error: "Сервер доступа не настроен. Администратору нужно задать код доступа Jarvis в Render." });
+    return false;
+  }
+  if (!authorized(req, env)) {
+    json(res, 401, { error: "Нужен личный код доступа Jarvis. Открой настройки и введи код, который выдан для этого сайта." });
+    return false;
+  }
+  if (!allowRequest(req)) {
+    json(res, 429, { error: "Слишком много запросов с этого подключения. Подожди минуту." });
+    return false;
+  }
+  return true;
+}
+
+async function readJson(req, maxBytes = 300_000) {
   const declared = Number(req.headers["content-length"] || 0);
-  if (declared > MAX_BODY) throw Object.assign(new Error("Запрос слишком большой."), { status: 413 });
+  if (declared > maxBytes) throw Object.assign(new Error("Запрос слишком большой."), { status: 413 });
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error("Запрос слишком большой."), { status: 413 });
+    if (size > maxBytes) throw Object.assign(new Error("Запрос слишком большой."), { status: 413 });
     chunks.push(chunk);
   }
   try {
@@ -102,99 +120,109 @@ function validateMessages(messages) {
   }
   const allowed = new Set(["system", "user", "assistant"]);
   let total = 0;
-  let hasUserMessage = false;
+  let hasUser = false;
   for (const message of messages) {
     if (!message || !allowed.has(message.role) || typeof message.content !== "string") {
       return "Сообщение имеет неверный формат.";
     }
     if (message.content.length > 16_000) return "Одно сообщение превышает лимит 16 000 символов.";
     total += message.content.length;
-    if (message.role === "user" && message.content.trim()) hasUserMessage = true;
+    if (message.role === "user" && message.content.trim()) hasUser = true;
   }
-  if (!hasUserMessage) return "Добавь хотя бы одно непустое сообщение пользователя.";
+  if (!hasUser) return "Добавь хотя бы одно непустое сообщение.";
   if (total > 90_000) return "Слишком большой контекст диалога.";
   return null;
 }
 
-function safeStaticPath(urlPath) {
-  let decoded;
+function secureEndpoint(value, name) {
+  let target;
   try {
-    decoded = decodeURIComponent(urlPath);
+    target = new URL(String(value || ""));
   } catch {
-    return null;
+    throw new Error(name + ": адрес не задан или имеет неверный формат.");
   }
-  if (decoded.includes("\\0") || decoded.includes("\\")) return null;
-  const relative = decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
-  const resolved = path.resolve(WEB_ROOT, relative);
-  return resolved === WEB_ROOT || resolved.startsWith(WEB_ROOT + path.sep) ? resolved : null;
+  if (target.protocol !== "https:" && !["localhost", "127.0.0.1", "::1"].includes(target.hostname)) {
+    throw new Error(name + ": для удалённого сервера обязателен HTTPS.");
+  }
+  return target;
 }
 
-async function handleHealth(res, env) {
-  const endpoint = String(env.JARVIS_INFERENCE_URL || "").trim();
-  if (!endpoint) {
+async function parseUpstream(response, name) {
+  const raw = await response.text();
+  if (!response.ok) throw new Error(name + " вернул HTTP " + response.status + ".");
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error(name + " вернул некорректный JSON.");
+  }
+}
+
+function featureFlags(env) {
+  return {
+    chat: Boolean(env.JARVIS_INFERENCE_URL),
+    search: Boolean(env.JARVIS_SEARCH_URL),
+    vision: Boolean(env.JARVIS_VISION_URL),
+    documents: Boolean(env.JARVIS_DOCUMENT_URL),
+    imageGeneration: Boolean(env.JARVIS_IMAGE_URL),
+    ownBrainCheckpoint: Boolean(env.JARVIS_CHECKPOINT_PATH && env.JARVIS_TOKENIZER_PATH)
+  };
+}
+
+async function health(res, env) {
+  const features = featureFlags(env);
+  if (!env.JARVIS_INFERENCE_URL) {
     return json(res, 200, {
-      ok: true,
-      site: "online",
-      configured: false,
-      inference: "not_configured",
-      model: env.JARVIS_MODEL_NAME || null
+      ok: true, site: "online", inference: "not_configured",
+      configured: false, model: env.JARVIS_MODEL_NAME || null,
+      features
     });
   }
   try {
-    const target = new URL(endpoint);
-    if (target.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(target.hostname)) {
-      return json(res, 200, { ok: true, site: "online", configured: true, inference: "invalid_endpoint" });
+    const target = secureEndpoint(env.JARVIS_INFERENCE_URL, "Inference endpoint");
+    if (target.pathname.endsWith("/v1/chat/completions")) {
+      target.pathname = target.pathname.slice(0, -"/v1/chat/completions".length) + "/health";
+    } else {
+      target.pathname = target.pathname.replace(/\/$/, "") + "/health";
     }
-    target.pathname = target.pathname.endsWith("/v1/chat/completions")
-      ? target.pathname.slice(0, -"/v1/chat/completions".length) + "/health"
-      : target.pathname.replace(/\/$/, "") + "/health";
     target.search = "";
     const headers = {};
     if (env.JARVIS_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_API_KEY;
     const upstream = await fetch(target, { headers, signal: AbortSignal.timeout(8_000) });
     const data = await upstream.json().catch(() => ({}));
     return json(res, 200, {
-      ok: true,
-      site: "online",
-      configured: upstream.ok,
-      inference: upstream.ok ? "reachable" : "unavailable",
+      ok: true, site: "online", configured: upstream.ok,
+      inference: upstream.ok ? "ready" : "unavailable",
       model: data.model || env.JARVIS_MODEL_NAME || null,
-      device: data.device || null
+      device: data.device || null,
+      parameters: data.parameters || null,
+      features
     });
   } catch {
-    return json(res, 200, { ok: true, site: "online", configured: false, inference: "unavailable" });
+    return json(res, 200, {
+      ok: true, site: "online", configured: false,
+      inference: "unavailable", features
+    });
   }
 }
 
-async function handleChat(req, res, env) {
-  if (!env.JARVIS_WEB_ACCESS_KEY || String(env.JARVIS_WEB_ACCESS_KEY).length < 32) {
-    return json(res, 503, { error: "Сервер ещё не настроен: администратору нужно задать JARVIS_WEB_ACCESS_KEY (не менее 32 символов)." });
+async function chat(req, res, env) {
+  if (!requireAccess(req, res, env)) return;
+  if (!env.JARVIS_INFERENCE_URL) {
+    return json(res, 503, {
+      error: "Модель Jarvis пока не подключена. В репозитории есть архитектура собственного Transformer, но готовых обученных весов пока нет."
+    });
   }
-  if (!authorized(req, env)) return json(res, 401, { error: "Неверный или отсутствующий ключ доступа Jarvis." });
-  if (!checkRateLimit(req)) return json(res, 429, { error: "Слишком много запросов. Подожди минуту." });
-  const endpoint = String(env.JARVIS_INFERENCE_URL || "").trim();
-  if (!endpoint) return json(res, 503, { error: "ИИ-модель ещё не подключена. Серверный endpoint JARVIS_INFERENCE_URL не настроен." });
-
   let body;
-  try {
-    body = await readJson(req);
-  } catch (error) {
-    return json(res, error.status || 400, { error: error.message });
-  }
+  try { body = await readJson(req, 350_000); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
   const invalid = validateMessages(body.messages);
   if (invalid) return json(res, 400, { error: invalid });
 
   let target;
-  try {
-    target = new URL(endpoint);
-  } catch {
-    return json(res, 500, { error: "Адрес inference-сервера задан неверно." });
-  }
-  if (target.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(target.hostname)) {
-    return json(res, 500, { error: "Для удалённого inference-сервера требуется HTTPS." });
-  }
+  try { target = secureEndpoint(env.JARVIS_INFERENCE_URL, "Inference endpoint"); }
+  catch (error) { return json(res, 500, { error: error.message }); }
 
-  const headers = { "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (env.JARVIS_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_API_KEY;
   try {
     const upstream = await fetch(target, {
@@ -211,22 +239,171 @@ async function handleChat(req, res, env) {
     });
     const raw = await upstream.text();
     if (!upstream.ok) {
-      return json(res, 502, { error: "Inference-сервер вернул HTTP " + upstream.status + ": " + raw.slice(0, 400) });
+      return json(res, 502, { error: "Inference-сервер вернул HTTP " + upstream.status + ": " + raw.slice(0, 360) });
     }
     let payload;
-    try {
-      payload = JSON.parse(raw);
-    } catch {
-      return json(res, 502, { error: "Inference-сервер вернул ответ не в формате JSON." });
-    }
+    try { payload = JSON.parse(raw); }
+    catch { return json(res, 502, { error: "Inference-сервер вернул ответ не в формате JSON." }); }
     return json(res, 200, payload);
   } catch (error) {
     return json(res, error?.name === "TimeoutError" ? 504 : 502, {
-      error: error?.name === "TimeoutError"
-        ? "Модель не ответила за 120 секунд."
-        : "Не удалось подключиться к inference-серверу."
+      error: error?.name === "TimeoutError" ? "Модель не ответила за 120 секунд." : "Не удалось связаться с inference-сервером."
     });
   }
+}
+
+async function search(req, res, env) {
+  if (!requireAccess(req, res, env)) return;
+  if (!env.JARVIS_SEARCH_URL) return json(res, 503, { error: "Поиск ещё не подключён к серверному поисковому провайдеру." });
+  let body;
+  try { body = await readJson(req, 8_000); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  const query = typeof body.query === "string" ? body.query.trim().slice(0, 240) : "";
+  if (query.length < 2) return json(res, 400, { error: "Поисковый запрос слишком короткий." });
+
+  try {
+    const target = secureEndpoint(env.JARVIS_SEARCH_URL, "Search endpoint");
+    target.searchParams.set("q", query);
+    target.searchParams.set("format", "json");
+    const headers = { Accept: "application/json" };
+    if (env.JARVIS_SEARCH_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_SEARCH_API_KEY;
+    const upstream = await fetch(target, { headers, signal: AbortSignal.timeout(18_000) });
+    const data = await parseUpstream(upstream, "Поисковый сервис");
+    const results = (Array.isArray(data.results) ? data.results : []).slice(0, 8).map(item => {
+      let url = "";
+      try {
+        const parsed = new URL(String(item.url || ""));
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") url = parsed.href;
+      } catch {}
+      return {
+        title: String(item.title || "Без заголовка").slice(0, 220),
+        url,
+        snippet: String(item.content || item.snippet || "").slice(0, 800),
+        source: String(item.engine || item.source || "").slice(0, 80)
+      };
+    }).filter(item => item.url);
+    return json(res, 200, { query, results });
+  } catch (error) {
+    return json(res, 502, { error: error.message || "Ошибка поискового сервиса." });
+  }
+}
+
+async function documentExtract(req, res, env) {
+  if (!requireAccess(req, res, env)) return;
+  if (!env.JARVIS_DOCUMENT_URL) return json(res, 503, { error: "Извлечение PDF/DOCX не подключено." });
+  let body;
+  try { body = await readJson(req, 8_000_000); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  if (typeof body.fileBase64 !== "string" || body.fileBase64.length > 7_000_000) {
+    return json(res, 400, { error: "Файл слишком большой или повреждён." });
+  }
+  const mimeType = String(body.mimeType || "");
+  if (!["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(mimeType)) {
+    return json(res, 400, { error: "Поддерживаются только PDF и DOCX." });
+  }
+  try {
+    const target = secureEndpoint(env.JARVIS_DOCUMENT_URL, "Document endpoint");
+    const headers = { "Content-Type": "application/json" };
+    if (env.JARVIS_DOCUMENT_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_DOCUMENT_API_KEY;
+    const upstream = await fetch(target, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        filename: String(body.filename || "document").slice(0, 180),
+        mime_type: mimeType,
+        file_base64: body.fileBase64
+      }),
+      signal: AbortSignal.timeout(90_000)
+    });
+    const data = await parseUpstream(upstream, "Document service");
+    if (typeof data.text !== "string" || !data.text.trim()) return json(res, 502, { error: "Сервис не извлёк текст документа." });
+    return json(res, 200, { text: data.text.slice(0, 180_000), pages: Number(data.pages) || null });
+  } catch (error) {
+    return json(res, 502, { error: error.message || "Не удалось обработать документ." });
+  }
+}
+
+async function vision(req, res, env) {
+  if (!requireAccess(req, res, env)) return;
+  if (!env.JARVIS_VISION_URL) return json(res, 503, { error: "Анализ изображений не подключён." });
+  let body;
+  try { body = await readJson(req, 4_800_000); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  if (typeof body.image !== "string" ||
+      !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image) ||
+      body.image.length > 4_500_000) {
+    return json(res, 400, { error: "Ожидается PNG, JPEG или WebP размером не более 3 МБ." });
+  }
+  try {
+    const target = secureEndpoint(env.JARVIS_VISION_URL, "Vision endpoint");
+    const headers = { "Content-Type": "application/json" };
+    if (env.JARVIS_VISION_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_VISION_API_KEY;
+    const upstream = await fetch(target, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        model: env.JARVIS_VISION_MODEL || "vision",
+        prompt: String(body.prompt || "Опиши изображение.").slice(0, 1_500),
+        image: body.image
+      }),
+      signal: AbortSignal.timeout(90_000)
+    });
+    const data = await parseUpstream(upstream, "Vision service");
+    const description = data.description || data.text || data.choices?.[0]?.message?.content;
+    if (typeof description !== "string" || !description.trim()) return json(res, 502, { error: "Vision не вернул описание." });
+    return json(res, 200, { description });
+  } catch (error) {
+    return json(res, 502, { error: error.message || "Не удалось связаться с Vision." });
+  }
+}
+
+async function imageGenerate(req, res, env) {
+  if (!requireAccess(req, res, env)) return;
+  if (!env.JARVIS_IMAGE_URL) return json(res, 503, { error: "Генератор изображений не подключён." });
+  let body;
+  try { body = await readJson(req, 12_000); }
+  catch (error) { return json(res, error.status || 400, { error: error.message }); }
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (prompt.length < 3 || prompt.length > 1_500) return json(res, 400, { error: "Опиши изображение в пределах 1 500 символов." });
+  try {
+    const target = secureEndpoint(env.JARVIS_IMAGE_URL, "Image endpoint");
+    const headers = { "Content-Type": "application/json" };
+    if (env.JARVIS_IMAGE_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_IMAGE_API_KEY;
+    const upstream = await fetch(target, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        model: env.JARVIS_IMAGE_MODEL || "default",
+        prompt, n: 1, size: "1024x1024", response_format: "b64_json"
+      }),
+      signal: AbortSignal.timeout(120_000)
+    });
+    const data = await parseUpstream(upstream, "Image service");
+    const item = data.data?.[0];
+    if (!item || (!item.b64_json && !item.url)) return json(res, 502, { error: "Сервис не вернул изображение." });
+    let safeUrl = null;
+    if (item.url) {
+      try {
+        const parsed = new URL(item.url);
+        if (parsed.protocol === "https:") safeUrl = parsed.href;
+      } catch {}
+    }
+    if (!item.b64_json && !safeUrl) return json(res, 502, { error: "Сервис вернул небезопасную ссылку." });
+    return json(res, 200, {
+      created: true,
+      image: item.b64_json ? "data:image/png;base64," + item.b64_json : null,
+      url: safeUrl
+    });
+  } catch (error) {
+    return json(res, 502, { error: error.message || "Не удалось связаться с генератором." });
+  }
+}
+
+function safeStaticPath(urlPath) {
+  let decoded;
+  try { decoded = decodeURIComponent(urlPath); }
+  catch { return null; }
+  if (decoded.includes("\0") || decoded.includes("\\")) return null;
+  const relative = decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
+  const resolved = path.resolve(WEB_ROOT, relative);
+  return resolved === WEB_ROOT || resolved.startsWith(WEB_ROOT + path.sep) ? resolved : null;
 }
 
 export function createJarvisServer(env = process.env) {
@@ -234,25 +411,24 @@ export function createJarvisServer(env = process.env) {
     securityHeaders(res);
     const origin = req.headers.origin;
     if (origin) {
-      const host = req.headers.host;
       let originHost = "";
       try { originHost = new URL(origin).host; } catch {}
-      if (originHost !== host) return json(res, 403, { error: "Cross-origin запрос отклонён." });
+      if (originHost !== req.headers.host) return json(res, 403, { error: "Cross-origin запрос отклонён." });
     }
-
     const url = new URL(req.url || "/", "http://localhost");
-    if (req.method === "GET" && url.pathname === "/api/health") {
-      return handleHealth(res, env);
+    if (req.method === "GET" && ["/api/health", "/health"].includes(url.pathname)) {
+      return health(res, env);
     }
-    if (req.method === "POST" && url.pathname === "/api/chat") {
-      return handleChat(req, res, env);
+    if (req.method === "GET" && url.pathname === "/api/status") {
+      return json(res, 200, { site: "online", model: env.JARVIS_MODEL_NAME || null, features: featureFlags(env) });
     }
-    if (url.pathname.startsWith("/api/")) {
-      return json(res, 404, { error: "API endpoint не найден." });
-    }
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      return json(res, 405, { error: "Метод не поддерживается." });
-    }
+    if (req.method === "POST" && url.pathname === "/api/chat") return chat(req, res, env);
+    if (req.method === "POST" && url.pathname === "/api/search") return search(req, res, env);
+    if (req.method === "POST" && url.pathname === "/api/document") return documentExtract(req, res, env);
+    if (req.method === "POST" && url.pathname === "/api/vision") return vision(req, res, env);
+    if (req.method === "POST" && url.pathname === "/api/image") return imageGenerate(req, res, env);
+    if (url.pathname.startsWith("/api/")) return json(res, 404, { error: "API endpoint не найден." });
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "Метод не поддерживается." });
 
     const filePath = safeStaticPath(url.pathname);
     if (!filePath) return json(res, 400, { error: "Некорректный путь." });
@@ -282,9 +458,7 @@ export function createJarvisServer(env = process.env) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 10000;
   const server = createJarvisServer();
-  server.listen(port, "0.0.0.0", () => {
-    console.log("Jarvis web listening on 0.0.0.0:" + port);
-  });
+  server.listen(port, "0.0.0.0", () => console.log("Jarvis web listening on 0.0.0.0:" + port));
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => server.close(() => process.exit(0)));
   }

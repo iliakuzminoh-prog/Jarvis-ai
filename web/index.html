@@ -1,60 +1,170 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#080d18"><meta name="description" content="Jarvis — персональный ИИ-помощник">
-  <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Jarvis">
-  <title>JARVIS — персональный ИИ</title><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icons/jarvis.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icons/jarvis.svg">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#080d18">
+  <meta name="description" content="Jarvis — персональный ИИ-помощник">
+  <meta name="application-name" content="Jarvis">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Jarvis">
+  <title>Jarvis · Персональный ИИ</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/jarvis.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/jarvis.svg">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar" id="sidebar">
-      <div class="brand"><div class="brand-mark">J</div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div>
-      <button class="new-chat" id="newChat">＋ Новый диалог</button>
-      <div class="side-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
-      <button class="nav active" data-panel="chat">◈ <span>Ассистент</span></button>
-      <button class="nav" data-panel="memory">⌁ <span>Память</span></button>
-      <button class="nav" data-panel="tools">⌘ <span>Инструменты</span></button>
-      <button class="nav" data-panel="settings">⚙ <span>Настройки</span></button>
-      <div class="sidebar-bottom"><span class="status-dot"></span><span id="connectionLabel">Проверка соединения…</span><button id="checkHealth" title="Проверить сервер">↻</button></div>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Главная навигация">
+      <div class="brand-row">
+        <div class="brand-symbol">J</div>
+        <div class="brand-copy"><b>JARVIS</b><span>PERSONAL INTELLIGENCE</span></div>
+        <button class="sidebar-collapse" id="closeSidebar" aria-label="Закрыть меню">×</button>
+      </div>
+
+      <button class="new-chat-button" id="newChat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Новый диалог</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div class="side-section">
+        <div class="side-section-title">ПРОСТРАНСТВО</div>
+        <button class="nav-item active" data-panel="chat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6a7.5 7.5 0 1 1 17-3.5Z"/><path d="M8 11h8M8 14h5"/></svg>
+          <span>Ассистент</span>
+        </button>
+        <button class="nav-item" data-panel="knowledge">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10h6"/></svg>
+          <span>База знаний</span>
+        </button>
+        <button class="nav-item" data-panel="memory">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7c1.8-2 4.1-3 7-3s5.2 1 7 3M5 17c1.8 2 4.1 3 7 3s5.2-1 7-3"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Память</span>
+        </button>
+        <button class="nav-item" data-panel="tools">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4a5 5 0 0 0 6 6l-9.5 9.5a2.1 2.1 0 0 1-3-3L17 7a5 5 0 0 0-3-3Z"/><path d="m6 6 3 3"/></svg>
+          <span>Инструменты</span>
+        </button>
+      </div>
+
+      <div class="chats-section">
+        <div class="chats-heading"><span>ИСТОРИЯ ДИАЛОГОВ</span><button id="refreshChats" title="Обновить список">↻</button></div>
+        <div id="chatList" class="chat-list"></div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="server-status"><span class="status-indicator" id="statusDot"></span><div><b id="connectionLabel">Проверяю сервер…</b><small id="connectionSub">Соединение с Jarvis</small></div></div>
+        <button class="profile-button" id="openSettings" aria-label="Настройки">⚙</button>
+      </div>
     </aside>
-    <main class="main">
+
+    <main class="main-area">
       <header class="topbar">
-        <button class="mobile-menu" id="menuToggle" aria-label="Открыть меню">☰</button>
-        <div class="top-title"><span class="eyebrow">PERSONAL AI SYSTEM</span><b id="pageTitle">Ассистент</b></div>
-        <div class="top-actions"><span class="model-pill" id="modelState">Модель не подключена</span><button class="install-button" id="installButton"><span>↓</span> Установить</button><button class="icon-button" id="settingsShortcut" title="Настройки">⚙</button></div>
+        <div class="topbar-left">
+          <button class="mobile-menu" id="openSidebar" aria-label="Открыть меню"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <div class="breadcrumb"><span>JARVIS</span><i>/</i><b id="pageTitle">Ассистент</b></div>
+        </div>
+        <div class="topbar-right">
+          <div class="model-indicator"><span class="model-indicator-dot"></span><span id="modelState">Модель не подключена</span></div>
+          <button class="install-button" id="installButton"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span>Установить</span></button>
+          <button class="top-icon-button" id="settingsShortcut" title="Настройки" aria-label="Настройки"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1-.1 1.8Z"/></svg></button>
+        </div>
       </header>
+
       <section class="view active" id="chatView">
         <div class="welcome" id="welcome">
-          <div class="network-visual" aria-hidden="true">
-            <svg viewBox="0 0 360 150" role="presentation">
-              <defs><linearGradient id="netline" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#70e1e9"/><stop offset="1" stop-color="#718cff"/></linearGradient><radialGradient id="nodeglow"><stop stop-color="#c5ffff"/><stop offset="1" stop-color="#48a8d5"/></radialGradient></defs>
-              <g fill="none" stroke="url(#netline)" stroke-width="1.2" opacity=".55">
-                <path d="M22 105 82 48 142 91 194 27 253 76 331 35M22 105 101 125 142 91 207 126 253 76 331 115M82 48 194 27 253 76M101 125 207 126 331 115M142 91 194 27M142 91 207 126"/>
-                <path d="M22 105 82 48 194 27 331 35M82 48 142 91 253 76 331 115" stroke-dasharray="3 7" opacity=".5"/>
-              </g>
-              <g fill="url(#nodeglow)" stroke="#d7ffff" stroke-width="1">
-                <circle cx="22" cy="105" r="4"/><circle cx="82" cy="48" r="5"/><circle cx="142" cy="91" r="7"/><circle cx="194" cy="27" r="5"/><circle cx="253" cy="76" r="6"/><circle cx="331" cy="35" r="4"/><circle cx="101" cy="125" r="3.5"/><circle cx="207" cy="126" r="4.5"/><circle cx="331" cy="115" r="4"/>
-              </g>
-              <circle cx="142" cy="91" r="17" fill="none" stroke="#78e4ee" opacity=".25"/><circle cx="142" cy="91" r="27" fill="none" stroke="#78e4ee" opacity=".12"/>
-            </svg>
-            <div class="network-caption"><span class="network-led"></span> JARVIS CORE <span class="network-caption-line"></span> SYSTEM ONLINE</div>
+          <div class="hero-emblem">
+            <div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div>
+            <div class="hero-core"><span>J</span><i></i></div>
+            <div class="hero-spark spark-one"></div><div class="hero-spark spark-two"></div>
           </div>
-          <div class="eyebrow">ПЕРСОНАЛЬНАЯ ИНТЕЛЛЕКТУАЛЬНАЯ СИСТЕМА</div>
-          <h1>Технологии<br><em>работают на тебя.</em></h1>
-          <p>Единое пространство для вопросов, проектов, файлов и идей. Подключение ИИ-модели отображается отдельно от статуса сайта.</p>
-          <div class="suggestions"><button data-prompt="Помоги исследовать сложную тему и отдели проверенные факты от предположений.">Исследовать тему <span>↗</span></button><button data-prompt="Помоги найти и исправить ошибку в моём коде.">Разобрать код <span>⌘</span></button><button data-prompt="Суммируй этот документ и выдели главное.">Работа с документами <span>▤</span></button></div>
+          <div class="hero-kicker"><span></span> ПЕРСОНАЛЬНАЯ СИСТЕМА</div>
+          <h1>Добро пожаловать<br><em>в Jarvis.</em></h1>
+          <p>Твои диалоги, файлы и рабочий контекст в одном месте.<br>Выбери задачу или просто начни разговор.</p>
+          <div class="quick-actions">
+            <button data-prompt="Помоги разобраться в сложной теме. Отделяй проверенные факты от предположений."><span class="quick-icon">⌕</span><b>Исследование</b><small>Разобрать тему и источники</small><span class="quick-arrow">↗</span></button>
+            <button data-prompt="Помоги проверить мой код, найти причину ошибки и предложить исправление."><span class="quick-icon">⌘</span><b>Работа с кодом</b><small>Анализ, ошибки, решения</small><span class="quick-arrow">↗</span></button>
+            <button data-prompt="Проанализируй прикреплённый документ и выдели главное."><span class="quick-icon">▤</span><b>Документы</b><small>Файлы и краткие выводы</small><span class="quick-arrow">↗</span></button>
+          </div>
         </div>
-        <div class="messages" id="messages" aria-live="polite"></div>
-        <div class="composer-wrap"><div class="attachment-list" id="attachmentList"></div><form class="composer" id="chatForm"><input type="file" id="fileInput" hidden multiple accept=".txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.pdf"><button type="button" class="tool-button" id="attachButton" title="Прикрепить файл">＋</button><textarea id="prompt" rows="1" placeholder="Напиши сообщение Jarvis…" aria-label="Сообщение"></textarea><button type="button" class="tool-button" id="voiceButton" title="Голосовой ввод">🎙</button><button class="send-button" id="sendButton" type="submit" aria-label="Отправить">↑</button></form><div class="composer-note">Проверяй важные ответы. Не отправляй пароли и секретные ключи.</div></div>
+
+        <div class="messages-area" id="messages" aria-live="polite"></div>
+
+        <div class="composer-area">
+          <div class="attachments-strip" id="attachmentList"></div>
+          <form class="composer" id="chatForm">
+            <input type="file" id="fileInput" hidden multiple accept=".txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.ini,.sql,.kt,.cs,.java,.pdf,.docx,image/png,image/jpeg,image/webp">
+            <button class="composer-tool" type="button" id="attachButton" title="Прикрепить файл" aria-label="Прикрепить файл"><svg viewBox="0 0 24 24"><path d="m8 12.5 7.2-7.2a4 4 0 0 1 5.7 5.7l-9.5 9.5a6 6 0 0 1-8.5-8.5l9.2-9.2"/></svg></button>
+            <textarea id="prompt" rows="1" maxlength="16000" placeholder="Напиши сообщение Jarvis…" aria-label="Сообщение"></textarea>
+            <button class="composer-tool voice-call-button" type="button" id="voiceCallButton" title="Голосовой разговор" aria-label="Голосовой разговор"><svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4m-4 0h8"/></svg></button>
+            <button class="send-button" id="sendButton" type="submit" aria-label="Отправить сообщение"><svg viewBox="0 0 24 24"><path d="m5 12 14-7-4 14-3-6-7-1Zm7 1 7-8"/></svg></button>
+          </form>
+          <div class="composer-meta"><label><input type="checkbox" id="webSearchToggle"><span class="toggle-check"></span> Поиск в интернете</label><span id="saveIndicator">Диалоги сохраняются автоматически</span><span>Enter — отправить · Shift+Enter — перенос</span></div>
+          <p class="disclaimer">Jarvis не будет выдумывать результаты инструментов или утверждать, что модель подключена, если это не так.</p>
+        </div>
       </section>
-      <section class="view" id="memoryView"><div class="panel-heading"><span class="eyebrow">ПЕРСОНАЛЬНЫЙ КОНТЕКСТ</span><h2>Память Jarvis</h2><p>Пока память хранится только в этом браузере на этом устройстве.</p></div><div class="memory-card"><label for="memoryText">Заметки, которые Jarvis будет получать вместе с запросом</label><textarea id="memoryText" rows="9" placeholder="Предпочтения, текущие проекты, важный контекст…"></textarea><div class="row-actions"><button class="primary-button" id="saveMemory">Сохранить память</button><button class="quiet-button" id="clearMemory">Очистить</button></div><small id="memoryStatus">Локальное хранение браузера</small></div></section>
-      <section class="view" id="toolsView"><div class="panel-heading"><span class="eyebrow">ВОЗМОЖНОСТИ</span><h2>Инструменты</h2><p>Подключаемые функции. Доступность зависит от выбранной модели и серверных модулей.</p></div><div class="tool-grid"><article><b>Голос</b><p>Распознавание речи браузером и озвучивание ответов.</p><span class="tag">Браузерная функция</span></article><article><b>Файлы</b><p>Чтение текстовых файлов и передача содержимого модели.</p><span class="tag">В этой версии</span></article><article><b>Веб-поиск</b><p>Нужен отдельный серверный поисковый модуль. Не имитируем результаты поиска.</p><span class="tag pending">В разработке</span></article><article><b>Изображения</b><p>Нужна мультимодальная модель и защищённая передача вложений.</p><span class="tag pending">В разработке</span></article><article><b>Генерация файлов</b><p>Нужен изолированный исполнитель задач с проверкой результата.</p><span class="tag pending">В разработке</span></article><article><b>Автоматизация</b><p>Будет подключаться через разрешаемые пользователем инструменты.</p><span class="tag pending">В разработке</span></article></div></section>
-      <section class="view" id="settingsView"><div class="panel-heading"><span class="eyebrow">КОНФИГУРАЦИЯ</span><h2>Настройки системы</h2><p>Ключ доступа к веб-версии хранится только в текущей вкладке. Ключ ИИ-провайдера задаётся только на сервере и никогда не передаётся браузеру.</p></div><div class="settings-card"><label for="apiKey">Личный ключ доступа к Jarvis</label><input id="apiKey" type="password" autocomplete="off" placeholder="Вставь ключ доступа, выданный администратором"><div class="row-actions"><button class="primary-button" id="saveSettings">Сохранить ключ</button><button class="quiet-button" id="testConnection">Проверить сервер</button></div><div id="settingsStatus" class="notice">Для безопасности ключ очищается после закрытия вкладки. Не используй здесь API-ключ модели.</div></div></section>
+
+      <section class="view" id="knowledgeView">
+        <div class="section-intro"><div class="section-eyebrow">ЛИЧНАЯ БАЗА ДОКУМЕНТОВ</div><h2>База знаний</h2><p>Добавляй заметки, инструкции и исходники. Jarvis сможет находить подходящие фрагменты и учитывать их в диалоге.</p></div>
+        <div class="content-panel">
+          <div class="panel-toolbar"><div><b>Документы</b><small><span id="knowledgeCount">0</span> сохранено на этом устройстве</small></div><input type="file" id="knowledgeFiles" hidden multiple accept=".txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.ini,.sql,.kt,.cs,.java"><button class="primary-button" id="importKnowledge">＋ Добавить файлы</button></div>
+          <div class="inline-status" id="knowledgeStatus">Локальная база знаний запускается…</div>
+          <div id="knowledgeDocuments" class="knowledge-documents"></div>
+          <div class="knowledge-search"><label for="knowledgeSearch">Поиск по своим документам</label><input id="knowledgeSearch" type="search" placeholder="Например: конфигурация проекта…"><div id="knowledgeResults"></div></div>
+        </div>
+      </section>
+
+      <section class="view" id="memoryView">
+        <div class="section-intro"><div class="section-eyebrow">ПЕРСОНАЛЬНЫЙ КОНТЕКСТ</div><h2>Память Jarvis</h2><p>Сохраняй предпочтения и важные сведения о проектах. Изменения записываются автоматически, без отдельной кнопки «Сохранить».</p></div>
+        <div class="content-panel memory-panel">
+          <div class="panel-toolbar"><div><b>Мои заметки</b><small>Локально в этом браузере</small></div><span class="autosave-pill"><i></i><span id="memorySaveState">Автосохранение включено</span></span></div>
+          <textarea id="memoryText" class="memory-editor" rows="12" placeholder="Например: над какими проектами я работаю, какие решения уже приняты, какие предпочтения учитывать…"></textarea>
+          <div class="memory-footer"><span>Память добавляется к запросам к модели. Не записывай пароли и секреты.</span><button class="quiet-button" id="clearMemory">Очистить память</button></div>
+        </div>
+      </section>
+
+      <section class="view" id="toolsView">
+        <div class="section-intro"><div class="section-eyebrow">ВОЗМОЖНОСТИ И ПОДКЛЮЧЕНИЯ</div><h2>Инструменты Jarvis</h2><p>Здесь отображается реальное состояние модулей. Неподключённые сервисы не маскируются фиктивными кнопками.</p></div>
+        <div class="tool-cards">
+          <article><span class="tool-card-icon">◉</span><b>Голосовой разговор</b><p>Распознавание речи и озвучивание ответов в голосовом режиме.</p><span class="feature-state" id="voiceFeature">Возможности браузера</span></article>
+          <article><span class="tool-card-icon">⌕</span><b>Веб-поиск</b><p>Подключаемый поисковый сервер с результатами и ссылками.</p><span class="feature-state" id="searchFeature">Проверка…</span></article>
+          <article><span class="tool-card-icon">▤</span><b>Документы</b><p>Чтение текста и серверное извлечение из PDF/DOCX.</p><span class="feature-state" id="documentFeature">Проверка…</span></article>
+          <article><span class="tool-card-icon">◈</span><b>Анализ изображений</b><p>Подключение отдельной мультимодальной модели.</p><span class="feature-state" id="visionFeature">Проверка…</span></article>
+          <article><span class="tool-card-icon">✧</span><b>Генерация изображений</b><p>Отправка запросов в подключённый сервис генерации.</p><span class="feature-state" id="imageFeature">Проверка…</span></article>
+          <article><span class="tool-card-icon">⌘</span><b>Собственное ядро</b><p>Архитектура Transformer есть. Для умных ответов необходимы обученные веса и проверенное качество модели.</p><span class="feature-state pending" id="brainFeature">Проверка состояния</span></article>
+        </div>
+      </section>
+
+      <section class="view" id="settingsView">
+        <div class="section-intro"><div class="section-eyebrow">КОНФИГУРАЦИЯ</div><h2>Настройки</h2><p>Здесь вводится только личный код доступа к сайту. Ключ ИИ-провайдера, когда появится серверная модель, останется на сервере и не попадёт в браузер.</p></div>
+        <div class="content-panel settings-panel">
+          <label for="accessKey">Личный код доступа Jarvis</label>
+          <div class="secret-input-row"><input id="accessKey" type="password" autocomplete="off" placeholder="Введи личный код доступа"><button id="toggleAccessKey" type="button" class="quiet-button">Показать</button></div>
+          <div class="settings-actions"><button class="primary-button" id="saveAccessKey">Сохранить код</button><button class="quiet-button" id="testConnection">Проверить подключение</button><button class="quiet-button danger-button" id="removeAccessKey">Удалить с устройства</button></div>
+          <div class="settings-feedback" id="settingsStatus" role="status">Код хранится только на этом устройстве. Он не является ключом ИИ-модели.</div>
+          <div class="settings-divider"></div>
+          <div class="setting-row"><div><b>Локальные данные</b><p>История диалогов и заметки памяти хранятся в этом браузере.</p></div><button class="quiet-button" id="exportData">Экспортировать чаты</button></div>
+        </div>
+      </section>
     </main>
   </div>
-  <div class="install-toast" id="installToast" role="status" aria-live="polite" hidden></div>
-  <script src="/app.js" defer></script>
-</body></html>
+
+  <div class="voice-overlay" id="voiceOverlay" hidden>
+    <div class="voice-dialog" role="dialog" aria-modal="true" aria-labelledby="voiceTitle">
+      <button class="voice-close" id="closeVoice" aria-label="Закрыть голосовой режим">×</button>
+      <div class="voice-orb" id="voiceOrb"><span></span><i></i></div>
+      <div class="voice-kicker">JARVIS VOICE SESSION</div>
+      <h2 id="voiceTitle">Голосовой разговор</h2>
+      <p id="voiceStatus">Нажми «Начать», чтобы разрешить доступ к микрофону.</p>
+      <div class="voice-transcript" id="voiceTranscript">Здесь появится распознанная речь.</div>
+      <div class="voice-controls"><button class="voice-start" id="startVoice">Начать разговор</button><button class="voice-stop" id="stopVoice">Завершить</button></div>
+      <small>Голосовой режим использует распознавание речи браузера. Это не телефонный звонок.</small>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
