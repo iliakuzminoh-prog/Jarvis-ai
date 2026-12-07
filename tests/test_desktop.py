@@ -132,6 +132,7 @@ def test_desktop_shell_exposes_windows_workspace_sections() -> None:
     assert desktop_sections() == (
         "overview",
         "chat",
+        "browser",
         "brain",
         "capabilities",
         "memory",
