@@ -3,6 +3,11 @@ package com.pruffyfy.jarvis
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,6 +25,8 @@ import android.widget.TextView
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.concurrent.Executors
@@ -171,54 +178,108 @@ private class SecureStringStore(context: Context) {
     }
 }
 
+private data class ChatSummary(
+    val id: String,
+    val title: String,
+    val updatedAt: Long
+)
+
 private class ConversationMemory(context: Context) {
     private val secureStore = SecureStringStore(context)
 
     @Synchronized
-    fun load(): List<ChatMessage> {
-        val raw = secureStore.get(CONVERSATION_KEY) ?: return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val role = item.optString("role")
-                    val message = item.optString("content")
-                    if ((role == "user" || role == "assistant") && message.isNotBlank()) {
-                        add(
-                            ChatMessage(
-                                role = role,
-                                content = message,
-                                timestamp = item.optLong("timestamp", 0L)
-                            )
-                        )
-                    }
-                }
-            }
-        } catch (error: Exception) {
-            throw IllegalStateException(
-                "История Jarvis повреждена или недоступна. Исходные данные сохранены.",
-                error
+    fun listChats(): List<ChatSummary> {
+        val current = readIndex()
+        if (current.isNotEmpty()) return current.sortedByDescending { it.updatedAt }
+
+        val legacy = secureStore.get(LEGACY_CONVERSATION_KEY)
+        if (!legacy.isNullOrBlank()) {
+            val messages = decodeMessages(legacy)
+            secureStore.put(messageKey(DEFAULT_CHAT_ID), encodeMessages(messages))
+            val summary = ChatSummary(
+                id = DEFAULT_CHAT_ID,
+                title = titleFrom(messages),
+                updatedAt = messages.lastOrNull()?.timestamp ?: System.currentTimeMillis()
             )
+            writeIndex(listOf(summary))
+            secureStore.remove(LEGACY_CONVERSATION_KEY)
+            return listOf(summary)
         }
+        return emptyList()
     }
 
     @Synchronized
-    fun append(message: ChatMessage) {
+    fun createChat(): String {
+        val id = java.util.UUID.randomUUID().toString()
+        val updated = (listChats() + ChatSummary(
+            id = id,
+            title = "Новый диалог",
+            updatedAt = System.currentTimeMillis()
+        )).distinctBy { it.id }.sortedByDescending { it.updatedAt }.take(MAX_CHATS)
+        writeIndex(updated)
+        return id
+    }
+
+    @Synchronized
+    fun load(chatId: String): List<ChatMessage> {
+        val raw = secureStore.get(messageKey(chatId))
+        if (!raw.isNullOrBlank()) return decodeMessages(raw)
+
+        if (chatId == DEFAULT_CHAT_ID) {
+            val legacy = secureStore.get(LEGACY_CONVERSATION_KEY)
+            if (!legacy.isNullOrBlank()) {
+                val messages = decodeMessages(legacy)
+                secureStore.put(messageKey(chatId), encodeMessages(messages))
+                secureStore.remove(LEGACY_CONVERSATION_KEY)
+                return messages
+            }
+        }
+        return emptyList()
+    }
+
+    @Synchronized
+    fun append(chatId: String, message: ChatMessage) {
+        require(chatId.isNotBlank()) { "Не выбран диалог." }
         val boundedMessage = if (message.content.length > MAX_MESSAGE_CHARS) {
             message.copy(content = message.content.take(MAX_MESSAGE_CHARS))
         } else {
             message
         }
-
-        val updated = (load() + boundedMessage).takeLast(MAX_SAVED_MESSAGES).toMutableList()
+        val updated = (load(chatId) + boundedMessage).takeLast(MAX_SAVED_MESSAGES).toMutableList()
         var totalChars = updated.sumOf { it.content.length }
         while (updated.size > 1 && totalChars > MAX_TOTAL_CHARS) {
             totalChars -= updated.removeAt(0).content.length
         }
+        secureStore.put(messageKey(chatId), encodeMessages(updated))
 
+        val index = listChats().toMutableList()
+        val old = index.find { it.id == chatId }
+        val summary = ChatSummary(
+            id = chatId,
+            title = titleFrom(updated).ifBlank { old?.title ?: "Новый диалог" },
+            updatedAt = System.currentTimeMillis()
+        )
+        writeIndex((index.filterNot { it.id == chatId } + summary)
+            .sortedByDescending { it.updatedAt }
+            .take(MAX_CHATS))
+    }
+
+    @Synchronized
+    fun deleteChat(chatId: String) {
+        secureStore.remove(messageKey(chatId))
+        writeIndex(listChats().filterNot { it.id == chatId })
+    }
+
+    private fun titleFrom(messages: List<ChatMessage>): String {
+        val firstUser = messages.firstOrNull { it.role == "user" }?.content.orEmpty()
+        if (firstUser.isBlank()) return "Новый диалог"
+        val firstLine = firstUser.lineSequence().firstOrNull().orEmpty().trim()
+        return if (firstLine.length > 42) firstLine.take(41) + "…" else firstLine
+    }
+
+    private fun encodeMessages(messages: List<ChatMessage>): String {
         val array = JSONArray()
-        updated.forEach { item ->
+        messages.forEach { item ->
             array.put(
                 JSONObject()
                     .put("role", item.role)
@@ -226,16 +287,79 @@ private class ConversationMemory(context: Context) {
                     .put("timestamp", item.timestamp)
             )
         }
-        secureStore.put(CONVERSATION_KEY, array.toString())
+        return array.toString()
     }
 
-    @Synchronized
-    fun clear() {
-        secureStore.remove(CONVERSATION_KEY)
+    private fun decodeMessages(raw: String): List<ChatMessage> {
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val role = item.optString("role")
+                    val content = item.optString("content")
+                    if ((role == "user" || role == "assistant") && content.isNotBlank()) {
+                        add(
+                            ChatMessage(
+                                role = role,
+                                content = content,
+                                timestamp = item.optLong("timestamp", 0L)
+                            )
+                        )
+                    }
+                }
+            }.takeLast(MAX_SAVED_MESSAGES)
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "История Jarvis повреждена или недоступна. Исходные данные не удалены.",
+                error
+            )
+        }
     }
+
+    private fun readIndex(): List<ChatSummary> {
+        val raw = secureStore.get(CHAT_INDEX_KEY) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val id = item.optString("id")
+                    if (id.isBlank()) continue
+                    add(
+                        ChatSummary(
+                            id = id,
+                            title = item.optString("title").ifBlank { "Новый диалог" },
+                            updatedAt = item.optLong("updatedAt", 0L)
+                        )
+                    )
+                }
+            }.distinctBy { it.id }.take(MAX_CHATS)
+        } catch (error: Exception) {
+            throw IllegalStateException("Не удалось прочитать список диалогов. Данные не удалены.", error)
+        }
+    }
+
+    private fun writeIndex(chats: List<ChatSummary>) {
+        val array = JSONArray()
+        chats.forEach { chat ->
+            array.put(
+                JSONObject()
+                    .put("id", chat.id)
+                    .put("title", chat.title)
+                    .put("updatedAt", chat.updatedAt)
+            )
+        }
+        secureStore.put(CHAT_INDEX_KEY, array.toString())
+    }
+
+    private fun messageKey(chatId: String): String = "conversation.messages.v2.$chatId"
 
     private companion object {
-        const val CONVERSATION_KEY = "conversation.v1"
+        const val CHAT_INDEX_KEY = "conversation.index.v2"
+        const val LEGACY_CONVERSATION_KEY = "conversation.v1"
+        const val DEFAULT_CHAT_ID = "default"
+        const val MAX_CHATS = 40
         const val MAX_SAVED_MESSAGES = 60
         const val MAX_MESSAGE_CHARS = 12_000
         const val MAX_TOTAL_CHARS = 120_000
@@ -243,7 +367,10 @@ private class ConversationMemory(context: Context) {
 }
 
 /**
- * Temporary network adapter. The application depends on AssistantEngine,
+ * Temporary network adapter. The app talks to the Jarvis gateway by default.
+ * The provider's model key stays on the server; the app stores only the Jarvis
+ * access code in Android Keystore.
+ */ The application depends on AssistantEngine,
  * not on this protocol. The future owned model will use another implementation.
  */
 private class OpenAiCompatibleEngine(
@@ -380,6 +507,12 @@ class MainActivity : Activity() {
     private lateinit var sendButton: Button
     private lateinit var settingsButton: Button
     private lateinit var newChatButton: Button
+    private lateinit var chatsButton: Button
+    private lateinit var attachButton: Button
+    private lateinit var voiceButton: Button
+    private var activeChatId: String = "default"
+    private var speakNextResponse: Boolean = false
+    private var textToSpeech: TextToSpeech? = null
 
     private val preferences by lazy {
         getSharedPreferences("jarvis", MODE_PRIVATE)
@@ -398,6 +531,27 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         buildUi()
+        val savedChats = try {
+            conversationMemory.listChats()
+        } catch (error: Exception) {
+            status.text = "Не удалось открыть список чатов"
+            addMessage("assistant", error.message ?: "Проверь защищённое хранилище истории.")
+            emptyList()
+        }
+        val savedChatId = preferences.getString("active_chat_id", null)
+        activeChatId = savedChats.firstOrNull { it.id == savedChatId }?.id
+            ?: savedChats.firstOrNull()?.id
+            ?: conversationMemory.createChat()
+        preferences.edit().putString("active_chat_id", activeChatId).apply()
+        textToSpeech = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                val languageResult = textToSpeech?.setLanguage(Locale("ru", "RU"))
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    runOnUiThread { status.text = "Голосовой движок не поддерживает русский язык" }
+                }
+            }
+        }
         val migrationStatus = migrateLegacyApiKey()
         restoreConversation()
         migrationStatus?.let { status.text = it }
@@ -421,9 +575,9 @@ class MainActivity : Activity() {
         }
 
         return try {
-            val alreadyEncrypted = secureStore.get(API_KEY_NAME)
+            val alreadyEncrypted = secureStore.get(LEGACY_PROVIDER_KEY_NAME)
             if (alreadyEncrypted.isNullOrBlank()) {
-                secureStore.put(API_KEY_NAME, legacyKey)
+                secureStore.put(LEGACY_PROVIDER_KEY_NAME, legacyKey)
             }
 
             val removed = preferences.edit().remove("api_key").commit()
@@ -476,6 +630,16 @@ class MainActivity : Activity() {
                 44
             )
         )
+        chatsButton = Button(this).apply {
+            text = "Чаты"
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            background = rounded(Color.rgb(29, 42, 59), 16)
+            setOnClickListener { showChatHistory() }
+        }
+        header.addView(chatsButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, 44
+        ).apply { rightMargin = 7 })
         root.addView(header)
 
         status = TextView(this).apply {
@@ -512,6 +676,23 @@ class MainActivity : Activity() {
             setPadding(18, 8, 18, 8)
             background = rounded(Color.rgb(29, 33, 43), 22)
         }
+        attachButton = Button(this).apply {
+            text = "Файл"
+            textSize = 10f
+            setTextColor(Color.rgb(180, 214, 231))
+            background = rounded(Color.rgb(26, 47, 66), 15)
+            setOnClickListener { openDocumentPicker() }
+        }
+        inputRow.addView(attachButton, LinearLayout.LayoutParams(54, 54).apply { rightMargin = 5 })
+
+        voiceButton = Button(this).apply {
+            text = "Голос"
+            textSize = 10f
+            setTextColor(Color.rgb(176, 230, 209))
+            background = rounded(Color.rgb(25, 55, 48), 15)
+            setOnClickListener { startVoiceInput() }
+        }
+        inputRow.addView(voiceButton, LinearLayout.LayoutParams(57, 54).apply { rightMargin = 5 })
         inputRow.addView(input, LinearLayout.LayoutParams(0, 58, 1f))
 
         sendButton = Button(this).apply {
@@ -543,7 +724,7 @@ class MainActivity : Activity() {
 
     private fun restoreConversation() {
         try {
-            val saved = conversationMemory.load()
+            val saved = conversationMemory.load(activeChatId)
             saved.forEach { addMessage(it.role, it.content) }
 
             if (saved.isEmpty()) {
@@ -572,7 +753,7 @@ class MainActivity : Activity() {
         if (prompt.isEmpty()) return
 
         try {
-            conversationMemory.append(ChatMessage("user", prompt))
+            conversationMemory.append(activeChatId, ChatMessage("user", prompt))
             addMessage("user", prompt)
             input.text.clear()
         } catch (error: Exception) {
@@ -581,8 +762,8 @@ class MainActivity : Activity() {
             return
         }
 
-        val endpoint = preferences.getString("endpoint", "").orEmpty().trim()
-        val model = preferences.getString("model", "").orEmpty().trim()
+        val endpoint = preferences.getString("endpoint", DEFAULT_JARVIS_ENDPOINT).orEmpty().trim()
+        val model = preferences.getString("model", DEFAULT_JARVIS_MODEL).orEmpty().trim()
         val apiKey = try {
             secureStore.get(API_KEY_NAME).orEmpty()
         } catch (error: Exception) {
@@ -593,11 +774,10 @@ class MainActivity : Activity() {
 
         if (endpoint.isBlank() || model.isBlank() || apiKey.isBlank()) {
             status.text = "Модель не подключена"
-            addMessage(
-                "assistant",
-                "Сообщение сохранено. Настрой HTTPS endpoint, название модели и API-ключ, " +
-                    "затем отправь следующий запрос. Я не буду выдавать отсутствие модели за собственный ответ."
-            )
+            val notice = "Сообщение сохранено. В настройках указан сервер Jarvis. Введи личный код доступа к сайту, " +
+                "а не API-ключ стороннего провайдера. Если модель на сервере ещё не подключена, Jarvis честно сообщит об этом."
+            conversationMemory.append(activeChatId, ChatMessage("assistant", notice))
+            addMessage("assistant", notice)
             return
         }
 
@@ -608,7 +788,7 @@ class MainActivity : Activity() {
         executor.execute {
             val result = try {
                 OpenAiCompatibleEngine(endpoint, apiKey, model)
-                    .respond(conversationMemory.load())
+                    .respond(conversationMemory.load(activeChatId))
             } catch (error: Exception) {
                 EngineResult.Failure(error.message ?: "Не удалось загрузить историю диалога.")
             }
@@ -617,9 +797,13 @@ class MainActivity : Activity() {
                 when (result) {
                     is EngineResult.Success -> {
                         try {
-                            conversationMemory.append(ChatMessage("assistant", result.text))
+                            conversationMemory.append(activeChatId, ChatMessage("assistant", result.text))
                             addMessage("assistant", result.text)
-                            status.text = "Готов • история сохранена"
+                            status.text = "Готов • диалог сохранён"
+                            if (speakNextResponse) {
+                                textToSpeech?.speak(result.text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
+                                speakNextResponse = false
+                            }
                         } catch (error: Exception) {
                             addMessage(
                                 "assistant",
@@ -631,8 +815,14 @@ class MainActivity : Activity() {
                     }
 
                     is EngineResult.Failure -> {
-                        addMessage("assistant", "Не удалось получить ответ: ${result.message}")
+                        val failureText = "Не удалось получить ответ: ${result.message}"
+                        try { conversationMemory.append(activeChatId, ChatMessage("assistant", failureText)) } catch (_: Exception) {}
+                        addMessage("assistant", failureText)
                         status.text = "Ошибка запроса"
+                        if (speakNextResponse) {
+                            textToSpeech?.speak(result.message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-error")
+                            speakNextResponse = false
+                        }
                     }
                 }
 
@@ -650,17 +840,17 @@ class MainActivity : Activity() {
         }
 
         val endpointInput = EditText(this).apply {
-            hint = "HTTPS endpoint, например https://server/v1/chat/completions"
+            hint = "Адрес сервера Jarvis"
             setSingleLine(true)
-            setText(preferences.getString("endpoint", ""))
+            setText(preferences.getString("endpoint", DEFAULT_JARVIS_ENDPOINT))
         }
         val modelInput = EditText(this).apply {
             hint = "Идентификатор модели"
             setSingleLine(true)
-            setText(preferences.getString("model", ""))
+            setText(preferences.getString("model", DEFAULT_JARVIS_MODEL))
         }
         val keyInput = EditText(this).apply {
-            hint = "API-ключ (пусто — оставить сохранённый)"
+            hint = "Личный код доступа Jarvis (не ключ модели)"
             setSingleLine(true)
             inputType = 0x00000081
         }
@@ -672,8 +862,8 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle("Подключение модели")
             .setMessage(
-                "Ключ сохраняется отдельно в зашифрованном хранилище Android Keystore. " +
-                    "Не вставляй ключ в адрес сервера."
+                "Здесь нужен личный код доступа к сайту Jarvis. API-ключ ИИ-провайдера хранится только на сервере. " +
+                    "Код на телефоне сохраняется в Android Keystore."
             )
             .setView(form)
             .setPositiveButton("Сохранить", null)
@@ -690,9 +880,10 @@ class MainActivity : Activity() {
                 try {
                     OpenAiCompatibleEngine.validateEndpoint(endpoint)
                     require(model.isNotBlank()) { "Укажи идентификатор модели." }
-                    if (newKey.isNotBlank()) {
-                        secureStore.put(API_KEY_NAME, newKey)
+                    require(newKey.isNotBlank() || !secureStore.get(API_KEY_NAME).isNullOrBlank()) {
+                        "Введи личный код доступа Jarvis. Это не API-ключ модели."
                     }
+                    if (newKey.isNotBlank()) secureStore.put(API_KEY_NAME, newKey)
 
                     preferences.edit()
                         .putString("endpoint", endpoint)
@@ -719,27 +910,173 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun confirmNewChat() {
-        if (requestInProgress) return
+    private fun showChatHistory() {
+        val chats = conversationMemory.listChats()
+        if (chats.isEmpty()) {
+            status.text = "История пока пуста"
+            return
+        }
+        val labels = chats.map { chat ->
+            val date = java.text.SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+                .format(java.util.Date(chat.updatedAt))
+            "${chat.title}  ·  $date"
+        }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Начать новый диалог?")
-            .setMessage("Текущая зашифрованная история будет удалена с устройства.")
+            .setTitle("История диалогов")
+            .setItems(labels) { _, which ->
+                activeChatId = chats[which].id
+                preferences.edit().putString("active_chat_id", activeChatId).apply()
+                restoreConversation()
+                status.text = "Открыт диалог: ${chats[which].title}"
+            }
+            .setNeutralButton("Удалить текущий") { _, _ -> confirmDeleteCurrentChat() }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun confirmDeleteCurrentChat() {
+        AlertDialog.Builder(this)
+            .setTitle("Удалить текущий диалог?")
+            .setMessage("Этот диалог будет удалён с устройства. Остальные чаты останутся.")
             .setNegativeButton("Отмена", null)
-            .setPositiveButton("Очистить") { _, _ ->
+            .setPositiveButton("Удалить") { _, _ ->
                 try {
-                    conversationMemory.clear()
-                    messages.removeAllViews()
-                    addMessage(
-                        "assistant",
-                        "Новый диалог начат. Предыдущая история удалена из локального хранилища."
-                    )
-                    status.text = "Новый диалог"
+                    conversationMemory.deleteChat(activeChatId)
+                    activeChatId = conversationMemory.listChats().firstOrNull()?.id
+                        ?: conversationMemory.createChat()
+                    preferences.edit().putString("active_chat_id", activeChatId).apply()
+                    restoreConversation()
+                    status.text = "Диалог удалён"
                 } catch (error: Exception) {
-                    status.text = "Не удалось очистить историю"
-                    addMessage("assistant", error.message ?: "Ошибка очистки.")
+                    status.text = "Не удалось удалить диалог"
+                    addMessage("assistant", error.message ?: "Ошибка удаления истории.")
                 }
             }
             .show()
+    }
+
+    private fun confirmNewChat() {
+        if (requestInProgress) return
+        AlertDialog.Builder(this)
+            .setTitle("Создать новый диалог?")
+            .setMessage("Текущая переписка останется в истории и её можно будет открыть позже.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Создать") { _, _ ->
+                try {
+                    activeChatId = conversationMemory.createChat()
+                    preferences.edit().putString("active_chat_id", activeChatId).apply()
+                    messages.removeAllViews()
+                    addMessage("assistant", "Новый диалог начат. Предыдущие чаты сохранены в истории.")
+                    status.text = "Новый диалог"
+                } catch (error: Exception) {
+                    status.text = "Не удалось создать диалог"
+                    addMessage("assistant", error.message ?: "Ошибка создания диалога.")
+                }
+            }
+            .show()
+    }
+
+    private fun openDocumentPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            startActivityForResult(intent, REQUEST_DOCUMENT)
+        } catch (_: Exception) {
+            status.text = "Не удалось открыть выбор файлов"
+        }
+    }
+
+    private fun startVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Говори с Jarvis")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_VOICE)
+        } catch (_: Exception) {
+            status.text = "Голосовой ввод недоступен на этом устройстве"
+        }
+    }
+
+    private fun readLimited(uri: android.net.Uri, maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        contentResolver.openInputStream(uri).use { inputStream ->
+            requireNotNull(inputStream) { "Не удалось открыть файл." }
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = inputStream.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= maxBytes) { "Файл больше 500 КБ. Добавь меньший текстовый файл." }
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray()
+    }
+
+    private fun displayName(uri: android.net.Uri): String {
+        var result = "document.txt"
+        val cursor: Cursor? = contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) result = it.getString(index) ?: result
+            }
+        }
+        return result
+    }
+
+    @Deprecated("Retained for API 26 compatibility with the system document and speech pickers.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+
+        when (requestCode) {
+            REQUEST_DOCUMENT -> {
+                val uri = data.data ?: return
+                try {
+                    val name = displayName(uri)
+                    val mime = contentResolver.getType(uri).orEmpty()
+                    require(mime.startsWith("text/") ||
+                        mime in setOf("application/json", "application/xml", "application/javascript")) {
+                        "Пока поддерживаются текстовые файлы, JSON и XML. Для PDF/DOCX нужен отдельный обработчик."
+                    }
+                    val content = String(readLimited(uri, MAX_ATTACHMENT_BYTES), StandardCharsets.UTF_8)
+                    require(!content.contains('\u0000')) { "Файл не является обычным текстом." }
+                    input.setText("Проанализируй прикреплённый файл: $name\n\n$content")
+                    input.setSelection(input.text.length)
+                    status.text = "Файл добавлен: $name"
+                } catch (error: Exception) {
+                    status.text = error.message ?: "Не удалось прочитать файл."
+                }
+            }
+            REQUEST_VOICE -> {
+                val spoken = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (spoken.isNotBlank()) {
+                    input.setText(spoken)
+                    input.setSelection(input.text.length)
+                    speakNextResponse = true
+                    sendMessage()
+                } else {
+                    status.text = "Не удалось распознать речь"
+                }
+            }
+        }
     }
 
     private fun addMessage(role: String, text: String) {
@@ -772,6 +1109,9 @@ class MainActivity : Activity() {
     private fun setControlsEnabled(enabled: Boolean) {
         input.isEnabled = enabled
         sendButton.isEnabled = enabled
+        attachButton.isEnabled = enabled
+        voiceButton.isEnabled = enabled
+        chatsButton.isEnabled = enabled
         settingsButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
         sendButton.alpha = if (enabled) 1f else 0.55f
@@ -793,10 +1133,18 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         executor.shutdownNow()
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
         super.onDestroy()
     }
 
     private companion object {
-        const val API_KEY_NAME = "provider.api_key.v1"
+        const val API_KEY_NAME = "jarvis.access_code.v1"
+        const val LEGACY_PROVIDER_KEY_NAME = "provider.api_key.v1"
+        const val DEFAULT_JARVIS_ENDPOINT = "https://jarvis-web-uc99.onrender.com/api/chat"
+        const val DEFAULT_JARVIS_MODEL = "jarvis"
+        const val REQUEST_DOCUMENT = 7101
+        const val REQUEST_VOICE = 7102
+        const val MAX_ATTACHMENT_BYTES = 500 * 1024
     }
 }
