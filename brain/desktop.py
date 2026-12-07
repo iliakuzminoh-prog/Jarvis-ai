@@ -2960,7 +2960,7 @@ class JarvisDesktop:
             self.input.configure(state="normal")
             self.input.focus_set()
 
-def close(self) -> None:
+    def close(self) -> None:
         if self.closing:
             return
         self.closing = True
