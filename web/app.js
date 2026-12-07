@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { files: [], history: [], busy: false };
+  const state = { files: [], history: [], busy: false, installPrompt: null };
   const KEYS = { accessKey: "jarvis.web.accessKey", memory: "jarvis.web.memory" };
   const escapeText = (value) => String(value).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -11,6 +11,14 @@
     document.querySelectorAll(".nav").forEach(b => b.classList.toggle("active", b.dataset.panel === name));
     $("pageTitle").textContent = ({chat:"Ассистент",memory:"Память",tools:"Инструменты",settings:"Настройки"})[name];
     $("sidebar").classList.remove("open");
+  }
+
+  function toast(message) {
+    const element = $("installToast");
+    element.textContent = message;
+    element.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { element.hidden = true; }, 6500);
   }
 
   function addMessage(role, content) {
@@ -88,11 +96,7 @@
       const headers = { "Content-Type": "application/json" };
       const key = sessionStorage.getItem(KEYS.accessKey) || "";
       if (key) headers.Authorization = "Bearer " + key;
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ messages })
-      });
+      const response = await fetch("/api/chat", { method: "POST", headers, body: JSON.stringify({ messages }) });
       const data = await response.json().catch(() => ({ error: "Сервер вернул некорректный ответ." }));
       if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));
       const content = data.choices?.[0]?.message?.content || data.reply;
@@ -100,14 +104,13 @@
       answer.textContent = content;
       state.history.push({ role: "user", content: text }, { role: "assistant", content });
       state.history = state.history.slice(-20);
-      if ("speechSynthesis" in window && $("voiceButton").dataset.speak === "true") {
-        speechSynthesis.speak(new SpeechSynthesisUtterance(content));
-      }
+      if ("speechSynthesis" in window && $("voiceButton").dataset.speak === "true") speechSynthesis.speak(new SpeechSynthesisUtterance(content));
     } catch (error) {
       answer.textContent = "Не удалось получить ответ: " + error.message + "\n\nПроверь ключ доступа и подключение ИИ-сервера. Jarvis не будет подменять ответ модели выдуманным текстом.";
     } finally {
       state.files = [];
       $("attachmentList").innerHTML = "";
+      $("fileInput").value = "";
       $("prompt").value = "";
       $("sendButton").disabled = false;
       state.busy = false;
@@ -115,15 +118,41 @@
     }
   }
 
-  $("chatForm").addEventListener("submit", event => {
+  function installInstructions() {
+    const ua = navigator.userAgent;
+    if (/iPhone|iPad|iPod/i.test(ua)) return "На iPhone: открой меню «Поделиться» в Safari и выбери «На экран Домой».";
+    if (/Android/i.test(ua)) return "На Android: открой меню браузера ⋮ и выбери «Установить приложение» или «Добавить на главный экран».";
+    return "На компьютере открой меню Chrome или Edge и выбери «Установить Jarvis» / «Установить это приложение». После установки Jarvis появится среди приложений.";
+  }
+
+  window.addEventListener("beforeinstallprompt", event => {
     event.preventDefault();
-    sendMessage($("prompt").value);
+    state.installPrompt = event;
+    $("installButton").classList.add("install-ready");
+    $("installButton").setAttribute("aria-label", "Установить Jarvis как приложение");
   });
-  $("prompt").addEventListener("keydown", event => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      $("chatForm").requestSubmit();
+
+  window.addEventListener("appinstalled", () => {
+    state.installPrompt = null;
+    $("installButton").textContent = "✓ Установлено";
+    $("installButton").disabled = true;
+    toast("Jarvis установлен как приложение.");
+  });
+
+  $("installButton").addEventListener("click", async () => {
+    if (state.installPrompt) {
+      state.installPrompt.prompt();
+      const result = await state.installPrompt.userChoice;
+      if (result?.outcome === "accepted") toast("Установка Jarvis запущена.");
+      state.installPrompt = null;
+      return;
     }
+    toast(installInstructions());
+  });
+
+  $("chatForm").addEventListener("submit", event => { event.preventDefault(); sendMessage($("prompt").value); });
+  $("prompt").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); $("chatForm").requestSubmit(); }
   });
   $("prompt").addEventListener("input", () => {
     const element = $("prompt");
@@ -140,37 +169,20 @@
   $("settingsShortcut").addEventListener("click", () => showView("settings"));
   $("menuToggle").addEventListener("click", () => $("sidebar").classList.toggle("open"));
   document.querySelectorAll("[data-prompt]").forEach(button => button.addEventListener("click", () => {
-    $("prompt").value = button.dataset.prompt;
-    showView("chat");
-    $("prompt").focus();
+    $("prompt").value = button.dataset.prompt; showView("chat"); $("prompt").focus();
   }));
   $("attachButton").addEventListener("click", () => $("fileInput").click());
   $("fileInput").addEventListener("change", event => readFiles(event.target.files));
   $("saveSettings").addEventListener("click", saveSettings);
-  $("testConnection").addEventListener("click", async () => {
-    saveSettings();
-    await checkHealth();
-    $("settingsStatus").textContent = $("connectionLabel").textContent;
-  });
+  $("testConnection").addEventListener("click", async () => { saveSettings(); await checkHealth(); $("settingsStatus").textContent = $("connectionLabel").textContent; });
   $("checkHealth").addEventListener("click", checkHealth);
-  $("saveMemory").addEventListener("click", () => {
-    localStorage.setItem(KEYS.memory, $("memoryText").value);
-    $("memoryStatus").textContent = "Память сохранена локально.";
-  });
-  $("clearMemory").addEventListener("click", () => {
-    $("memoryText").value = "";
-    localStorage.removeItem(KEYS.memory);
-    $("memoryStatus").textContent = "Локальная память очищена.";
-  });
+  $("saveMemory").addEventListener("click", () => { localStorage.setItem(KEYS.memory, $("memoryText").value); $("memoryStatus").textContent = "Память сохранена локально."; });
+  $("clearMemory").addEventListener("click", () => { $("memoryText").value = ""; localStorage.removeItem(KEYS.memory); $("memoryStatus").textContent = "Локальная память очищена."; });
   $("voiceButton").addEventListener("click", () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      addMessage("assistant", "Распознавание речи не поддерживается этим браузером.");
-      return;
-    }
+    if (!SpeechRecognition) { addMessage("assistant", "Распознавание речи не поддерживается этим браузером."); return; }
     const recognition = new SpeechRecognition();
-    recognition.lang = "ru-RU";
-    recognition.interimResults = false;
+    recognition.lang = "ru-RU"; recognition.interimResults = false;
     recognition.onresult = event => { $("prompt").value = event.results[0][0].transcript; };
     recognition.onerror = () => addMessage("assistant", "Не удалось распознать речь.");
     recognition.start();
@@ -181,6 +193,11 @@
     addMessage("assistant", "Озвучивание ответов: " + ($("voiceButton").dataset.speak === "true" ? "включено" : "выключено"));
   });
 
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {
+      toast("Офлайн-режим пока недоступен в этом браузере.");
+    }));
+  }
   loadSettings();
   checkHealth();
 })();

@@ -1,1 +1,15 @@
-{"name":"Jarvis AI","short_name":"Jarvis","start_url":"/","display":"standalone","background_color":"#080d18","theme_color":"#080d18","description":"Персональный ИИ-помощник Jarvis","icons":[]}
+{
+  "id": "/",
+  "name": "Jarvis AI",
+  "short_name": "Jarvis",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080d18",
+  "theme_color": "#080d18",
+  "description": "Персональный ИИ-помощник Jarvis",
+  "icons": [
+    {"src":"/icons/jarvis.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}
+  ]
+}
