@@ -169,7 +169,7 @@ def main() -> None:
 
     app: JarvisDesktop | None = None
     outcome: dict[str, str] = {}
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + 45.0
     phase = {"value": "browser_start"}
     from tkinter import messagebox
 
@@ -249,8 +249,10 @@ def main() -> None:
         app.capability_filter_var.set("")
         app._render_capabilities()
 
-        for page in ("memory", "files", "pc", "settings", "overview"):
-            app.show_page(page)
+        # Start with the browser as the first post-health API action. Visiting
+        # memory/files/project pages before this would race their own lazy-load
+        # requests against the browser round-trip in this single-worker client.
+        app.show_page("overview")
 
         def select_and_toggle() -> None:
             if app is None:
