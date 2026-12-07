@@ -117,3 +117,11 @@ and the loopback API response.
 Next engineering gate: add language-specific build adapters one at a time,
 beginning with real sample projects and CI environments, then persist structured
 diagnostics and add bounded test-failure repair with diff review and rollback.
+
+
+## Android multi-module project-root handling
+
+Gradle project-root discovery treats a root-level settings file as the owner of
+nested module build files. A multi-module Android project is reported as one
+project root with its settings and module manifests, rather than duplicated
+entries for the root and each module. Regression coverage asserts this shape.

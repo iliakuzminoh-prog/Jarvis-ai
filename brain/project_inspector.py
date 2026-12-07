@@ -260,7 +260,9 @@ class ProjectInspector:
             root = marker_path.parent.as_posix()
             matching = [
                 candidate for candidate in gradle_roots
-                if root == candidate or root.startswith(candidate.rstrip("/") + "/")
+                if candidate in {"", "."}
+                or root == candidate
+                or root.startswith(candidate.rstrip("/") + "/")
             ]
             if matching:
                 root = max(matching, key=len)

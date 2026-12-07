@@ -55,6 +55,14 @@ def test_inspector_detects_python_node_dotnet_android_and_manifest_metadata(
 
     languages = {item["language"] for item in result["projects"]}
     assert {"python", "Node.js", ".NET", "Android / Gradle"} <= languages
+    android_projects = [
+        item for item in result["projects"] if item["language"] == "Android / Gradle"
+    ]
+    assert len(android_projects) == 1
+    assert android_projects[0]["root"] == "."
+    assert set(android_projects[0]["markers"]) >= {
+        "settings.gradle.kts", "app/build.gradle.kts"
+    }
     python_project = next(item for item in result["projects"] if item["language"] == "python")
     assert python_project["details"]["package_name"] == "jarvis-sample"
     assert python_project["details"]["declared_dependencies"] == 2
