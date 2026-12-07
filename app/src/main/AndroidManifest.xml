@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:theme="@style/AppTheme" android:label="Jarvis" android:allowBackup="false" android:supportsRtl="true">
         <activity android:name=".BrowserActivity" android:exported="false" />
+        <activity android:name=".WorkspaceActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
