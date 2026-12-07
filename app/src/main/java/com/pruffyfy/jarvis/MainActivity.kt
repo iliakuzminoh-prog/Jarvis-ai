@@ -1309,7 +1309,7 @@ class BrowserActivity : Activity() {
         return try {
             val uri = URI(value.trim())
             val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
-            val isIpLiteral = host.matches(Regex("""\\d{1,3}(\\.\\d{1,3}){3}""")) ||
+            val isIpLiteral = host.matches(Regex("""[0-9]{1,3}([.][0-9]{1,3}){3}""")) ||
                 host.contains(':')
             val isLocalName = host == "localhost" ||
                 host.endsWith(".localhost") ||
