@@ -890,13 +890,17 @@ def openapi_document() -> dict[str, Any]:
                     "summary": "Read-only project structure, manifest, and installed toolchain inspection",
                     "requestBody": {
                         "required": True,
-                        "content": {"application/json": {"schema": {
-                            "type": "object",
-                            "properties": {
-                                "relative_dir": {"type": "string", "maxLength": 512, "default": ""},
-                                "probe_toolchains": {"type": "boolean", "default": True},
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "relative_dir": {"type": "string", "maxLength": 512, "default": ""},
+                                        "probe_toolchains": {"type": "boolean", "default": True},
+                                    },
+                                },
                             },
-                        }}}},
+                        },
                     },
                     "responses": {
                         "200": {"description": "Detected project types, manifest metadata, toolchains and available checks"},
