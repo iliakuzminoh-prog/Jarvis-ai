@@ -62,7 +62,7 @@ def test_inspector_detects_python_node_dotnet_android_and_manifest_metadata(
     assert dotnet_project["details"]["targetFramework"] == "net8.0"
     assert dotnet_project["details"]["dotnet_sdk_pin"] == "8.0.404"
     assert result["executed_project_code"] is False
-    assert result["toolchains"] == []
+    assert [item["tool"] for item in result["toolchains"]] == ["python"]
 
 
 def test_inspector_rejects_path_traversal_and_symlink_directories(tmp_path: Path) -> None:
