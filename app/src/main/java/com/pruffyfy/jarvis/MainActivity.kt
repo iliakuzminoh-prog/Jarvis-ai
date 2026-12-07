@@ -1308,8 +1308,17 @@ class BrowserActivity : Activity() {
     private fun isAllowedBrowserUrl(value: String): Boolean {
         return try {
             val uri = URI(value.trim())
+            val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+            val isIpLiteral = host.matches(Regex("""\\d{1,3}(\\.\\d{1,3}){3}""")) ||
+                host.contains(':')
+            val isLocalName = host == "localhost" ||
+                host.endsWith(".localhost") ||
+                host.endsWith(".local") ||
+                host.endsWith(".internal") ||
+                host.endsWith(".lan")
             uri.scheme.equals("https", ignoreCase = true) &&
-                !uri.host.isNullOrBlank() &&
+                !isIpLiteral &&
+                !isLocalName &&
                 uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443)
         } catch (_: Exception) {
@@ -1423,7 +1432,7 @@ class BrowserActivity : Activity() {
 
         val errors = payload.optJSONObject("provider_errors")
         val providerNames = (0 until providers.length())
-            .mapNotNull { providers.optString(it).takeIf(String::isNotBlank) }
+            .mapNotNull { index -> providers.optString(index).takeIf { value -> value.isNotBlank() } }
             .joinToString()
         status.text = buildString {
             append("Результатов: ")
