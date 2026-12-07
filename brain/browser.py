@@ -11,7 +11,6 @@ import ipaddress
 import json
 import re
 import socket
-import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import Message
@@ -137,6 +136,9 @@ def validate_public_https_url(
 class _ValidatedRedirectHandler(HTTPRedirectHandler):
     """Validate every redirect target before urllib follows it."""
 
+    max_redirections = MAX_REDIRECTS
+    max_repeats = 3
+
     def __init__(self, resolver: Callable[[str, int], set[str]]) -> None:
         super().__init__()
         self._resolver = resolver
@@ -200,7 +202,6 @@ class _VisibleTextParser(HTMLParser):
             if key in {
                 "article:published_time",
                 "date",
-                "datepublished",
                 "datepublished",
                 "pubdate",
                 "parsely-pub-date",
