@@ -1563,6 +1563,9 @@ class JarvisDesktop:
             lambda:self._run_workspace_check("python-compileall"),primary=True
         ).pack(side="left")
         self._action_button(
+            actions,"Анализ проекта",self._inspect_project
+        ).pack(side="left",padx=(8,0))
+        self._action_button(
             actions,"Запустить pytest",
             lambda:self._run_workspace_check("python-pytest")
         ).pack(side="left",padx=(8,0))
@@ -1657,6 +1660,18 @@ class JarvisDesktop:
             "/api/v1/coding/apply",
             {"session_id":self.coding_session_id,"confirmed":True},
             timeout=90.0,
+        )
+
+    def _inspect_project(self) -> None:
+        if not self.workspace_available:
+            self.pc_status_var.set("Рабочая папка недоступна в текущем API")
+            return
+        self.pc_status_var.set("Анализ структуры и инструментов разработки…")
+        self._submit_api_action(
+            "Инспекция проекта",
+            "/api/v1/workspace/inspect",
+            {"probe_toolchains": True},
+            timeout=60.0,
         )
 
     def _run_workspace_check(self, profile: str) -> None:
@@ -1864,6 +1879,54 @@ class JarvisDesktop:
             self.coding_status_var.set("Патч применён после подтверждения пользователя")
             self.coding_proposal=None
             self.coding_review_passed=False
+        elif action=="Инспекция проекта":
+            projects=data.get("projects",[])
+            tools=data.get("toolchains",[])
+            checks=data.get("checks",[])
+            lines=[
+                "ОТЧЁТ АНАЛИЗА ПРОЕКТА",
+                "Рабочая папка: "+str(data.get("workspace_root") or "."),
+                "Просмотрено файлов: "+str(data.get("scanned_files",0))+
+                    (" · сканирование ограничено" if data.get("truncated") else ""),
+                "Чувствительные файлы пропущены: "+str(data.get("omitted_sensitive_files",0)),
+                "Символические ссылки пропущены: "+str(data.get("skipped_symbolic_links",0)),
+                "",
+                "ОБНАРУЖЕННЫЕ ПРОЕКТЫ:",
+            ]
+            if projects:
+                for item in projects:
+                    details=item.get("details",{}) if isinstance(item.get("details"),dict) else {}
+                    lines.append("• "+str(item.get("language"))+" · "+str(item.get("root")))
+                    for key in ("package_name","targetFramework","targetFrameworks","assemblyName","dotnet_sdk_pin","python_build_backend"):
+                        if details.get(key):
+                            lines.append("  "+key+": "+str(details[key]))
+                    for warning in details.get("manifest_parse_warnings",[]):
+                        lines.append("  ПРЕДУПРЕЖДЕНИЕ: "+str(warning))
+            else:
+                lines.append("Тип проекта по известным манифестам не распознан.")
+            lines.extend(["","ИНСТРУМЕНТЫ РАЗРАБОТКИ:"])
+            for item in tools:
+                state="установлен" if item.get("available") else "не найден"
+                lines.append("• "+str(item.get("tool"))+": "+state+
+                    (" · "+str(item.get("version")) if item.get("version") else ""))
+            lines.extend(["","ВОЗМОЖНЫЕ ПРОВЕРКИ:"])
+            for item in checks:
+                if item.get("runner_supported"):
+                    state="доступна" if item.get("available") else "недоступна"
+                else:
+                    state="обнаружена, но запуск ещё не подключён" if item.get("available") else "нет нужного инструмента"
+                lines.append("• "+str(item.get("profile"))+": "+state)
+                lines.append("  "+str(item.get("purpose") or ""))
+            lines.extend(["","ГРАНИЦЫ ПРОВЕРКИ:"])
+            lines.extend("• "+str(item) for item in data.get("limitations",[]))
+            lines.append("")
+            lines.append("Код проекта при анализе не запускался.")
+            output="\n".join(lines)
+            self.pc_output.configure(state="normal")
+            self.pc_output.delete("1.0","end")
+            self.pc_output.insert("end",output[:24000])
+            self.pc_output.configure(state="disabled")
+            self.pc_status_var.set("Анализ завершён · "+str(len(projects))+" проект(ов) · "+str(len(tools))+" проверка(и) среды")
         elif action=="Проверка проекта":
             self.pc_status_var.set(
                 "ПРОЙДЕНО" if data.get("passed") else

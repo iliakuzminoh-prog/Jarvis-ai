@@ -96,3 +96,24 @@ structured build/test diagnostics, iterative failure repair and rollback tests;
 add a provider abstraction and measured hardware checks for local image/video
 models; then integrate reproducible EXE/APK build pipelines with signing kept
 under the user's control.
+
+
+## Project intake and environment inventory
+
+The project inspector is a read-only first pass for the Windows coding workspace.
+It identifies common Python, .NET, Android/Gradle, Node.js, Rust, Go, Maven and
+CMake project markers; reads bounded declarative manifests; omits common
+credential and signing-key filenames; and reports locally installed developer
+tools using fixed version commands. It never imports or runs the inspected
+project's scripts, Gradle plugins, build files or tests.
+
+The report deliberately separates project detection, toolchain availability,
+and runner implementation. A detected .NET or Android project does not mean
+Jarvis can build it yet. The workspace runner remains limited to explicit-
+confirmation Python compileall and pytest profiles. Tests cover manifest parsing,
+path traversal, links, sensitive-file omission, scan limits, fixed tool arguments,
+and the loopback API response.
+
+Next engineering gate: add language-specific build adapters one at a time,
+beginning with real sample projects and CI environments, then persist structured
+diagnostics and add bounded test-failure repair with diff review and rollback.
