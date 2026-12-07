@@ -299,7 +299,8 @@ class JarvisDesktop:
         self.overview_workspace_var = tk.StringVar(master=self.root, value="Проверяется…")
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self.root.after(80, self._poll_events)        self._probe_api()
+        self.root.after(80, self._poll_events)
+        self._probe_api()
 
     def _font(self, size: int, weight: str = "normal") -> tuple[str, int, str]:
         return ("Segoe UI", size, weight)
@@ -898,7 +899,8 @@ class JarvisDesktop:
         self.transcript.tag_configure(
             "meta", foreground=COLORS["subtle"], font=self._font(8),
             spacing1=7, spacing3=4,
-        )        self.transcript.tag_configure(
+        )
+        self.transcript.tag_configure(
             "source", foreground=COLORS["accent_bright"],
             font=self._font(8), lmargin1=18, lmargin2=18,
         )
@@ -1398,7 +1400,8 @@ class JarvisDesktop:
 
     def _refresh_memory(self) -> None:
         if not self.memory_available:
-            self.memory_status_var.set("Память недоступна: проверь настройки локального API")            return
+            self.memory_status_var.set("Память недоступна: проверь настройки локального API")
+            return
         self._submit_api_action("Загрузка памяти","/api/v1/memory/list",{"limit":500})
 
     def _save_memory(self) -> None:
@@ -1996,7 +1999,8 @@ class JarvisDesktop:
             self._refresh_custom_commands()
         elif action=="Проверка распознавания команды":
             candidates=data.get("candidates",[])
-            selected=data.get("selected_command")            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Кандидатов рассмотрено: "+str(len(candidates)),""]
+            selected=data.get("selected_command")
+            lines=["РЕЖИМ: "+str(data.get("selection_mode") or "неизвестен"),"Кандидатов рассмотрено: "+str(len(candidates)),""]
             if isinstance(selected,dict):
                 lines.extend(["ВЫБРАНА КОМАНДА: "+str(selected.get("name") or ""),str(selected.get("description") or ""),""])
                 self.command_status_var.set("Распознана команда: "+str(selected.get("name") or ""))
@@ -2634,7 +2638,8 @@ class JarvisDesktop:
 
     def show_page(self, key: str) -> None:
         if key not in self.pages:
-            raise ValueError("unknown desktop page: " + str(key))        self.current_page = key
+            raise ValueError("unknown desktop page: " + str(key))
+        self.current_page = key
         self.pages[key].tkraise()
         labels = {item[0]: item[1] for item in NAV_ITEMS}
         self.page_title_var.set(labels[key])
