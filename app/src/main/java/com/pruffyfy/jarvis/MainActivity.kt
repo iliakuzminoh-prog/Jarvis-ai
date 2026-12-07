@@ -1262,6 +1262,24 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        if (speechInputActive) {
+            try {
+                speechRecognizer?.cancel()
+            } catch (_: Exception) {
+                // Ignore teardown races with the Android recognition service.
+            }
+            speechInputActive = false
+            if (::voiceButton.isInitialized) voiceButton.text = "🎙"
+        }
+        try {
+            textToSpeech?.stop()
+        } catch (_: Exception) {
+            // Ignore TTS shutdown races.
+        }
+        super.onPause()
+    }
+
     override fun onDestroy() {
         speechInputActive = false
         try {
