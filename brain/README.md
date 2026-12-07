@@ -42,6 +42,7 @@ Useful local endpoints:
 - POST /api/v1/library/add, /import, /list, /search, /get, /delete
 - POST /api/v1/workspace/list, /read, /preview-write, /write, /check, /inspect
 - POST /api/v1/capabilities/list
+- POST /api/v1/browser/search, /open
 - POST /api/v1/coding/plan, /propose, /review, /apply
 
 A document import or memory write is not a training operation. The services are
@@ -410,3 +411,20 @@ confirmation boundary. The registry currently contains 34 implemented
 route/tool capabilities. Missing services are marked unavailable with a reason;
 ideas that exist only in the roadmap are not counted. The Windows desktop has a
 searchable Capabilities page backed by this endpoint.
+
+
+## Shared browser API
+
+Both clients use the same local Jarvis API:
+
+```powershell
+python -m brain.server --checkpoint PATH --tokenizer PATH --device auto --enable-web-research
+```
+
+The built-in search providers are Russian and English Wikipedia. To add general search, configure a SearXNG instance with JSON output enabled and provide `--searxng-url https://your-search-host` (or `JARVIS_SEARXNG_URL`). Do not assume that any random public SearXNG instance is reliable or safe to send queries to.
+
+`POST /api/v1/browser/search` accepts `query` and optional `limit` (1–10). Results keep provider, title, source URL, snippet, publication date, revision date and attribution/rights metadata.
+
+`POST /api/v1/browser/open` accepts a `url`. The reader is server-side and read-only: it supports HTML, XHTML, plain text and JSON, validates HTTPS and resolved public IP addresses, checks redirects, rejects local/private targets, caps input to 2 MB, and returns at most 36,000 extracted characters. It does not execute page scripts, download files or index content into model-training data.
+
+The Windows Browser page uses these routes for search and extracted text, and can hand a valid HTTPS URL to the default Windows browser. Android uses the same search route and has its own WebView activity for rendering a complete website; the WebView does not expose a JavaScript bridge, cannot access local files/content providers, rejects mixed content and TLS certificate errors, and blocks downloads. The browser is not a full Chromium fork. Broader search still depends on the configured provider, and search results must be checked against the original pages.
