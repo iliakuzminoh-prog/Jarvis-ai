@@ -1,0 +1,123 @@
+# Jarvis Brain
+
+This folder contains Jarvis's own trainable language-model stack. At inference time, the local server loads Jarvis checkpoint weights and generates tokens with them. The OpenAI-shaped HTTP payload is only a transport contract for the Android app; it does not call ChatGPT, Gemini, or another hosted chat model.
+
+## Implemented components
+
+- Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, SwiGLU, tied embeddings and causal attention.
+- SentencePiece BPE tokenizer with byte fallback and explicit chat markers.
+- JSONL corpus curation with source/license metadata, an explicit approval gate, deduplication, deterministic train/validation partitions and streaming tokenization.
+- Offline synthetic instruction generation: a teacher proposes examples, a separately selected judge checks factual support, and provenance/evidence quotes are retained.
+- Next-token pretraining with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, deterministic validation windows, early stopping, metrics and resumable best/latest checkpoints.
+- Local HTTP inference endpoint backed by a Jarvis checkpoint.
+- Fixed benchmark runner that records Jarvis answers and can optionally use a separate offline judge.
+- Integration tests including a complete miniature corpus → tokenizer → training → checkpoint → inference → resume cycle.
+
+## Important: source code is not trained intelligence
+
+The model starts with random weights. It is not currently a knowledgeable assistant, and the code alone does not produce ChatGPT-level quality. The miniature CPU training test validates program wiring only; it is not evidence of answer quality.
+
+The default model configuration is a small approximately 27.7-million-parameter starting point. It exists for architecture experiments and pipeline checks, not as the final target. Useful language ability requires a substantial, diverse, legally usable training corpus and extensive accelerator compute. For scale, a 2026 research report describes a 350M-parameter model trained on roughly 199B tokens using 16 H100 GPUs for about 54 hours. That is not achievable on the phone or a low-end PC: https://arxiv.org/abs/2609.37891.
+
+A responsible progression is: validate software using tiny fixtures; curate a licensed Russian/English corpus; maintain a fixed held-out benchmark; run reproducible experiments; increase model size only when compute, data and measured results justify it. Browser actions, speech, image generation/understanding and Android controls should be separate tool modules with explicit permission boundaries, not falsely represented as language-model weights.
+
+## Data format and rights
+
+Input is JSON Lines. Every accepted training record must contain:
+
+- source: precise origin or source identifier;
+- license: actual license or rights basis;
+- approved: true only after review;
+- either text, or both prompt and answer.
+
+Example schema (placeholder content):
+
+    {"source":"project-owned-example","license":"CC0-1.0","approved":true,"prompt":"Example question?","answer":"Example answer."}
+
+Do not train on private, confidential or unlicensed content. Preserve source files and rights metadata. An approved flag is only a technical gate; it does not independently prove legality, truth or quality. Automated teacher/judge models can share blind spots, so review samples and retain an independently curated fixed benchmark. Avoid recursively training on unchecked model output.
+
+## Environment setup
+
+Python 3.11 is recommended. Install CPU or CUDA-matched PyTorch using the official PyTorch installation selector first, then install project dependencies:
+
+    python -m venv .venv
+    # PowerShell:
+    .venv\Scripts\Activate.ps1
+    # Linux/macOS:
+    source .venv/bin/activate
+    python -m pip install --upgrade pip
+    python -m pip install -r requirements.txt
+    python -m pip install pytest
+
+CPU mode supports small experiments and CI tests, not large pretraining. The trainer selects CUDA when PyTorch can see a CUDA device.
+
+## 1. Prepare teacher-generated candidate examples
+
+Create a seed JSONL with approved source passages. Each seed must include text, source, license, and optionally source_id; the generator requires a passage of at least 500 characters.
+
+PowerShell:
+
+    $env:GEMINI_API_KEY = "YOUR_KEY"
+    python -m brain.synthetic --seeds datasets/seeds.jsonl --output datasets/generated/teacher-examples.jsonl --teacher-model MODEL_ID --judge-model A_DIFFERENT_MODEL_ID --examples-per-seed 6
+
+The teacher creates candidate question/answer pairs and a short exact evidence quote. A separate judge reviews support. Records that fail are written with approved=false, so the corpus preparation gate rejects them. The judge is not infallible; human review is still required. Gemini is used only in this offline data-preparation tool, never in the Jarvis inference server. The REST adapter uses Google's generateContent API and reads the key from the process environment: https://ai.google.dev/api/generate-content.
+
+## 2. Import a reviewed assistant-dialogue dataset (optional)
+
+OASST1 is a public Apache-2.0 dataset with 161,443 messages in 35 languages, including Russian and English. Its dataset card lists 9,089 Russian messages. It is useful for a small supervised-dialogue fine-tuning stage, not as the broad next-token pretraining corpus for a general language model. The Hugging Face card documents the schema, splits, languages and license: https://huggingface.co/datasets/OpenAssistant/oasst1.
+
+Install the optional importer dependency:
+
+    python -m pip install "datasets>=3.0,<5.0"
+
+Import only reviewed human-authored direct prompter-to-assistant pairs from the pinned OASST1 train split:
+
+    python -m brain.import_oasst1 --output datasets/generated/oasst1-ru-en.jsonl --languages ru en
+
+The importer excludes deleted, unreviewed, synthetic, language-mismatched and safety/quality-flagged messages. It retains source IDs, language, review metadata and Apache-2.0 provenance. It refuses to overwrite an existing export unless --overwrite is explicitly supplied. The OASST1 validation split is not imported; Jarvis creates its own held-out validation partition from the selected training sources.
+
+This dataset is small and dates from 2023. It cannot provide billions of tokens or current encyclopedic knowledge. It should be mixed with a much larger, separately rights-reviewed pretraining corpus and evaluated independently.
+
+## 2. Curate, tokenize and split
+
+    python -m brain.prepare --data datasets/generated/teacher-examples.jsonl --output datasets/processed --vocab-size 8000 --validation-percent 5
+
+The command writes train.txt, validation.txt, a SentencePiece tokenizer, token streams and manifests. The validation partition is separate and sampled deterministically.
+
+## 3. Train Jarvis weights
+
+    python -m brain.train --train-tokens datasets/processed/train.bin --validation-tokens datasets/processed/validation.bin --tokenizer datasets/processed/tokenizer.model --output runs/jarvis-experiment-01 --steps 1000 --sequence-length 1024 --d-model 512 --layers 8 --heads 8 --kv-heads 4 --batch-size 2 --gradient-accumulation 8
+
+Outputs:
+- jarvis-best.pt: best held-out validation checkpoint;
+- jarvis-last.pt: latest checkpoint saved at an evaluation boundary;
+- metrics.jsonl: training and validation losses;
+- training_summary.json: device, steps and checkpoint metadata.
+
+A fresh run refuses to overwrite an existing output directory containing run artifacts. Resume explicitly with --resume runs/jarvis-experiment-01/jarvis-last.pt and increase --steps. Checkpoint presence is not proof of quality; use the benchmark and inspect metrics.
+
+## 4. Evaluate
+
+Create a benchmark JSONL with id, question, reference_answer, source, license, approved, and optionally category:
+
+    {"id":"science-001","question":"Example question?","reference_answer":"Reference answer.","source":"project-owned-benchmark","license":"CC0-1.0","approved":true,"category":"science"}
+
+Run Jarvis-generated predictions:
+
+    python -m brain.evaluate --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --benchmark datasets/benchmark.jsonl --output runs/jarvis-experiment-01/benchmark-predictions.jsonl
+
+For offline grading only, set GEMINI_API_KEY and pass --judge-model MODEL_ID. The benchmark should remain fixed between checkpoints.
+
+## 5. Run the Jarvis-owned inference server
+
+Local-only:
+
+    python -m brain.server --checkpoint runs/jarvis-experiment-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --host 127.0.0.1 --port 8765
+
+GET /health reports runtime status; POST /v1/chat/completions generates from the loaded Jarvis weights.
+
+For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
+
+## Quality gates
+
+Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
