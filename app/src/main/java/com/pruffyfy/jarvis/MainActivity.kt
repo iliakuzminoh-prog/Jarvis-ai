@@ -1587,7 +1587,10 @@ class WorkspaceActivity : Activity() {
     private lateinit var projectPathInput: EditText
     private lateinit var projectOutput: TextView
     private lateinit var filePathInput: EditText
+    private lateinit var fileContentInput: EditText
     private lateinit var fileOutput: TextView
+    private lateinit var fileDiffOutput: TextView
+    private var pendingWorkspaceWrite: JSONObject? = null
     private lateinit var codingTaskInput: EditText
     private lateinit var codingOutput: TextView
     private lateinit var commandNameInput: EditText
@@ -2160,20 +2163,130 @@ class WorkspaceActivity : Activity() {
         }
 
         filePathInput = addInput(card, "Путь к файлу внутри рабочей папки")
-        fileOutput = addOutput(card, "Содержимое файла появится здесь.")
+        fileOutput = addOutput(card, "Файл ещё не загружен.")
+        fileContentInput = addInput(card, "Содержимое файла для просмотра/редактирования", multiline = true)
+        fileDiffOutput = addOutput(card, "Предпросмотр изменений появится здесь.")
         addAction(card, "Прочитать файл (без изменения)") {
             val relativePath = filePathInput.text.toString().trim()
             if (relativePath.isBlank()) {
                 status.text = "Укажи относительный путь к файлу."
                 return@addAction
             }
+            pendingWorkspaceWrite = null
             runApi(
                 "Чтение файла",
                 "/api/v1/workspace/read",
                 JSONObject().put("path", relativePath),
                 fileOutput
             ) { payload ->
-                fileOutput.text = payload.optString("content").take(18_000)
+                fileContentInput.setText(payload.optString("content"))
+                val hash = payload.optString("sha256")
+                fileOutput.text = "Файл загружен без изменений.\nSHA-256: " + hash
+                fileDiffOutput.text = "Внеси изменения и запусти предпросмотр."
+            }
+        }
+        addAction(card, "Предпросмотр изменений", primary = true) {
+            previewWorkspaceWrite()
+        }
+        addAction(card, "Подтвердить и записать файл") {
+            applyWorkspaceWrite()
+        }
+    }
+
+
+    private fun previewWorkspaceWrite() {
+        val relativePath = filePathInput.text.toString().trim()
+        val content = fileContentInput.text.toString()
+        if (relativePath.isBlank()) {
+            status.text = "Укажи относительный путь к файлу."
+            return
+        }
+        pendingWorkspaceWrite = null
+        runApi(
+            "Предпросмотр файла",
+            "/api/v1/workspace/preview-write",
+            JSONObject()
+                .put("path", relativePath)
+                .put("content", content),
+            fileDiffOutput
+        ) { preview ->
+            val exists = preview.optBoolean("exists", false)
+            val changed = preview.optBoolean("changed", false)
+            val currentHash = preview.optString("current_sha256")
+                .takeIf { it.isNotBlank() && it != "null" }
+            val proposedHash = preview.optString("proposed_sha256")
+            val diff = preview.optString("diff")
+            if (!changed) {
+                pendingWorkspaceWrite = null
+                fileDiffOutput.text = "Изменений нет. Запись не требуется."
+                status.text = "Файл не изменён"
+                return@runApi
+            }
+            pendingWorkspaceWrite = JSONObject()
+                .put("path", relativePath)
+                .put("content", content)
+                .put("exists", exists)
+                .put("current_sha256", currentHash ?: JSONObject.NULL)
+                .put("proposed_sha256", proposedHash)
+                .put("diff", diff)
+            fileDiffOutput.text = buildString {
+                append(if (exists) "ФАЙЛ БУДЕТ ИЗМЕНЁН\n" else "БУДЕТ СОЗДАН НОВЫЙ ФАЙЛ\n")
+                append("Путь: " + relativePath + "\n")
+                append("Текущий SHA-256: " + (currentHash ?: "файл ещё не существует") + "\n")
+                append("Новый SHA-256: " + proposedHash + "\n\n")
+                append(diff.ifBlank { "(diff пуст)" })
+                append("\n\nЭто только предпросмотр. Файл пока не записан.")
+            }.take(12_000)
+            status.text = "Предпросмотр готов. Проверь diff перед записью."
+        }
+    }
+
+    private fun applyWorkspaceWrite() {
+        val preview = pendingWorkspaceWrite
+        if (preview == null) {
+            status.text = "Сначала создай предпросмотр изменений."
+            return
+        }
+        val relativePath = filePathInput.text.toString().trim()
+        val content = fileContentInput.text.toString()
+        if (relativePath != preview.optString("path") ||
+            content != preview.optString("content")
+        ) {
+            pendingWorkspaceWrite = null
+            status.text = "Содержимое изменилось после предпросмотра. Создай новый diff."
+            return
+        }
+        val diff = preview.optString("diff")
+        val exists = preview.optBoolean("exists", false)
+        val currentHash = preview.optString("current_sha256")
+            .takeIf { it.isNotBlank() && it != "null" }
+
+        confirm(
+            "Записать изменения в файл?",
+            "Проверь diff ещё раз. Jarvis запишет только показанное содержимое в пределах рабочей папки. При конфликте SHA-256 сервер отклонит перезапись.\n\n" +
+                diff.take(3_500)
+        ) {
+            val request = JSONObject()
+                .put("path", relativePath)
+                .put("content", content)
+                .put("confirmed", true)
+            if (exists && currentHash != null) {
+                request.put("expected_sha256", currentHash)
+            }
+            runApi(
+                "Запись файла после подтверждения",
+                "/api/v1/workspace/write",
+                request,
+                fileOutput
+            ) { result ->
+                pendingWorkspaceWrite = null
+                fileOutput.text = if (result.optBoolean("written")) {
+                    "Файл записан.\nSHA-256: " + result.optString("sha256")
+                } else {
+                    "Файл не изменён: " + result.optString("reason", "unchanged")
+                }
+                fileDiffOutput.text = "Предпросмотр использован. Для следующего изменения создай новый diff."
+                status.text = "Изменения подтверждены и отправлены на запись."
             }
         }
     }
