@@ -298,7 +298,6 @@ private class ConversationMemory(context: Context) {
     fun clear() {
         secureStore.remove(CONVERSATION_KEY)
     }
-
     private companion object {
         const val CONVERSATION_KEY = "conversation.v1"
         const val MAX_SAVED_MESSAGES = 60
@@ -488,6 +487,7 @@ class MainActivity : Activity() {
     private lateinit var scrollView: ScrollView
     private lateinit var sendButton: Button
     private lateinit var settingsButton: Button
+    private lateinit var browserButton: Button
     private lateinit var newChatButton: Button
 
     private val preferences by lazy {
@@ -598,7 +598,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(2, 8, 2, 12)
         }
-
         scrollView = ScrollView(this).apply {
             isFillViewport = true
             addView(messages)
@@ -635,6 +634,19 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(62, 58).apply { leftMargin = 9 }
         )
         root.addView(inputRow)
+
+        browserButton = Button(this).apply {
+            text = "Открыть браузер Jarvis"
+            setTextColor(Color.rgb(210, 224, 255))
+            background = rounded(Color.rgb(34, 49, 73), 18)
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, BrowserActivity::class.java))
+            }
+        }
+        root.addView(
+            browserButton,
+            LinearLayout.LayoutParams(-1, 48).apply { topMargin = 10 }
+        )
 
         settingsButton = Button(this).apply {
             text = "Настройки подключения модели"
@@ -897,8 +909,7 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(
                 if (isUser) Color.rgb(208, 222, 255)
-                else Color.rgb(128, 166, 255)
-            )
+                else Color.rgb(128, 166, 255)            )
         })
 
         card.addView(TextView(this).apply {
@@ -987,6 +998,7 @@ class MainActivity : Activity() {
         input.isEnabled = enabled
         sendButton.isEnabled = enabled
         settingsButton.isEnabled = enabled
+        browserButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
         sendButton.alpha = if (enabled) 1f else 0.55f
     }
@@ -1012,5 +1024,514 @@ class MainActivity : Activity() {
 
     private companion object {
         const val API_KEY_NAME = "provider.api_key.v1"
+    }
+}
+
+/**
+ * A separate Android browser client. Search uses the shared Jarvis browser API;
+ * full pages are rendered by Android WebView. No JavaScript bridge, file access,
+ * content-provider access, mixed content, or untrusted TLS override is enabled.
+ */
+class BrowserActivity : Activity() {
+    private lateinit var searchInput: EditText
+    private lateinit var addressInput: EditText
+    private lateinit var status: TextView
+    private lateinit var searchResults: LinearLayout
+    private lateinit var webView: android.webkit.WebView
+    private lateinit var searchButton: Button
+
+    private val preferences by lazy {
+        getSharedPreferences("jarvis", MODE_PRIVATE)
+    }
+    private val secureStore by lazy {
+        SecureStringStore(applicationContext)
+    }
+    private val executor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var searchInProgress = false
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        buildBrowserUi()
+        state?.let {
+            val savedUrl = it.getString("browser.url")
+            if (!savedUrl.isNullOrBlank() && isAllowedBrowserUrl(savedUrl)) {
+                openPage(savedUrl)
+            }
+        }
+    }
+
+    private fun buildBrowserUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12, 10, 12, 10)
+            setBackgroundColor(Color.rgb(13, 15, 21))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            Button(this).apply {
+                text = "‹ Назад"
+                setTextColor(Color.LTGRAY)
+                background = rounded(Color.rgb(29, 33, 43), 15)
+                setOnClickListener { finish() }
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                44
+            )
+        )
+        header.addView(
+            TextView(this).apply {
+                text = "JARVIS  /  BROWSER"
+                textSize = 17f
+                typeface = Typeface.DEFAULT_BOLD
+                letterSpacing = 0.06f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(12, 0, 0, 0)
+            },
+            LinearLayout.LayoutParams(0, 48, 1f)
+        )
+        root.addView(header)
+
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 8, 0, 6)
+        }
+        searchInput = EditText(this).apply {
+            hint = "Поиск в интернете"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(125, 136, 155))
+            setPadding(14, 8, 14, 8)
+            background = rounded(Color.rgb(29, 33, 43), 18)
+            setOnEditorActionListener { _, _, _ ->
+                startSearch()
+                true
+            }
+        }
+        searchRow.addView(searchInput, LinearLayout.LayoutParams(0, 48, 1f))
+        searchButton = Button(this).apply {
+            text = "Найти"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(54, 105, 242), 18)
+            setOnClickListener { startSearch() }
+        }
+        searchRow.addView(
+            searchButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                48
+            ).apply { leftMargin = 7 }
+        )
+        root.addView(searchRow)
+
+        val addressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        addressInput = EditText(this).apply {
+            hint = "https://example.com"
+            setSingleLine(true)
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(125, 136, 155))
+            setPadding(13, 7, 13, 7)
+            background = rounded(Color.rgb(29, 33, 43), 16)
+            setOnEditorActionListener { _, _, _ ->
+                navigateToAddress()
+                true
+            }
+        }
+        addressRow.addView(addressInput, LinearLayout.LayoutParams(0, 44, 1f))
+        val goButton = Button(this).apply {
+            text = "Перейти"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(44, 73, 115), 16)
+            setOnClickListener { navigateToAddress() }
+        }
+        addressRow.addView(
+            goButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                44
+            ).apply { leftMargin = 7 }
+        )
+        root.addView(addressRow)
+
+        val navigation = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 4, 0, 4)
+        }
+        fun navigationButton(label: String, action: () -> Unit): Button {
+            return Button(this).apply {
+                text = label
+                textSize = 11f
+                setTextColor(Color.rgb(195, 207, 226))
+                background = rounded(Color.rgb(29, 33, 43), 14)
+                setOnClickListener { action() }
+            }
+        }
+        navigation.addView(
+            navigationButton("←", { if (webView.canGoBack()) webView.goBack() }),
+            LinearLayout.LayoutParams(0, 40, 1f).apply { rightMargin = 4 }
+        )
+        navigation.addView(
+            navigationButton("→", { if (webView.canGoForward()) webView.goForward() }),
+            LinearLayout.LayoutParams(0, 40, 1f).apply { rightMargin = 4 }
+        )
+        navigation.addView(
+            navigationButton("Обновить", { webView.reload() }),
+            LinearLayout.LayoutParams(0, 40, 1.7f).apply { rightMargin = 4 }
+        )
+        navigation.addView(
+            navigationButton("Внешний браузер", { openExternally() }),
+            LinearLayout.LayoutParams(0, 40, 2.5f)
+        )
+        root.addView(navigation)
+
+        status = TextView(this).apply {
+            text = "Поиск требует настроенного веб-провайдера. Можно открыть HTTPS-адрес напрямую."
+            textSize = 10.5f
+            setTextColor(Color.rgb(157, 170, 194))
+            setPadding(2, 4, 2, 6)
+        }
+        root.addView(status)
+
+        val resultsScroll = ScrollView(this).apply {
+            isFillViewport = false
+            background = rounded(Color.rgb(20, 27, 40), 14)
+        }
+        searchResults = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(8, 5, 8, 5)
+        }
+        resultsScroll.addView(searchResults)
+        root.addView(resultsScroll, LinearLayout.LayoutParams(-1, 118))
+
+        webView = android.webkit.WebView(this)
+        configureWebView()
+        root.addView(
+            webView,
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 8 }
+        )
+        setContentView(root)
+    }
+
+    private fun configureWebView() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            domStorageEnabled = true
+            databaseEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            safeBrowsingEnabled = true
+            setSupportMultipleWindows(false)
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            defaultTextEncodingName = "UTF-8"
+        }
+        android.webkit.CookieManager.getInstance()
+            .setAcceptThirdPartyCookies(webView, false)
+
+        webView.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: android.webkit.WebView,
+                request: android.webkit.WebResourceRequest
+            ): Boolean {
+                val target = request.url.toString()
+                if (isAllowedBrowserUrl(target)) {
+                    return false
+                }
+                status.text = "Переход заблокирован: разрешены только HTTPS-страницы."
+                return true
+            }
+
+            override fun onPageStarted(
+                view: android.webkit.WebView,
+                url: String,
+                favicon: android.graphics.Bitmap?
+            ) {
+                if (isAllowedBrowserUrl(url)) {
+                    addressInput.setText(url)
+                }
+                status.text = "Загружается страница…"
+            }
+
+            override fun onPageFinished(view: android.webkit.WebView, url: String) {
+                val title = view.title?.takeIf { it.isNotBlank() } ?: url
+                status.text = "Открыто: " + title.take(160)
+                addressInput.setText(url)
+            }
+
+            override fun onReceivedError(
+                view: android.webkit.WebView,
+                request: android.webkit.WebResourceRequest,
+                error: android.webkit.WebResourceError
+            ) {
+                if (request.isForMainFrame) {
+                    status.text = "Не удалось загрузить страницу: " +
+                        error.description.toString().take(180)
+                }
+            }
+
+            override fun onReceivedSslError(
+                view: android.webkit.WebView,
+                handler: android.webkit.SslErrorHandler,
+                error: android.net.http.SslError
+            ) {
+                handler.cancel()
+                status.text = "TLS-сертификат сайта не прошёл проверку. Переход отменён."
+            }
+        }
+        webView.webChromeClient = android.webkit.WebChromeClient()
+        webView.setDownloadListener { _, _, _, _, _ ->
+            status.text = "Загрузка файлов в этой версии браузера отключена."
+        }
+    }
+
+    private fun isAllowedBrowserUrl(value: String): Boolean {
+        return try {
+            val uri = URI(value.trim())
+            uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo == null &&
+                (uri.port == -1 || uri.port == 443)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun navigateToAddress() {
+        var value = addressInput.text.toString().trim()
+        if (value.isBlank()) return
+        if (!value.contains("://")) {
+            value = "https://" + value
+        }
+        openPage(value)
+    }
+
+    private fun openPage(value: String) {
+        if (!isAllowedBrowserUrl(value)) {
+            status.text = "Адрес отклонён. Нужен корректный публичный HTTPS URL."
+            return
+        }
+        addressInput.setText(value)
+        webView.loadUrl(value)
+    }
+
+    private fun openExternally() {
+        val value = addressInput.text.toString().trim()
+        if (!isAllowedBrowserUrl(value)) {
+            status.text = "Сначала открой корректную HTTPS-страницу."
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
+        } catch (_: Exception) {
+            status.text = "Не удалось открыть внешний браузер."
+        }
+    }
+
+    private fun startSearch() {
+        if (searchInProgress) return
+        val query = searchInput.text.toString().trim()
+        if (query.isBlank()) {
+            status.text = "Введи поисковый запрос."
+            return
+        }
+        searchInProgress = true
+        searchButton.isEnabled = false
+        status.text = "Jarvis ищет по подключённым источникам…"
+
+        executor.execute {
+            val result = try {
+                Result.success(postBrowserApi(
+                    "/api/v1/browser/search",
+                    JSONObject().put("query", query).put("limit", 8)
+                ))
+            } catch (error: Exception) {
+                Result.failure<JSONObject>(error)
+            }
+            runOnUiThread {
+                searchInProgress = false
+                searchButton.isEnabled = true
+                result.onSuccess { payload ->
+                    renderSearchResults(payload)
+                }.onFailure { error ->
+                    status.text = error.message?.take(350)
+                        ?: "Поиск не выполнился. Проверь подключение к API."
+                }
+            }
+        }
+    }
+
+    private fun renderSearchResults(payload: JSONObject) {
+        searchResults.removeAllViews()
+        val results = payload.optJSONArray("results") ?: JSONArray()
+        val providers = payload.optJSONArray("providers") ?: JSONArray()
+        for (index in 0 until results.length()) {
+            val item = results.optJSONObject(index) ?: continue
+            val title = item.optString("title").ifBlank { "Результат без заголовка" }
+            val url = item.optString("url")
+            if (!isAllowedBrowserUrl(url)) continue
+            val provider = item.optString("provider", "Источник")
+            val date = item.optString("published_at").ifBlank {
+                item.optString("revised_at").ifBlank { "дата не указана" }
+            }
+            val snippet = item.optString("snippet")
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(10, 8, 10, 8)
+                background = rounded(Color.rgb(29, 39, 57), 12)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { openPage(url) }
+            }
+            card.addView(TextView(this).apply {
+                text = title
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(145, 184, 255))
+            })
+            card.addView(TextView(this).apply {
+                text = provider + " · " + date + "\n" + snippet.take(230)
+                textSize = 10.5f
+                setTextColor(Color.rgb(200, 210, 226))
+                setPadding(0, 3, 0, 0)
+            })
+            searchResults.addView(
+                card,
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 6 }
+            )
+        }
+
+        val errors = payload.optJSONObject("provider_errors")
+        val providerNames = (0 until providers.length())
+            .mapNotNull { providers.optString(it).takeIf(String::isNotBlank) }
+            .joinToString()
+        status.text = buildString {
+            append("Результатов: ")
+            append(searchResults.childCount)
+            append(" · источники: ")
+            append(providerNames.ifBlank { "не указаны" })
+            if (errors != null && errors.length() > 0) {
+                append(" · часть источников не ответила")
+            }
+            if (searchResults.childCount == 0) {
+                append(" · результатов нет")
+            }
+        }
+    }
+
+    private fun postBrowserApi(path: String, payload: JSONObject): JSONObject {
+        val configuredEndpoint = preferences.getString("endpoint", "").orEmpty().trim()
+        OpenAiCompatibleEngine.validateEndpoint(configuredEndpoint)
+        val endpointUri = URI(configuredEndpoint)
+        val origin = URI(
+            endpointUri.scheme,
+            null,
+            endpointUri.host,
+            endpointUri.port,
+            null,
+            null,
+            null
+        ).toASCIIString().trimEnd('/')
+        val connection = (URL(origin + path).openConnection() as HttpURLConnection)
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 20_000
+            connection.doOutput = true
+            connection.useCaches = false
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            val apiKey = secureStore.get("provider.api_key.v1").orEmpty()
+            if (apiKey.isNotBlank()) {
+                connection.setRequestProperty("Authorization", "Bearer " + apiKey)
+            }
+            connection.outputStream.use { output ->
+                output.write(payload.toString().toByteArray(StandardCharsets.UTF_8))
+            }
+
+            val responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+            val body = stream?.bufferedReader(StandardCharsets.UTF_8)
+                ?.use { it.readText().take(2_000_001) }
+                .orEmpty()
+            if (body.length > 2_000_000) {
+                throw IllegalStateException("Ответ браузерного API слишком большой.")
+            }
+            if (responseCode !in 200..299) {
+                val message = try {
+                    JSONObject(body).optJSONObject("error")
+                        ?.optString("message")
+                        ?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                    null
+                }
+                throw IllegalStateException(
+                    message ?: "Браузерный API вернул HTTP " + responseCode
+                )
+            }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (::webView.isInitialized) {
+            outState.putString("browser.url", webView.url)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun rounded(color: Int, radiusDp: Int): GradientDrawable {
+        val density = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radiusDp * density
+        }
+    }
+
+    override fun onDestroy() {
+        if (::webView.isInitialized) {
+            webView.stopLoading()
+            webView.webChromeClient = null
+            webView.webViewClient = android.webkit.WebViewClient()
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+        executor.shutdownNow()
+        super.onDestroy()
     }
 }
