@@ -73,6 +73,54 @@ class SmokeApiHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": {"message": "invalid JSON"}})
             return
 
+        if self.path == "/api/v1/browser/search":
+            if payload.get("query") != "smoke browser search":
+                self._send_json(400, {"error": {"message": "unexpected browser query"}})
+                return
+            self._send_json(
+                200,
+                {
+                    "object": "jarvis.browser_search",
+                    "query": "smoke browser search",
+                    "status": "ok",
+                    "providers": ["windows-smoke-search"],
+                    "results": [{
+                        "provider": "windows-smoke-search",
+                        "title": "Browser smoke result",
+                        "url": "https://example.com/jarvis-smoke",
+                        "snippet": "A test-only public result.",
+                        "published_at": "2026-12-01",
+                        "revised_at": None,
+                    }],
+                    "provider_errors": {},
+                    "count": 1,
+                },
+            )
+            return
+
+        if self.path == "/api/v1/browser/open":
+            if payload.get("url") != "https://example.com/jarvis-smoke":
+                self._send_json(400, {"error": {"message": "unexpected browser URL"}})
+                return
+            self._send_json(
+                200,
+                {
+                    "object": "jarvis.browser_page",
+                    "requested_url": payload["url"],
+                    "url": payload["url"],
+                    "title": "Browser smoke result",
+                    "description": "A read-only browser integration test.",
+                    "text": "Jarvis browser extracted this test page successfully.",
+                    "content_type": "text/html",
+                    "status_code": 200,
+                    "fetched_at": "2026-12-01T10:00:00+00:00",
+                    "published_at": "2026-11-30",
+                    "word_count": 7,
+                    "truncated": False,
+                },
+            )
+            return
+
         if self.path == "/api/v1/commands/list":
             command = self._command()
             self._send_json(
@@ -121,8 +169,8 @@ def main() -> None:
 
     app: JarvisDesktop | None = None
     outcome: dict[str, str] = {}
-    deadline = time.monotonic() + 15.0
-    phase = {"value": "loading"}
+    deadline = time.monotonic() + 45.0
+    phase = {"value": "browser_start"}
     from tkinter import messagebox
 
     original_askyesno = messagebox.askyesno
@@ -135,7 +183,7 @@ def main() -> None:
         app.root.withdraw()
 
         required_pages = {
-            "overview", "chat", "brain", "capabilities", "memory", "files", "pc", "settings"
+            "overview", "chat", "browser", "brain", "capabilities", "memory", "files", "pc", "settings"
         }
         missing_pages = required_pages.difference(app.pages)
         if missing_pages:
@@ -154,6 +202,10 @@ def main() -> None:
             "workspace_editor",
             "capability_output",
             "capability_filter_entry",
+            "browser_query_entry",
+            "browser_url_entry",
+            "browser_results_list",
+            "browser_page_text",
         )
         missing_controls = [
             name for name in required_controls if not hasattr(app, name)
@@ -197,8 +249,10 @@ def main() -> None:
         app.capability_filter_var.set("")
         app._render_capabilities()
 
-        for page in ("memory", "files", "pc", "settings", "overview"):
-            app.show_page(page)
+        # Start with the browser as the first post-health API action. Visiting
+        # memory/files/project pages before this would race their own lazy-load
+        # requests against the browser round-trip in this single-worker client.
+        app.show_page("overview")
 
         def select_and_toggle() -> None:
             if app is None:
@@ -218,6 +272,48 @@ def main() -> None:
                     outcome["error"] = "Desktop did not connect to /api/v1/health"
                     app.close()
                     return
+                app.root.after(50, verify_connection_and_toggle)
+                return
+
+            if phase["value"] == "browser_start":
+                app.show_page("browser")
+                app.browser_query_entry.delete(0, "end")
+                app.browser_query_entry.insert(0, "smoke browser search")
+                app._browser_search()
+                phase["value"] = "browser_search"
+                app.root.after(50, verify_connection_and_toggle)
+                return
+
+            if phase["value"] in {"browser_search", "browser_open"} and app.tool_action_in_progress:
+                if time.monotonic() >= deadline:
+                    outcome["error"] = "Timed out waiting for the browser API round-trip"
+                    app.close()
+                    return
+                app.root.after(50, verify_connection_and_toggle)
+                return
+
+            if phase["value"] == "browser_search":
+                if not app.browser_results or app.browser_results[0].get("title") != "Browser smoke result":
+                    outcome["error"] = "Browser search results were not rendered in the Windows UI"
+                    app.close()
+                    return
+                app.browser_results_list.selection_clear(0, "end")
+                app.browser_results_list.selection_set(0)
+                app.browser_results_list.activate(0)
+                app._browser_open_selected()
+                phase["value"] = "browser_open"
+                app.root.after(50, verify_connection_and_toggle)
+                return
+
+            if phase["value"] == "browser_open":
+                meta = app.browser_page_meta_var.get()
+                page_text = app.browser_page_text.get("1.0", "end")
+                if "Browser smoke result" not in meta or "Jarvis browser extracted this test page successfully." not in page_text:
+                    outcome["error"] = "Browser page content was not rendered in the Windows UI"
+                    app.close()
+                    return
+                phase["value"] = "loading"
+                app.show_page("brain")
                 app.root.after(50, verify_connection_and_toggle)
                 return
 

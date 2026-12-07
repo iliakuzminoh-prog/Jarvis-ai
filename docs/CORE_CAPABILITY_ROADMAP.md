@@ -7,8 +7,11 @@ repeatable tests before it is marked complete.
 
 ## Product boundaries
 
-- Primary client: Windows desktop. The existing Android client is compatibility
-  code, not the current development target.
+- Clients: Windows desktop and Android app share the same API and model runtime.
+  Windows has the broader administration and fixed test-runner controls. Android
+  now exposes chat, browser, capabilities, memory, private documents, read-only
+  project inspection/file reading, and a reviewed coding-agent workflow. Full
+  feature parity is still in progress.
 - Default inference: local model only. Public web search is a separate, opt-in
   evidence source and never silently switches to a hosted language model.
 - Free-first: prefer open standards, local runtimes, and APIs that do not require
@@ -150,3 +153,33 @@ Acceptance gates for each added capability:
 - unit tests and API integration tests, including negative cases;
 - observable success/failure state in the client and useful diagnostics;
 - independent benchmark or acceptance test for user-visible quality.
+
+
+
+## Android workspace integration
+
+The Android app now uses the shared API for more than chat and browsing.
+
+- The capability page reads the live server registry and can test the actual API connection through `GET /api/v1/health`.
+- Memory supports list, recall, confirmed save and confirmed delete through the same persistent SQLite service used by Windows.
+- The private document library supports list, search, confirmed add/approval, and confirmed delete.
+- Project intake supports read-only project inspection, workspace listing and file reading; it does not execute project code.
+- The mobile coding-agent flow uses the server's existing plan/propose/review/apply endpoints. Apply is unavailable until a successful review and still requires a separate user confirmation.
+- The Android UI keeps API credentials in the existing Android Keystore-backed store and requires HTTPS for remote endpoints.
+- Android chat supports user-started dictation and manual speech playback. Microphone access is requested at point of use; recognition results remain editable and are not auto-sent. Recognition stops when the activity loses focus. The app requests offline recognition, but the system speech provider may not support it.
+- The workspace text editor uses server-side `preview-write` followed by confirmed `write`; existing files include the preview's expected SHA-256 so concurrent changes are rejected. The API grants a larger bounded JSON body only to these two workspace routes to support the 2 MiB file limit.
+
+This is meaningful cross-platform reuse, not yet full parity: Android now supports command-recipe administration and project diff/write editing, but does not expose the Windows desktop's fixed Python test runner or all administrative settings. The Android screens are still native programmatic views rather than a final visual redesign. Android UI behavior has been compile-checked through Gradle CI; physical-device interaction and remote HTTPS setup still need user-device validation.
+
+## Cross-platform research browser
+
+The new `brain.browser` service is shared by the Windows desktop and Android app.
+
+- `POST /api/v1/browser/search` returns provider-aware public search results with source URLs and separate publication/revision dates.
+- `POST /api/v1/browser/open` validates a public HTTPS URL, checks resolved IP addresses, validates redirects, and extracts bounded readable text and page metadata.
+- Windows exposes a dedicated Browser workspace with query/search, result selection, extracted text, and system-browser handoff.
+- Android exposes a separate Browser activity with search, address navigation, WebView rendering, browser history controls and external-browser handoff.
+- The Android WebView has no JavaScript bridge, no file/content access, disabled mixed content, Safe Browsing, strict TLS-error cancellation and blocked downloads.
+- The server-side reader does not execute page scripts or save retrieved text into training data. It accepts HTML, XHTML, plain text and JSON, up to 2 MB input and 36,000 extracted characters.
+
+Search uses the already-configured research providers. Russian and English Wikipedia are available through the built-in provider when web research is enabled. General web coverage requires an independently configured SearXNG instance with JSON output enabled. The browser does not claim that a search snippet verifies a fact; it preserves links and dates so the original page can be inspected. This stage is a bounded research browser, not a full Chromium replacement and not a download manager.

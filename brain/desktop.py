@@ -60,6 +60,7 @@ COLORS = {
 NAV_ITEMS = (
     ("overview", "Обзор", "⌂", "Главная панель"),
     ("chat", "Диалог", "◉", "Работа с локальной моделью"),
+    ("browser", "Браузер", "◎", "Поиск, чтение и открытие публичных веб-страниц"),
     ("brain", "Мои команды", "◇", "Команды и пользовательские сценарии"),
     ("capabilities", "Возможности", "✣", "Реестр подключённых функций и инструментов"),
     ("memory", "Память", "◷", "История и заметки"),
@@ -262,6 +263,7 @@ class JarvisDesktop:
         self.custom_commands_available = False
         self.custom_commands: list[dict[str, Any]] = []
         self.capabilities: list[dict[str, Any]] = []
+        self.browser_results: list[dict[str, Any]] = []
         self.selected_command_id: str | None = None
         self.coding_session_id: str | None = None
         self.coding_proposal: dict[str, Any] | None = None
@@ -349,6 +351,7 @@ class JarvisDesktop:
 
         self._build_overview_page(self.pages["overview"])
         self._build_chat_page(self.pages["chat"])
+        self._build_browser_page(self.pages["browser"])
         self._build_memory_page(self.pages["memory"])
         self._build_files_page(self.pages["files"])
         self._build_pc_page(self.pages["pc"])
@@ -1122,6 +1125,207 @@ class JarvisDesktop:
         except Exception as error:
             self.events.put(("tool_failure", {"error": str(error)[:700]}))
 
+    def _build_browser_page(self, parent: Any) -> None:
+        tk = self.tk
+        outer = tk.Frame(parent, bg=COLORS["background"])
+        outer.pack(fill="both", expand=True, padx=30, pady=(14, 24))
+        self._page_heading(
+            outer,
+            "Браузер Jarvis",
+            "Ищи по подключённым источникам, читай содержимое публичных HTTPS-страниц и открывай полный сайт в браузере Windows.",
+        )
+
+        controls = self._card(outer, padding=16)
+        controls.pack(fill="x", pady=(8, 12))
+        tk.Label(
+            controls,
+            text="ПОИСК В ИНТЕРНЕТЕ",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        search_row = tk.Frame(controls, bg=COLORS["surface"])
+        search_row.pack(fill="x", pady=(7, 10))
+        self.browser_query_entry = tk.Entry(
+            search_row,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=self._font(10),
+        )
+        self.browser_query_entry.pack(side="left", fill="x", expand=True, ipady=8)
+        self.browser_query_entry.bind("<Return>", lambda _event: self._browser_search())
+        self._action_button(
+            search_row, "Найти", self._browser_search, primary=True
+        ).pack(side="left", padx=(8, 0))
+
+        tk.Label(
+            controls,
+            text="АДРЕС СТРАНИЦЫ · HTTPS",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        address_row = tk.Frame(controls, bg=COLORS["surface"])
+        address_row.pack(fill="x", pady=(7, 0))
+        self.browser_url_entry = tk.Entry(
+            address_row,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            relief="flat",
+            font=self._font(9),
+        )
+        self.browser_url_entry.pack(side="left", fill="x", expand=True, ipady=8)
+        self.browser_url_entry.bind("<Return>", lambda _event: self._browser_open_url())
+        self._action_button(
+            address_row, "Прочитать", self._browser_open_url
+        ).pack(side="left", padx=(8, 0))
+        self.browser_status_var = tk.StringVar(
+            value="Поиск требует включённого веб-исследования. Прямое чтение HTTPS-страниц доступно отдельно."
+        )
+        tk.Label(
+            controls,
+            textvariable=self.browser_status_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(8),
+            wraplength=950,
+            justify="left",
+        ).pack(anchor="w", pady=(10, 0))
+
+        body = tk.Frame(outer, bg=COLORS["background"])
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=2, minsize=250)
+        body.grid_columnconfigure(1, weight=5)
+        body.grid_rowconfigure(0, weight=1)
+
+        results_panel = self._card(body, padding=14)
+        results_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        tk.Label(
+            results_panel,
+            text="РЕЗУЛЬТАТЫ ПОИСКА",
+            bg=COLORS["surface"],
+            fg=COLORS["subtle"],
+            font=self._font(8, "bold"),
+        ).pack(anchor="w")
+        self.browser_results_list = tk.Listbox(
+            results_panel,
+            bg=COLORS["surface_alt"],
+            fg=COLORS["text"],
+            selectbackground=COLORS["accent_dark"],
+            selectforeground="#FFFFFF",
+            relief="flat",
+            highlightthickness=0,
+            font=self._font(9),
+            activestyle="none",
+        )
+        self.browser_results_list.pack(fill="both", expand=True, pady=(9, 8))
+        self.browser_results_list.bind(
+            "<Double-Button-1>", lambda _event: self._browser_open_selected()
+        )
+        self._action_button(
+            results_panel,
+            "Прочитать выбранную страницу",
+            self._browser_open_selected,
+            primary=True,
+        ).pack(fill="x")
+        self._action_button(
+            results_panel,
+            "Обновить поиск",
+            self._browser_search,
+        ).pack(fill="x", pady=(7, 0))
+
+        reader = self._card(body, padding=14)
+        reader.grid(row=0, column=1, sticky="nsew")
+        self.browser_page_meta_var = tk.StringVar(value="Публичная страница не открыта")
+        tk.Label(
+            reader,
+            textvariable=self.browser_page_meta_var,
+            bg=COLORS["surface"],
+            fg=COLORS["muted"],
+            font=self._font(8),
+            wraplength=800,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+        self.browser_page_text = tk.Text(
+            reader,
+            wrap="word",
+            state="disabled",
+            bg="#0A111C",
+            fg=COLORS["text"],
+            relief="flat",
+            padx=14,
+            pady=12,
+            font=self._font(9),
+        )
+        self.browser_page_text.pack(fill="both", expand=True)
+        self._action_button(
+            reader,
+            "Открыть полный сайт во внешнем браузере",
+            self._browser_open_external,
+        ).pack(anchor="w", pady=(8, 0))
+
+    def _browser_search(self) -> None:
+        query = self.browser_query_entry.get().strip()
+        if not query:
+            self.browser_status_var.set("Введи поисковый запрос.")
+            return
+        self.browser_status_var.set("Выполняется поиск по подключённым источникам…")
+        self._submit_api_action(
+            "Поиск браузера",
+            "/api/v1/browser/search",
+            {"query": query, "limit": 8},
+            timeout=45.0,
+        )
+
+    def _browser_open_url(self) -> None:
+        value = self.browser_url_entry.get().strip()
+        if not value:
+            self.browser_status_var.set("Введи HTTPS-адрес страницы.")
+            return
+        if not value.lower().startswith("https://"):
+            self.browser_status_var.set("Разрешены только полные HTTPS-адреса.")
+            return
+        self.browser_status_var.set("Загружается и проверяется публичная страница…")
+        self._submit_api_action(
+            "Чтение веб-страницы",
+            "/api/v1/browser/open",
+            {"url": value},
+            timeout=30.0,
+        )
+
+    def _browser_open_selected(self) -> None:
+        selected = self.browser_results_list.curselection()
+        if not selected or selected[0] >= len(self.browser_results):
+            self.browser_status_var.set("Сначала выбери результат поиска.")
+            return
+        item = self.browser_results[selected[0]]
+        url = str(item.get("url") or "")
+        if not url.startswith("https://"):
+            self.browser_status_var.set("Результат не содержит допустимого HTTPS-адреса.")
+            return
+        self.browser_url_entry.delete(0, "end")
+        self.browser_url_entry.insert(0, url)
+        self._browser_open_url()
+
+    def _browser_open_external(self) -> None:
+        value = self.browser_url_entry.get().strip()
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            self.browser_status_var.set("Внешнее открытие разрешено только для HTTPS-ссылок.")
+            return
+        try:
+            opened = webbrowser.open(value, new=2)
+        except Exception as error:
+            self.browser_status_var.set("Не удалось запустить браузер Windows: " + str(error)[:250])
+            return
+        self.browser_status_var.set(
+            "Ссылка передана браузеру Windows." if opened
+            else "Windows не подтвердил запуск браузера по умолчанию."
+        )
+
     def _build_memory_page(self, parent: Any) -> None:
         tk = self.tk
         outer = tk.Frame(parent, bg=COLORS["background"])
@@ -1497,8 +1701,7 @@ class JarvisDesktop:
         ).pack(anchor="w")
         tk.Label(
             agent_panel,
-            text=(
-                "Текущая модель может не справиться с большой задачей или вернуть "
+            text=(                "Текущая модель может не справиться с большой задачей или вернуть "
                 "неверный формат. В таком случае патч будет отклонён. Сейчас агент "
                 "работает с небольшими файлами и не запускает код сам."
             ),
@@ -1946,6 +2149,46 @@ class JarvisDesktop:
             self.pc_output.delete("1.0","end")
             self.pc_output.insert("end",output)
             self.pc_output.configure(state="disabled")
+        elif action=="Поиск браузера":
+            self.browser_results = [
+                item for item in data.get("results", []) if isinstance(item, dict)
+            ]
+            self.browser_results_list.delete(0, "end")
+            for item in self.browser_results:
+                title = str(item.get("title") or "Без названия")[:110]
+                provider = str(item.get("provider") or "Источник")
+                date = str(item.get("published_at") or item.get("revised_at") or "дата не указана")
+                self.browser_results_list.insert("end", title + "\n" + provider + " · " + date)
+            providers = ", ".join(str(value) for value in data.get("providers", [])) or "нет данных"
+            errors = data.get("provider_errors", {})
+            error_note = (
+                " · ошибки провайдеров: " + ", ".join(str(key) + " (" + str(value) + ")" for key, value in errors.items())
+                if isinstance(errors, dict) and errors else ""
+            )
+            self.browser_status_var.set(
+                "Найдено результатов: " + str(len(self.browser_results))
+                + " · провайдеры: " + providers + error_note
+            )
+        elif action=="Чтение веб-страницы":
+            title = str(data.get("title") or "Веб-страница")
+            url = str(data.get("url") or data.get("requested_url") or "")
+            self.browser_url_entry.delete(0, "end")
+            self.browser_url_entry.insert(0, url)
+            date = str(data.get("published_at") or "дата публикации не определена")
+            fetched = str(data.get("fetched_at") or "")
+            meta = (
+                title + "\n" + url + "\n" + date + " · получено: " + fetched
+                + " · слов: " + str(data.get("word_count", 0))
+                + (" · текст ограничен по размеру" if data.get("truncated") else "")
+            )
+            self.browser_page_meta_var.set(meta[:2_000])
+            body = str(data.get("description") or "")
+            body += ("\n\n" if body else "") + str(data.get("text") or "")
+            self.browser_page_text.configure(state="normal")
+            self.browser_page_text.delete("1.0", "end")
+            self.browser_page_text.insert("end", body[:38_000])
+            self.browser_page_text.configure(state="disabled")
+            self.browser_status_var.set("Страница прочитана. Скрипты не запускались, файлы не скачивались.")
         elif action=="Загрузка каталога возможностей":
             self.capabilities=[
                 item for item in data.get("capabilities",[]) if isinstance(item,dict)
@@ -1960,7 +2203,7 @@ class JarvisDesktop:
 
     def _handle_tool_failure(self, payload: dict[str, Any]) -> None:
         error=str(payload.get("error") or "Неизвестная ошибка")
-        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var","command_status_var"):
+        for key in ("memory_status_var","library_status_var","workspace_status_var","pc_status_var","coding_status_var","command_status_var","browser_status_var"):
             value=getattr(self,key,None)
             if value is not None:
                 value.set(error[:450])
@@ -2440,6 +2683,26 @@ class JarvisDesktop:
         state = "включён" if self.use_web_research else "выключен"
         self.global_status_var.set("Поиск по открытым источникам " + state)
 
+    def clear_history(self) -> None:
+        """Clear the visible transcript and keep only Jarvis's system prompt."""
+        if self.request_in_progress or self.tool_action_in_progress:
+            self.global_status_var.set(
+                "Нельзя очистить историю, пока Jarvis выполняет операцию"
+            )
+            return
+
+        self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.last_engine = "Пока нет ответов"
+        self.last_engine_var.set(self.last_engine)
+        self.transcript.configure(state="normal")
+        self.transcript.delete("1.0", "end")
+        self.transcript.configure(state="disabled")
+        self._append(
+            "assistant",
+            "История диалога очищена. Начинаем новый разговор.",
+        )
+        self.global_status_var.set("История текущего диалога очищена")
+
     def _append(
         self,
         role: str,
@@ -2698,61 +2961,7 @@ class JarvisDesktop:
             self.input.configure(state="normal")
             self.input.focus_set()
 
-            if kind == "failure":
-                if self.history and self.history[-1]["role"] == "user":
-                    self.history.pop()
-                self._append("assistant", "Ошибка локального API: " + str(payload)[:600])
-                self.global_status_var.set("Ошибка запроса")
-                continue
-
-            result = payload
-            message = result.get("message", {})
-            answer = message.get("content") if isinstance(message, dict) else None
-            if not isinstance(answer, str) or not answer.strip():
-                if self.history and self.history[-1]["role"] == "user":
-                    self.history.pop()
-                self._append("assistant", "API не вернул текстовый ответ.")
-                self.global_status_var.set("Некорректный ответ API")
-                continue
-
-            engine = str(result.get("engine") or "unknown")
-            self.last_engine = engine
-            self.last_engine_var.set(engine)
-            knowledge_found = result.get("knowledge_found")
-            sources = result.get("sources")
-            if not isinstance(sources, list):
-                sources = []
-            assistant_message = {"role": "assistant", "content": answer}
-            self.history.append(assistant_message)
-            self._append(
-                "assistant",
-                answer,
-                engine=engine,
-                knowledge_found=knowledge_found if isinstance(knowledge_found, bool) else None,
-                sources=[item for item in sources if isinstance(item, dict)],
-            )
-            source_count = sum(
-                1 for item in sources
-                if isinstance(item, dict) and safe_source_url(item.get("source_url"))
-            )
-            status_text = "Готово  ·  " + engine + "  ·  HTTPS-источников: " + str(source_count)
-            custom_command = result.get("custom_command")
-            if isinstance(custom_command, dict) and custom_command.get("name"):
-                status_text += "  ·  Команда: " + str(custom_command["name"])[:60]
-            self.global_status_var.set(status_text)
-
         self.root.after(80, self._poll_events)
-
-    def clear_history(self) -> None:
-        if self.request_in_progress:
-            self.global_status_var.set("Нельзя очистить историю во время запроса")
-            return
-        self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
-        self.transcript.configure(state="normal")
-        self.transcript.delete("1.0", "end")
-        self.transcript.configure(state="disabled")
-        self._append("assistant", "История этого окна очищена. Серверный чекпойнт не изменялся.")
-        self.global_status_var.set("Новый диалог")
 
     def close(self) -> None:
         if self.closing:

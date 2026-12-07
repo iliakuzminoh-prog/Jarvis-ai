@@ -2,9 +2,9 @@ name: Build Jarvis APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/brain-assistant-only-sft]
+    branches: [main, feature/brain-assistant-only-sft, feature/cross-platform-browser]
   pull_request:
-    branches: [main, feature/brain-offline-capability-benchmark]
+    branches: [main, feature/brain-offline-capability-benchmark, feature/project-intake-inspection]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,6 +23,20 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android navigation smoke test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: gradle :app:connectedDebugAndroidTest --no-daemon
       - name: Build APK
         run: gradle :app:assembleDebug --no-daemon
       - name: Verify APK

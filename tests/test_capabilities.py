@@ -17,6 +17,7 @@ def _fully_configured_runtime() -> SimpleNamespace:
         local_tool_names=tools,
         knowledge_index=object(),
         research_service=object(),
+        browser_service=object(),
         memory_store=object(),
         document_library=object(),
         workspace_agent=object(),
@@ -83,3 +84,6 @@ def test_catalog_exposes_execution_and_confirmation_boundaries() -> None:
     assert "отдельное подтверждение" in items["coding.apply"]["confirmation"]
     assert items["knowledge.search"]["executes_project_code"] is False
     assert items["knowledge.search"]["network"] is False
+    assert items["browser.search"]["available"] is True
+    assert items["browser.search"]["network"] is True
+    assert items["browser.open"]["available"] is True
