@@ -1740,6 +1740,93 @@ class WorkspaceActivity : Activity() {
         return view
     }
 
+
+    private fun checkApiHealth() {
+        if (requestInProgress) {
+            status.text = "Дождись завершения предыдущего запроса."
+            return
+        }
+        requestInProgress = true
+        status.text = "Проверка соединения с Jarvis API…"
+        executor.execute {
+            var health: JSONObject? = null
+            var failure: String? = null
+            try {
+                val configuredEndpoint = preferences.getString("endpoint", "").orEmpty().trim()
+                OpenAiCompatibleEngine.validateEndpoint(configuredEndpoint)
+                val endpointUri = URI(configuredEndpoint)
+                val origin = URI(
+                    endpointUri.scheme,
+                    null,
+                    endpointUri.host,
+                    endpointUri.port,
+                    null,
+                    null,
+                    null
+                ).toASCIIString().trimEnd('/')
+                val connection = (URL(origin + "/api/v1/health").openConnection() as HttpURLConnection)
+                try {
+                    connection.requestMethod = "GET"
+                    connection.connectTimeout = 10_000
+                    connection.readTimeout = 15_000
+                    connection.useCaches = false
+                    connection.setRequestProperty("Accept", "application/json")
+                    val apiKey = secureStore.get("provider.api_key.v1").orEmpty()
+                    if (apiKey.isNotBlank()) {
+                        connection.setRequestProperty("Authorization", "Bearer " + apiKey)
+                    }
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream?.bufferedReader(StandardCharsets.UTF_8)
+                        ?.use { it.readText().take(200_001) }
+                        .orEmpty()
+                    if (body.length > 200_000) {
+                        throw IllegalStateException("Ответ health API слишком большой.")
+                    }
+                    if (code !in 200..299) {
+                        val message = try {
+                            JSONObject(body).optJSONObject("error")
+                                ?.optString("message")
+                                ?.takeIf { it.isNotBlank() }
+                        } catch (_: Exception) {
+                            null
+                        }
+                        throw IllegalStateException(message ?: "Jarvis API вернул HTTP " + code)
+                    }
+                    health = JSONObject(body)
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (error: Exception) {
+                failure = error.message ?: "Не удалось проверить соединение."
+            }
+            runOnUiThread {
+                requestInProgress = false
+                val result = health
+                if (result == null) {
+                    status.text = "API недоступен: " + (failure ?: "неизвестная ошибка").take(260)
+                    capabilitiesOutput.text = status.text
+                } else {
+                    val providers = result.optJSONArray("web_research_providers") ?: JSONArray()
+                    val providerNames = (0 until providers.length())
+                        .mapNotNull { index -> providers.optString(index).takeIf { it.isNotBlank() } }
+                        .joinToString()
+                    val report = buildString {
+                        append("Подключено к Jarvis API\\n")
+                        append("Модель: " + result.optString("model", "не указана") + "\\n")
+                        append("Устройство: " + result.optString("device", "не указано") + "\\n")
+                        append("Память: " + if (result.optBoolean("persistent_memory_enabled")) "доступна" else "не подключена")
+                        append("\\nБиблиотека: " + if (result.optBoolean("document_library_enabled")) "доступна" else "не подключена")
+                        append("\\nWorkspace: " + if (result.optBoolean("workspace_enabled")) "доступен" else "не подключён")
+                        append("\\nПоиск: " + if (result.optBoolean("web_research_enabled")) providerNames.ifBlank { "включён" } else "выключен")
+                    }
+                    status.text = "Jarvis API подключён"
+                    capabilitiesOutput.text = report
+                }
+            }
+        }
+    }
+
     private fun buildCapabilitiesSection(parent: LinearLayout) {
         val card = section(
             parent,
@@ -1747,6 +1834,7 @@ class WorkspaceActivity : Activity() {
             "Реестр показывает только подключённые серверные функции, а не планы на будущее."
         )
         capabilitiesOutput = addOutput(card, "Каталог ещё не загружен.")
+        addAction(card, "Проверить соединение с Jarvis API") { checkApiHealth() }
         addAction(card, "Обновить список возможностей", primary = true) {
             runApi(
                 "Загрузка каталога",
@@ -2236,7 +2324,7 @@ class WorkspaceActivity : Activity() {
                     onSuccess(result)
                 } else {
                     val message = failure ?: "Запрос не выполнен."
-                    status.text = label + ": ошибка"
+                    status.text = label + ": ошибка · " + message.take(220)
                     output?.text = message.take(1_500)
                 }
             }
