@@ -1590,6 +1590,14 @@ class WorkspaceActivity : Activity() {
     private lateinit var fileOutput: TextView
     private lateinit var codingTaskInput: EditText
     private lateinit var codingOutput: TextView
+    private lateinit var commandNameInput: EditText
+    private lateinit var commandDescriptionInput: EditText
+    private lateinit var commandExamplesInput: EditText
+    private lateinit var commandInstructionsInput: EditText
+    private lateinit var commandMatchInput: EditText
+    private lateinit var commandMatchOutput: TextView
+    private lateinit var commandList: LinearLayout
+    private var selectedCommandId: String? = null
 
     private var codingSessionId: String? = null
     private var codingReviewPassed = false
@@ -1651,6 +1659,7 @@ class WorkspaceActivity : Activity() {
         buildLibrarySection(content)
         buildProjectSection(content)
         buildCodingSection(content)
+        buildCommandsSection(content)
     }
 
     private fun section(parent: LinearLayout, title: String, description: String): LinearLayout {
@@ -2260,6 +2269,230 @@ class WorkspaceActivity : Activity() {
             return
         }
         action(session)
+    }
+
+
+    private fun buildCommandsSection(parent: LinearLayout) {
+        val card = section(
+            parent,
+            "Мои команды",
+            "Создавай собственные текстовые рецепты для Jarvis. Они помогают выбрать сценарий по смыслу, но не запускают произвольные команды Windows или Android."
+        )
+        commandNameInput = addInput(card, "Название команды")
+        commandDescriptionInput = addInput(card, "Краткое описание")
+        commandExamplesInput = addInput(
+            card,
+            "Фразы вызова, каждая с новой строки (от 1 до 8)",
+            multiline = true
+        )
+        commandInstructionsInput = addInput(
+            card,
+            "Что Jarvis должен учитывать или сделать",
+            multiline = true
+        )
+        addAction(card, "Сохранить или обновить команду", primary = true) {
+            saveCommand()
+        }
+        addAction(card, "Очистить форму") {
+            selectedCommandId = null
+            commandNameInput.text.clear()
+            commandDescriptionInput.text.clear()
+            commandExamplesInput.text.clear()
+            commandInstructionsInput.text.clear()
+            status.text = "Форма очищена. Создаётся новая команда."
+        }
+
+        commandMatchInput = addInput(card, "Проверить фразу на совпадение с командой")
+        commandMatchOutput = addOutput(card, "Результат распознавания появится здесь.")
+        addAction(card, "Проверить распознавание") { testCommandMatch() }
+
+        addAction(card, "Обновить список команд") { loadCommands() }
+        commandList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(commandList)
+    }
+
+    private fun loadCommands() {
+        runApi(
+            "Загрузка команд",
+            "/api/v1/commands/list",
+            JSONObject().put("limit", 100),
+            null
+        ) { payload ->
+            renderCommands(payload.optJSONArray("commands") ?: JSONArray())
+        }
+    }
+
+    private fun renderCommands(items: JSONArray) {
+        commandList.removeAllViews()
+        if (items.length() == 0) {
+            commandList.addView(TextView(this).apply {
+                text = "Сохранённых команд пока нет."
+                textSize = 11f
+                setTextColor(Color.rgb(151, 164, 186))
+            })
+            return
+        }
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            val enabled = item.optBoolean("enabled", true)
+            val examples = item.optJSONArray("examples") ?: JSONArray()
+            val exampleLines = (0 until examples.length())
+                .map { examples.optString(it) }
+                .joinToString(" · ")
+            val card = recordCard(
+                (if (enabled) "● ВКЛЮЧЕНА · " else "○ ВЫКЛЮЧЕНА · ") +
+                    item.optString("name") + "\n" +
+                    item.optString("description") + "\n" +
+                    "Примеры: " + exampleLines
+            )
+            addAction(card, "Редактировать") { fillCommandForm(item) }
+            addAction(card, if (enabled) "Отключить" else "Включить") {
+                setCommandEnabled(item, !enabled)
+            }
+            addAction(card, "Удалить") { deleteCommand(item) }
+            commandList.addView(
+                card,
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6 }
+            )
+        }
+    }
+
+    private fun fillCommandForm(item: JSONObject) {
+        selectedCommandId = item.optString("id").takeIf { it.isNotBlank() }
+        commandNameInput.setText(item.optString("name"))
+        commandDescriptionInput.setText(item.optString("description"))
+        val examples = item.optJSONArray("examples") ?: JSONArray()
+        val phrases = (0 until examples.length()).map { examples.optString(it) }
+        commandExamplesInput.setText(phrases.joinToString("\n"))
+        commandInstructionsInput.setText(item.optString("instructions"))
+        status.text = "Выбрана команда для редактирования: " + item.optString("name")
+    }
+
+    private fun saveCommand() {
+        val name = commandNameInput.text.toString().trim()
+        val description = commandDescriptionInput.text.toString().trim()
+        val examples = commandExamplesInput.text.toString()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase().replace('ё', 'е') }
+            .toList()
+        val instructions = commandInstructionsInput.text.toString().trim()
+        if (name.isBlank() || instructions.isBlank() || examples.isEmpty()) {
+            status.text = "Нужны название, инструкция и хотя бы одна фраза вызова."
+            return
+        }
+        if (name.length > 80 || description.length > 500 ||
+            instructions.length > 2_500 || examples.size > 8 ||
+            examples.any { it.length > 180 }
+        ) {
+            status.text = "Превышен лимит поля: название 80, описание 500, инструкция 2500, примеры 8 × 180 символов."
+            return
+        }
+        val payload = JSONObject()
+            .put("name", name)
+            .put("description", description)
+            .put("instructions", instructions)
+            .put("examples", JSONArray(examples))
+            .put("enabled", true)
+            .put("confirmed", true)
+        selectedCommandId?.let { payload.put("command_id", it) }
+        confirm(
+            if (selectedCommandId == null) "Создать пользовательскую команду?" else "Обновить пользовательскую команду?",
+            "Команда будет сохранена как инструкция для локальной модели. Она не получает права запускать произвольные приложения или обходить подтверждения."
+        ) {
+            runApi(
+                "Сохранение команды",
+                "/api/v1/commands/save",
+                payload,
+                null
+            ) { result ->
+                selectedCommandId = result.optJSONObject("command")?.optString("id")
+                status.text = "Команда сохранена."
+                loadCommands()
+            }
+        }
+    }
+
+    private fun setCommandEnabled(item: JSONObject, enabled: Boolean) {
+        val name = item.optString("name")
+        confirm(
+            if (enabled) "Включить команду?" else "Отключить команду?",
+            "Команда «" + name + "» будет " +
+                if (enabled) "участвовать в распознавании." else "исключена из распознавания, но останется сохранённой."
+        ) {
+            val payload = JSONObject()
+                .put("command_id", item.optString("id"))
+                .put("name", name)
+                .put("description", item.optString("description"))
+                .put("instructions", item.optString("instructions"))
+                .put("examples", item.optJSONArray("examples") ?: JSONArray())
+                .put("enabled", enabled)
+                .put("confirmed", true)
+            runApi(
+                "Изменение команды",
+                "/api/v1/commands/save",
+                payload,
+                null
+            ) { loadCommands() }
+        }
+    }
+
+    private fun deleteCommand(item: JSONObject) {
+        confirm(
+            "Удалить команду?",
+            "«" + item.optString("name") + "» будет удалена из локального списка команд."
+        ) {
+            runApi(
+                "Удаление команды",
+                "/api/v1/commands/delete",
+                JSONObject()
+                    .put("command_id", item.optString("id"))
+                    .put("confirmed", true),
+                null
+            ) {
+                if (selectedCommandId == item.optString("id")) {
+                    selectedCommandId = null
+                }
+                loadCommands()
+            }
+        }
+    }
+
+    private fun testCommandMatch() {
+        val query = commandMatchInput.text.toString().trim()
+        if (query.isBlank()) {
+            status.text = "Введи фразу для проверки."
+            return
+        }
+        runApi(
+            "Проверка распознавания",
+            "/api/v1/commands/match",
+            JSONObject().put("query", query).put("limit", 5),
+            commandMatchOutput
+        ) { payload ->
+            val selected = payload.optJSONObject("selected_command")
+            val candidates = payload.optJSONArray("candidates") ?: JSONArray()
+            val lines = mutableListOf(
+                "Режим: " + payload.optString("selection_mode"),
+                "Кандидатов: " + candidates.length(),
+                ""
+            )
+            if (selected == null) {
+                lines += "Команда не выбрана. Запрос останется обычным сообщением."
+            } else {
+                lines += "Выбрана: " + selected.optString("name")
+                lines += selected.optString("description")
+            }
+            for (index in 0 until candidates.length()) {
+                val item = candidates.optJSONObject(index) ?: continue
+                lines += ""
+                lines += (index + 1).toString() + ". " + item.optString("name")
+                lines += "  Совпадение: " + item.optDouble("match_score", 0.0)
+            }
+            commandMatchOutput.text = lines.joinToString("\n").take(8_000)
+        }
     }
 
     private fun recordCard(text: String): LinearLayout {
