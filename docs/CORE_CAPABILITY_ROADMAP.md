@@ -150,3 +150,17 @@ Acceptance gates for each added capability:
 - unit tests and API integration tests, including negative cases;
 - observable success/failure state in the client and useful diagnostics;
 - independent benchmark or acceptance test for user-visible quality.
+
+
+## Cross-platform research browser
+
+The new `brain.browser` service is shared by the Windows desktop and Android app.
+
+- `POST /api/v1/browser/search` returns provider-aware public search results with source URLs and separate publication/revision dates.
+- `POST /api/v1/browser/open` validates a public HTTPS URL, checks resolved IP addresses, validates redirects, and extracts bounded readable text and page metadata.
+- Windows exposes a dedicated Browser workspace with query/search, result selection, extracted text, and system-browser handoff.
+- Android exposes a separate Browser activity with search, address navigation, WebView rendering, browser history controls and external-browser handoff.
+- The Android WebView has no JavaScript bridge, no file/content access, disabled mixed content, Safe Browsing, strict TLS-error cancellation and blocked downloads.
+- The server-side reader does not execute page scripts or save retrieved text into training data. It accepts HTML, XHTML, plain text and JSON, up to 2 MB input and 36,000 extracted characters.
+
+Search uses the already-configured research providers. Russian and English Wikipedia are available through the built-in provider when web research is enabled. General web coverage requires an independently configured SearXNG instance with JSON output enabled. The browser does not claim that a search snippet verifies a fact; it preserves links and dates so the original page can be inspected. This stage is a bounded research browser, not a full Chromium replacement and not a download manager.
