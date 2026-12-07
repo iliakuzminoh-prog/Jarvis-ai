@@ -40,7 +40,8 @@ Useful local endpoints:
 - POST /api/v1/commands/list, /save, /delete, /match
 - POST /api/v1/memory/remember, /list, /recall, /forget, /export
 - POST /api/v1/library/add, /import, /list, /search, /get, /delete
-- POST /api/v1/workspace/list, /read, /preview-write, /write, /check
+- POST /api/v1/workspace/list, /read, /preview-write, /write, /check, /inspect
+- POST /api/v1/capabilities/list
 - POST /api/v1/coding/plan, /propose, /review, /apply
 
 A document import or memory write is not a training operation. The services are
@@ -398,3 +399,14 @@ It will faithfully run whatever checkpoint you give it. A random or tiny smoke
 checkpoint will produce poor text. Do not evaluate answer quality until a
 substantial reviewed corpus has been used for training and held-out benchmarks
 show measurable performance.
+
+
+## Live capability catalogue
+
+The local API exposes POST /api/v1/capabilities/list. It returns stable capability
+IDs, categories, short descriptions, API endpoints, current availability,
+whether a route uses the network, whether it can execute project code, and its
+confirmation boundary. The registry currently contains 34 implemented
+route/tool capabilities. Missing services are marked unavailable with a reason;
+ideas that exist only in the roadmap are not counted. The Windows desktop has a
+searchable Capabilities page backed by this endpoint.
