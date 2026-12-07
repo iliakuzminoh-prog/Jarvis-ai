@@ -17,6 +17,7 @@ from brain.research import ResearchService, SearchResult
 from brain.memory import PersistentMemoryStore
 from brain.library import DocumentLibrary
 from brain.workspace import WorkspaceAgent
+from brain.project_inspector import ProjectInspector
 from brain.coding_agent import CodingAgent
 from brain.commands import CustomCommandResolver, CustomCommandStore
 from brain.model import JarvisLanguageModel, ModelConfig
@@ -79,6 +80,7 @@ def local_api_with_capabilities(tmp_path: Path):
         import_root=tmp_path / "document-imports",
     )
     runtime.workspace_agent = WorkspaceAgent(tmp_path / "workspace")
+    runtime.project_inspector = ProjectInspector(runtime.workspace_agent.root)
 
     class ApiFakeCodingGenerator:
         def __call__(self, prompt: str, max_tokens: int) -> str:
@@ -404,6 +406,65 @@ def test_document_library_api_requires_approval_and_indexes_private_sources(
     assert deleted["deleted"] is True
 
 
+
+def test_project_inspection_api_is_read_only_and_returns_project_evidence(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    _, created = _request(
+        base + "/api/v1/workspace/write",
+        method="POST",
+        payload={
+            "path": "sample/package.json",
+            "content": json.dumps({
+                "name": "sample-ui",
+                "scripts": {"build": "vite build", "test": "vitest"},
+            }),
+            "confirmed": True,
+        },
+    )
+    assert created["written"] is True
+
+    _, report = _request(
+        base + "/api/v1/workspace/inspect",
+        method="POST",
+        payload={"probe_toolchains": False},
+    )
+    assert report["object"] == "jarvis.project_inspection"
+    assert report["executed_project_code"] is False
+    assert report["scanned_files"] == 1
+    assert report["projects"][0]["language"] == "Node.js"
+    assert report["projects"][0]["details"]["package_name"] == "sample-ui"
+
+
+
+def test_capability_catalog_reports_only_real_runtime_services(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    status, catalog = _request(
+        base + "/api/v1/capabilities/list",
+        method="POST",
+        payload={},
+    )
+    assert status == 200
+    assert catalog["object"] == "jarvis.capability_catalog"
+    assert catalog["total"] == len(catalog["capabilities"])
+    assert catalog["available_count"] + catalog["unavailable_count"] == catalog["total"]
+
+    items = {item["capability_id"]: item for item in catalog["capabilities"]}
+    assert items["memory.remember"]["available"] is True
+    assert items["library.search"]["available"] is True
+    assert items["workspace.inspect"]["available"] is True
+    assert items["coding.plan"]["available"] is True
+    assert items["research.web"]["available"] is False
+    assert items["knowledge.search"]["available"] is False
+    assert items["workspace.write"]["confirmation"] != "Не требуется"
+
+    ids = [item["capability_id"] for item in catalog["capabilities"]]
+    assert len(ids) == len(set(ids))
+
+
 def test_workspace_api_previews_writes_and_requires_confirmation_for_checks(
     local_api_with_capabilities: str,
 ) -> None:
@@ -505,6 +566,7 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert health["local_tools"] == []
     assert health["knowledge_available"] is False
     assert health["knowledge_documents"] == 0
+    assert health["project_inspector_enabled"] is False
 
     status, models = _request(local_api + "/api/v1/models")
     assert status == 200
@@ -522,6 +584,7 @@ def test_local_health_models_and_openapi(local_api: str) -> None:
     assert "/api/v1/commands/save" in spec["paths"]
     assert "/api/v1/commands/delete" in spec["paths"]
     assert "/api/v1/commands/match" in spec["paths"]
+    assert "/api/v1/workspace/inspect" in spec["paths"]
     assert "use_web_research" in spec["paths"]["/api/v1/ask"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]
     assert "/api/v1/chat" in spec["paths"]
     assert "/api/v1/generate" in spec["paths"]

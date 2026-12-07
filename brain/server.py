@@ -26,6 +26,8 @@ from .research import ResearchService, build_research_service
 from .memory import PersistentMemoryStore
 from .library import DocumentLibrary
 from .workspace import WorkspaceAgent
+from .project_inspector import ProjectInspector
+from .capabilities import build_capability_catalog
 from .coding_agent import CodingAgent, CodingAgentError
 from .commands import CustomCommandResolver, CustomCommandStore
 from .model import JarvisLanguageModel, ModelConfig
@@ -196,6 +198,10 @@ class JarvisRuntime:
         )
         self.workspace_agent = (
             WorkspaceAgent(workspace_root) if workspace_root is not None else None
+        )
+        self.project_inspector = (
+            ProjectInspector(self.workspace_agent.root)
+            if self.workspace_agent is not None else None
         )
         self.coding_agent = (
             CodingAgent(self.workspace_agent, self._generate_coding_text)
@@ -880,6 +886,42 @@ def openapi_document() -> dict[str, Any]:
                     "responses": {"200": {"description": "Evidence result or an explicit no-evidence response"}, "503": {"description": "No local knowledge index configured"}},
                 }
             },
+            "/api/v1/capabilities/list": {
+                "post": {
+                    "summary": "List implemented Jarvis capabilities and their current runtime availability",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object", "properties": {}}}},
+                    },
+                    "responses": {
+                        "200": {"description": "Grounded capability inventory and availability status"},
+                    },
+                }
+            },
+            "/api/v1/workspace/inspect": {
+                "post": {
+                    "summary": "Read-only project structure, manifest, and installed toolchain inspection",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "relative_dir": {"type": "string", "maxLength": 512, "default": ""},
+                                        "probe_toolchains": {"type": "boolean", "default": True},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "Detected project types, manifest metadata, toolchains and available checks"},
+                        "400": {"description": "Invalid project path or request"},
+                        "503": {"description": "Project inspector is not configured"},
+                    },
+                }
+            },
             "/api/v1/coding/plan": {
                 "post": {
                     "summary": "Create a bounded coding plan using the local model",
@@ -1136,6 +1178,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "document_library_enabled": getattr(self.runtime, "document_library", None) is not None,
                     "library_documents": getattr(getattr(self.runtime, "document_library", None), "document_count", 0),
                     "workspace_enabled": getattr(self.runtime, "workspace_agent", None) is not None,
+                    "project_inspector_enabled": getattr(self.runtime, "project_inspector", None) is not None,
                     "coding_agent_enabled": getattr(self.runtime, "coding_agent", None) is not None,
                     "custom_commands_enabled": getattr(self.runtime, "command_store", None) is not None,
                     "custom_command_count": getattr(getattr(self.runtime, "command_store", None), "command_count", 0),
@@ -1190,7 +1233,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             "/api/v1/workspace/read",
             "/api/v1/workspace/preview-write",
             "/api/v1/workspace/write",
+            "/api/v1/capabilities/list",
             "/api/v1/workspace/check",
+            "/api/v1/workspace/inspect",
             "/api/v1/coding/plan",
             "/api/v1/coding/propose",
             "/api/v1/coding/review",
@@ -1214,6 +1259,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         try:
             payload = self.request_payload()
             options = self._generation_options(payload)
+
+            if path == "/api/v1/capabilities/list":
+                self.send_json(200, build_capability_catalog(self.runtime))
+                return
 
             if path.startswith("/api/v1/memory/"):
                 memory = getattr(self.runtime, "memory_store", None)
@@ -1434,6 +1483,17 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 workspace = getattr(self.runtime, "workspace_agent", None)
                 if workspace is None:
                     self.send_json(503, {"error": {"message": "No coding workspace is configured.", "type": "workspace_unavailable"}})
+                    return
+                if path == "/api/v1/workspace/inspect":
+                    inspector = getattr(self.runtime, "project_inspector", None)
+                    if inspector is None:
+                        self.send_json(503, {"error": {"message": "Project inspection is not configured.", "type": "project_inspector_unavailable"}})
+                        return
+                    result = inspector.inspect(
+                        relative_dir=payload.get("relative_dir", ""),
+                        probe_toolchains=payload.get("probe_toolchains", True),
+                    )
+                    self.send_json(200, result)
                     return
                 if path == "/api/v1/workspace/list":
                     files = workspace.list_files(
