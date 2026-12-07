@@ -1,29 +1,44 @@
-# Jarvis Web — бесплатная публикация
+# Jarvis Web on Render
 
-## Что реализовано в первой веб-основе
-- Адаптивный интерфейс для телефона и ПК.
-- Диалог с историей в текущей вкладке.
-- Локальная пользовательская память браузера.
-- Голосовой ввод через Web Speech API; озвучивание можно включить долгим нажатием/контекстным меню микрофона.
-- Чтение небольших текстовых файлов и добавление их содержимого в запрос.
-- Cloudflare Pages Functions gateway: браузер не получает серверный ключ inference.
-- Проверка конфигурации и понятные ошибки, без поддельных ответов.
+## What this deployment provides
 
-## Развертывание бесплатно
-1. Создать Cloudflare Pages проект, подключив этот GitHub-репозиторий.
-2. Установить Build command пустым, Build output directory: `web`, Root directory: `/`.
-3. Файл `wrangler.toml` также описывает Pages output directory.
-4. В Cloudflare Pages → Settings → Variables and Secrets добавить:
-   - `JARVIS_INFERENCE_URL`: HTTPS URL endpoint Jarvis, например `https://your-domain.example/v1/chat/completions`.
-   - `JARVIS_API_KEY`: секрет inference-сервера, если он включён.
-   - `JARVIS_WEB_ACCESS_KEY` (необязательно): общий ключ доступа к веб-интерфейсу.
-5. Перезапустить deployment.
+- One Node.js web service serves the responsive web client and its same-origin API.
+- The API key for the inference provider stays on the server in Render environment variables.
+- The browser sends a separate Jarvis access key. The server validates it before proxying requests.
+- The service includes request-size limits, basic per-IP rate limiting, same-origin checks, security headers, and health reporting.
+- No Electron runtime or paid Node dependencies are required.
 
-## Важно
-- Сам сайт и статические файлы могут размещаться на бесплатном тарифе Cloudflare Pages. Бесплатность и лимиты платформы зависят от актуальных условий Cloudflare.
-- Это веб-клиент и защищённый gateway, а не обученная большая языковая модель.
-- Существующий `brain.server` в репозитории загружает собственный checkpoint. В README прямо указано, что веса не приложены, а модель без обучения не является полезным универсальным ассистентом.
-- Gateway требует доступный из интернета HTTPS inference URL. Сервер на localhost ПК сам по себе недоступен Cloudflare; для подключения ПК нужен безопасный туннель/публичный HTTPS reverse proxy. Не открывайте встроенный HTTP сервер напрямую в интернет.
-- Общий `JARVIS_WEB_ACCESS_KEY` — минимальная защита закрытого тестового сайта, не полноценная пользовательская система аккаунтов. Не публикуйте его и не встраивайте в frontend.
-- Память в этой версии хранится в localStorage конкретного браузера, не синхронизируется между устройствами и не является зашифрованной серверной базой.
-- PDF, изображения, поиск, генерация файлов, Android automation, аккаунты и синхронизированная память ещё не реализованы в веб-клиенте.
+## Render configuration
+
+Create a **Web Service** from this repository:
+
+- Branch: `feature/render-web-deploy`
+- Runtime: Node
+- Build command: `npm install` (there are no third-party runtime dependencies)
+- Start command: `npm start`
+- Plan: Free for an initial test, subject to Render's current limits and sleep behavior.
+- Region: Frankfurt for a European deployment.
+
+Set these environment variables in Render:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `JARVIS_WEB_ACCESS_KEY` | Yes | Random private access key, at least 32 characters. Enter the same value in the Jarvis web settings. |
+| `JARVIS_INFERENCE_URL` | For AI chat | HTTPS OpenAI-compatible Chat Completions endpoint. |
+| `JARVIS_API_KEY` | If provider requires it | Provider key. Kept server-side, never sent to the browser. |
+| `JARVIS_MODEL_NAME` | No | Model identifier accepted by the inference endpoint. |
+
+Do not put provider keys into the browser settings. The browser's access key and the provider's API key are different secrets.
+
+## Local checks
+
+```sh
+npm test
+npm start
+```
+
+Open `http://localhost:10000`. Without `JARVIS_INFERENCE_URL`, the website and health endpoint work, but chat correctly reports that no model is connected.
+
+## Current limitations
+
+This is a web client and secure proxy, not a trained general-purpose model. It does not create model weights. A reachable inference endpoint is required for AI answers. The repository's local training code is not deployed as a hosted inference service by this web deployment.
