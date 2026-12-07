@@ -167,7 +167,7 @@ The Android app now uses the shared API for more than chat and browsing.
 - The mobile coding-agent flow uses the server's existing plan/propose/review/apply endpoints. Apply is unavailable until a successful review and still requires a separate user confirmation.
 - The Android UI keeps API credentials in the existing Android Keystore-backed store and requires HTTPS for remote endpoints.
 
-This is meaningful cross-platform reuse, not yet full parity: Android does not expose the Windows desktop's fixed Python check runner, command-recipe administration, project diff/write editor, or all administrative settings. The Android screens are still native programmatic views rather than a final visual redesign. Android UI behavior has been compile-checked through Gradle CI; physical-device interaction and remote HTTPS setup still need user-device validation.
+This is meaningful cross-platform reuse, not yet full parity: Android now supports command-recipe administration and project diff/write editing, but does not expose the Windows desktop's fixed Python test runner or all administrative settings. The Android screens are still native programmatic views rather than a final visual redesign. Android UI behavior has been compile-checked through Gradle CI; physical-device interaction and remote HTTPS setup still need user-device validation.
 
 ## Cross-platform research browser
 
