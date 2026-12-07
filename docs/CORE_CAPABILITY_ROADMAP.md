@@ -8,8 +8,10 @@ repeatable tests before it is marked complete.
 ## Product boundaries
 
 - Clients: Windows desktop and Android app share the same API and model runtime.
-  Windows currently exposes more workspace and coding controls; Android is a
-  separate client and its feature parity is still being expanded.
+  Windows has the broader administration and fixed test-runner controls. Android
+  now exposes chat, browser, capabilities, memory, private documents, read-only
+  project inspection/file reading, and a reviewed coding-agent workflow. Full
+  feature parity is still in progress.
 - Default inference: local model only. Public web search is a separate, opt-in
   evidence source and never silently switches to a hosted language model.
 - Free-first: prefer open standards, local runtimes, and APIs that do not require
@@ -152,6 +154,20 @@ Acceptance gates for each added capability:
 - observable success/failure state in the client and useful diagnostics;
 - independent benchmark or acceptance test for user-visible quality.
 
+
+
+## Android workspace integration
+
+The Android app now uses the shared API for more than chat and browsing.
+
+- The capability page reads the live server registry and can test the actual API connection through `GET /api/v1/health`.
+- Memory supports list, recall, confirmed save and confirmed delete through the same persistent SQLite service used by Windows.
+- The private document library supports list, search, confirmed add/approval, and confirmed delete.
+- Project intake supports read-only project inspection, workspace listing and file reading; it does not execute project code.
+- The mobile coding-agent flow uses the server's existing plan/propose/review/apply endpoints. Apply is unavailable until a successful review and still requires a separate user confirmation.
+- The Android UI keeps API credentials in the existing Android Keystore-backed store and requires HTTPS for remote endpoints.
+
+This is meaningful cross-platform reuse, not yet full parity: Android does not expose the Windows desktop's fixed Python check runner, command-recipe administration, project diff/write editor, or all administrative settings. The Android screens are still native programmatic views rather than a final visual redesign. Android UI behavior has been compile-checked through Gradle CI; physical-device interaction and remote HTTPS setup still need user-device validation.
 
 ## Cross-platform research browser
 
