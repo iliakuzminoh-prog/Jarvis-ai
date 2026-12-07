@@ -1,0 +1,34 @@
+name: Jarvis web checks
+on:
+  push:
+    paths:
+      - "web/**"
+      - "functions/**"
+      - "wrangler.toml"
+      - ".github/workflows/web-checks.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "functions/**"
+      - "wrangler.toml"
+      - ".github/workflows/web-checks.yml"
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check browser JavaScript
+        run: node --check web/app.js
+      - name: Check Cloudflare Pages Functions
+        run: |
+          node --check functions/api/chat.js
+          node --check functions/api/health.js
+      - name: Verify required web assets
+        run: |
+          test -s web/index.html
+          test -s web/styles.css
+          test -s web/app.js
+          test -s WEB_DEPLOYMENT.md
