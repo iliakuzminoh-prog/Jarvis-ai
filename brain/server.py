@@ -399,7 +399,8 @@ class JarvisRuntime:
         local_tool_result = early_local_tool_result
         if local_tool_result is not None:
             answer = local_tool_result.answer
-            engine = local_tool_result.tool_name            knowledge_reason = "answered_by_local_tool"
+            engine = local_tool_result.tool_name
+            knowledge_reason = "answered_by_local_tool"
             completion_tokens = len(self.tokenizer.encode(answer))
             self._completion_state.engine = engine
         else:
