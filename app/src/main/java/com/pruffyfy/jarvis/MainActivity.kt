@@ -2,6 +2,8 @@ package com.pruffyfy.jarvis
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -9,6 +11,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -24,6 +30,7 @@ import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.util.Locale
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -490,6 +497,13 @@ class MainActivity : Activity() {
     private lateinit var browserButton: Button
     private lateinit var workspaceButton: Button
     private lateinit var newChatButton: Button
+    private lateinit var voiceButton: Button
+    private lateinit var speakButton: Button
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var textToSpeech: TextToSpeech? = null
+    private var speechOutputReady = false
+    private var speechInputActive = false
+    private var lastAssistantResponse = ""
 
     private val preferences by lazy {
         getSharedPreferences("jarvis", MODE_PRIVATE)
@@ -508,6 +522,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         buildUi()
+        initializeSpeechOutput()
         val migrationStatus = migrateLegacyApiKey()
         restoreConversation()
         migrationStatus?.let { status.text = it }
@@ -586,6 +601,19 @@ class MainActivity : Activity() {
                 44
             )
         )
+        speakButton = Button(this).apply {
+            text = "🔊"
+            contentDescription = "Озвучить последний ответ Jarvis"
+            textSize = 17f
+            setTextColor(Color.rgb(205, 217, 238))
+            background = rounded(Color.rgb(29, 42, 63), 16)
+            isEnabled = false
+            setOnClickListener { speakLastResponse() }
+        }
+        header.addView(
+            speakButton,
+            LinearLayout.LayoutParams(48, 44).apply { leftMargin = 7 }
+        )
         root.addView(header)
 
         status = TextView(this).apply {
@@ -622,6 +650,19 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(29, 33, 43), 22)
         }
         inputRow.addView(input, LinearLayout.LayoutParams(0, 58, 1f))
+
+        voiceButton = Button(this).apply {
+            text = "🎙"
+            contentDescription = "Продиктовать сообщение"
+            textSize = 17f
+            setTextColor(Color.rgb(208, 222, 255))
+            background = rounded(Color.rgb(38, 57, 82), 19)
+            setOnClickListener { startVoiceInput() }
+        }
+        inputRow.addView(
+            voiceButton,
+            LinearLayout.LayoutParams(52, 58).apply { leftMargin = 7 }
+        )
 
         sendButton = Button(this).apply {
             text = "➤"
@@ -955,6 +996,13 @@ class MainActivity : Activity() {
             })
         }
 
+        if (!isUser) {
+            lastAssistantResponse = text
+            if (::speakButton.isInitialized) {
+                speakButton.isEnabled = speechOutputReady && !requestInProgress
+            }
+        }
+
         if (!isUser && sources.isNotEmpty()) {
             sources.forEach { source ->
                 val sourceLabel = buildString {
@@ -1008,9 +1056,191 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun initializeSpeechOutput() {
+        textToSpeech = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                val engine = textToSpeech
+                var languageResult = engine?.setLanguage(Locale.forLanguageTag("ru-RU"))
+                    ?: TextToSpeech.LANG_NOT_SUPPORTED
+                if (languageResult < 0) {
+                    languageResult = engine?.setLanguage(Locale.getDefault())
+                        ?: TextToSpeech.LANG_NOT_SUPPORTED
+                }
+                speechOutputReady = languageResult >= 0
+                if (::speakButton.isInitialized) {
+                    speakButton.isEnabled =
+                        speechOutputReady && lastAssistantResponse.isNotBlank()
+                }
+                if (!speechOutputReady) {
+                    status.text = "Озвучивание недоступно: установи голосовые данные русского языка в Android."
+                }
+            } else {
+                speechOutputReady = false
+                if (::speakButton.isInitialized) speakButton.isEnabled = false
+                status.text = "Системный синтез речи не запустился."
+            }
+        }
+    }
+
+    private fun speakLastResponse() {
+        val response = lastAssistantResponse.trim()
+        if (response.isBlank()) {
+            status.text = "Пока нечего озвучивать."
+            return
+        }
+        if (!speechOutputReady || textToSpeech == null) {
+            status.text = "Озвучивание недоступно. Проверь системный движок и голосовые данные."
+            return
+        }
+        val text = response.take(3_500)
+        val result = textToSpeech?.speak(
+            text,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "jarvis-answer"
+        ) ?: TextToSpeech.ERROR
+        status.text = when {
+            result == TextToSpeech.ERROR -> "Не удалось запустить озвучивание."
+            response.length > text.length -> "Озвучивается сокращённый ответ. Полный текст остаётся в чате."
+            else -> "Озвучивается последний ответ Jarvis."
+        }
+    }
+
+    private fun startVoiceInput() {
+        if (speechInputActive) {
+            speechRecognizer?.stopListening()
+            status.text = "Завершаю распознавание…"
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.text = "На устройстве нет доступной системной службы распознавания речи."
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                REQUEST_RECORD_AUDIO
+            )
+            return
+        }
+        beginVoiceRecognition()
+    }
+
+    private fun beginVoiceRecognition() {
+        if (speechRecognizer == null) {
+            speechRecognizer = try {
+                SpeechRecognizer.createSpeechRecognizer(this).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            status.text = "Слушаю. Скажи сообщение, затем проверь распознанный текст."
+                        }
+
+                        override fun onBeginningOfSpeech() {
+                            status.text = "Речь распознаётся…"
+                        }
+
+                        override fun onRmsChanged(rmsdB: Float) = Unit
+                        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                        override fun onEndOfSpeech() {
+                            status.text = "Обрабатываю речь…"
+                        }
+
+                        override fun onError(error: Int) {
+                            speechInputActive = false
+                            voiceButton.text = "🎙"
+                            voiceButton.isEnabled = !requestInProgress
+                            status.text = when (error) {
+                                SpeechRecognizer.ERROR_AUDIO -> "Ошибка аудиозаписи."
+                                SpeechRecognizer.ERROR_CLIENT -> "Служба распознавания остановила запрос."
+                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон."
+                                SpeechRecognizer.ERROR_NETWORK,
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                    "Системная служба распознавания не смогла выполнить запрос. Офлайн-режим не гарантируется."
+                                SpeechRecognizer.ERROR_NO_MATCH -> "Речь не распознана. Попробуй ещё раз."
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Служба распознавания уже занята."
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Речь не обнаружена."
+                                else -> "Ошибка распознавания речи: " + error
+                            }
+                        }
+
+                        override fun onResults(results: Bundle?) {
+                            speechInputActive = false
+                            voiceButton.text = "🎙"
+                            voiceButton.isEnabled = !requestInProgress
+                            val candidates = results?.getStringArrayList(
+                                SpeechRecognizer.RESULTS_RECOGNITION
+                            )
+                            val recognized = candidates?.firstOrNull()?.trim().orEmpty()
+                            if (recognized.isBlank()) {
+                                status.text = "Не удалось распознать текст. Попробуй ещё раз."
+                            } else {
+                                input.setText(recognized)
+                                input.setSelection(input.text.length)
+                                status.text = "Текст распознан. Проверь его и нажми отправить."
+                            }
+                        }
+
+                        override fun onPartialResults(partialResults: Bundle?) = Unit
+                        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                    })
+                }
+            } catch (error: Exception) {
+                status.text = "Не удалось открыть системное распознавание: " +
+                    (error.message ?: "ошибка службы")
+                null
+            }
+        }
+        val recognizer = speechRecognizer
+        if (recognizer == null) return
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+        try {
+            speechInputActive = true
+            voiceButton.text = "■"
+            voiceButton.isEnabled = true
+            status.text = "Запрашиваю системное распознавание. Офлайн-режим запрошен, но зависит от службы Android."
+            recognizer.startListening(intent)
+        } catch (error: Exception) {
+            speechInputActive = false
+            voiceButton.text = "🎙"
+            voiceButton.isEnabled = !requestInProgress
+            status.text = "Не удалось начать распознавание: " +
+                (error.message ?: "ошибка службы")
+        }
+    }
+
+    @Deprecated("Deprecated in Android API; retained for compatibility with the current Activity base class.")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_RECORD_AUDIO) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            beginVoiceRecognition()
+        } else {
+            status.text = "Разрешение микрофона не выдано. Остальные функции Jarvis работают без него."
+        }
+    }
+
     private fun setControlsEnabled(enabled: Boolean) {
         input.isEnabled = enabled
         sendButton.isEnabled = enabled
+        voiceButton.isEnabled = enabled && !speechInputActive
+        speakButton.isEnabled = enabled && speechOutputReady && lastAssistantResponse.isNotBlank()
         settingsButton.isEnabled = enabled
         browserButton.isEnabled = enabled
         workspaceButton.isEnabled = enabled
@@ -1033,12 +1263,28 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        speechInputActive = false
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+            // The recognition service may already have disconnected.
+        }
+        speechRecognizer = null
+        try {
+            textToSpeech?.stop()
+            textToSpeech?.shutdown()
+        } catch (_: Exception) {
+            // Ignore shutdown failures from a system TTS engine.
+        }
+        textToSpeech = null
         executor.shutdownNow()
         super.onDestroy()
     }
 
     private companion object {
         const val API_KEY_NAME = "provider.api_key.v1"
+        const val REQUEST_RECORD_AUDIO = 4_137
     }
 }
 
