@@ -488,6 +488,7 @@ class MainActivity : Activity() {
     private lateinit var sendButton: Button
     private lateinit var settingsButton: Button
     private lateinit var browserButton: Button
+    private lateinit var workspaceButton: Button
     private lateinit var newChatButton: Button
 
     private val preferences by lazy {
@@ -634,6 +635,19 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(62, 58).apply { leftMargin = 9 }
         )
         root.addView(inputRow)
+
+        workspaceButton = Button(this).apply {
+            text = "Память, документы и проекты"
+            setTextColor(Color.rgb(210, 224, 255))
+            background = rounded(Color.rgb(39, 55, 74), 18)
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, WorkspaceActivity::class.java))
+            }
+        }
+        root.addView(
+            workspaceButton,
+            LinearLayout.LayoutParams(-1, 48).apply { topMargin = 10 }
+        )
 
         browserButton = Button(this).apply {
             text = "Открыть браузер Jarvis"
@@ -999,6 +1013,7 @@ class MainActivity : Activity() {
         sendButton.isEnabled = enabled
         settingsButton.isEnabled = enabled
         browserButton.isEnabled = enabled
+        workspaceButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
         sendButton.alpha = if (enabled) 1f else 0.55f
     }
@@ -1540,6 +1555,763 @@ class BrowserActivity : Activity() {
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
             webView.destroy()
         }
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+}
+
+
+/**
+ * Android workspace backed by the same authenticated Jarvis API as Windows.
+ * Persistent/destructive actions are confirmed in the UI. Applying a coding
+ * patch requires both successful review and a second explicit confirmation.
+ */
+class WorkspaceActivity : Activity() {
+    private val preferences by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
+    private val secureStore by lazy { SecureStringStore(applicationContext) }
+    private val executor = Executors.newSingleThreadExecutor()
+
+    @Volatile private var requestInProgress = false
+
+    private lateinit var status: TextView
+    private lateinit var capabilitiesOutput: TextView
+    private lateinit var memoryContentInput: EditText
+    private lateinit var memoryCategoryInput: EditText
+    private lateinit var memoryQueryInput: EditText
+    private lateinit var memoryList: LinearLayout
+    private lateinit var libraryTitleInput: EditText
+    private lateinit var libraryContentInput: EditText
+    private lateinit var libraryRightsInput: EditText
+    private lateinit var libraryQueryInput: EditText
+    private lateinit var libraryList: LinearLayout
+    private lateinit var projectPathInput: EditText
+    private lateinit var projectOutput: TextView
+    private lateinit var filePathInput: EditText
+    private lateinit var fileOutput: TextView
+    private lateinit var codingTaskInput: EditText
+    private lateinit var codingOutput: TextView
+
+    private var codingSessionId: String? = null
+    private var codingReviewPassed = false
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        buildWorkspaceUi()
+    }
+
+    private fun buildWorkspaceUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 10, 14, 12)
+            setBackgroundColor(Color.rgb(13, 15, 21))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            Button(this).apply {
+                text = "‹ Назад"
+                textSize = 11f
+                setTextColor(Color.LTGRAY)
+                background = rounded(Color.rgb(29, 33, 43), 15)
+                setOnClickListener { finish() }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 44)
+        )
+        header.addView(
+            TextView(this).apply {
+                text = "JARVIS  /  WORKSPACE"
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                letterSpacing = 0.045f
+                setTextColor(Color.WHITE)
+                setPadding(12, 0, 0, 0)
+            },
+            LinearLayout.LayoutParams(0, 48, 1f)
+        )
+        root.addView(header)
+
+        status = TextView(this).apply {
+            text = "Панели используют подключённый Jarvis API. Локальные данные остаются на сервере."
+            textSize = 10.5f
+            setTextColor(Color.rgb(157, 170, 194))
+            setPadding(2, 6, 2, 8)
+        }
+        root.addView(status)
+
+        val scroll = ScrollView(this).apply { isFillViewport = false }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+
+        buildCapabilitiesSection(content)
+        buildMemorySection(content)
+        buildLibrarySection(content)
+        buildProjectSection(content)
+        buildCodingSection(content)
+    }
+
+    private fun section(parent: LinearLayout, title: String, description: String): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 13, 14, 14)
+            background = rounded(Color.rgb(20, 27, 40), 16)
+        }
+        parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 })
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        })
+        card.addView(TextView(this).apply {
+            text = description
+            textSize = 10.5f
+            setTextColor(Color.rgb(151, 164, 186))
+            setPadding(0, 4, 0, 9)
+        })
+        return card
+    }
+
+    private fun addInput(
+        parent: LinearLayout,
+        hint: String,
+        multiline: Boolean = false,
+        defaultText: String = ""
+    ): EditText {
+        val field = EditText(this).apply {
+            this.hint = hint
+            setText(defaultText)
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(120, 132, 151))
+            setPadding(12, 9, 12, 9)
+            background = rounded(Color.rgb(29, 33, 43), 13)
+            if (multiline) {
+                minLines = 3
+                maxLines = 7
+                gravity = Gravity.TOP or Gravity.START
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            } else {
+                setSingleLine(true)
+            }
+        }
+        parent.addView(
+            field,
+            LinearLayout.LayoutParams(-1, if (multiline) -2 else 46).apply { bottomMargin = 7 }
+        )
+        return field
+    }
+
+    private fun addAction(
+        parent: LinearLayout,
+        label: String,
+        primary: Boolean = false,
+        action: () -> Unit
+    ) {
+        parent.addView(
+            Button(this).apply {
+                text = label
+                textSize = 11.5f
+                setTextColor(if (primary) Color.WHITE else Color.rgb(205, 217, 238))
+                background = rounded(
+                    if (primary) Color.rgb(54, 105, 242) else Color.rgb(37, 48, 66),
+                    14
+                )
+                setOnClickListener { action() }
+            },
+            LinearLayout.LayoutParams(-1, 44).apply { bottomMargin = 6 }
+        )
+    }
+
+    private fun addOutput(parent: LinearLayout, initial: String): TextView {
+        val view = TextView(this).apply {
+            text = initial
+            textSize = 10.5f
+            setTextColor(Color.rgb(193, 205, 224))
+            setPadding(10, 9, 10, 9)
+            background = rounded(Color.rgb(12, 18, 28), 12)
+        }
+        parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 3 })
+        return view
+    }
+
+    private fun buildCapabilitiesSection(parent: LinearLayout) {
+        val card = section(
+            parent,
+            "Возможности Jarvis",
+            "Реестр показывает только подключённые серверные функции, а не планы на будущее."
+        )
+        capabilitiesOutput = addOutput(card, "Каталог ещё не загружен.")
+        addAction(card, "Обновить список возможностей", primary = true) {
+            runApi(
+                "Загрузка каталога",
+                "/api/v1/capabilities/list",
+                JSONObject(),
+                capabilitiesOutput
+            ) { payload ->
+                val entries = payload.optJSONArray("capabilities") ?: JSONArray()
+                val available = payload.optInt("available_count", 0)
+                val total = payload.optInt("total", entries.length())
+                val lines = mutableListOf(
+                    "Доступно: " + available + " из " + total,
+                    "Не подключено: " + payload.optInt(
+                        "unavailable_count",
+                        maxOf(0, total - available)
+                    ),
+                    ""
+                )
+                for (index in 0 until entries.length()) {
+                    val item = entries.optJSONObject(index) ?: continue
+                    val mark = if (item.optBoolean("available")) "●" else "○"
+                    lines += mark + " " + item.optString(
+                        "name",
+                        item.optString("capability_id")
+                    )
+                    lines += "  " + item.optString("description")
+                    lines += "  " + item.optString("endpoint")
+                }
+                capabilitiesOutput.text = lines.joinToString("\n").take(18_000)
+            }
+        }
+    }
+
+    private fun buildMemorySection(parent: LinearLayout) {
+        val card = section(
+            parent,
+            "Долговременная память",
+            "Записи хранятся отдельно от весов модели. Сохранение и удаление требуют подтверждения."
+        )
+        memoryContentInput = addInput(card, "Что Jarvis должен запомнить?", multiline = true)
+        memoryCategoryInput = addInput(card, "Категория: preferences, project, general…", defaultText = "general")
+        addAction(card, "Сохранить в память", primary = true) { saveMemory() }
+
+        memoryQueryInput = addInput(card, "Найти запись в памяти")
+        addAction(card, "Поиск по памяти") { recallMemory() }
+        addAction(card, "Показать все записи") { loadMemory() }
+        memoryList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(memoryList)
+    }
+
+    private fun saveMemory() {
+        val value = memoryContentInput.text.toString().trim()
+        val category = memoryCategoryInput.text.toString().trim().ifBlank { "general" }
+        if (value.isBlank()) {
+            status.text = "Сначала введи текст записи."
+            return
+        }
+        confirm(
+            "Сохранить запись?",
+            "Текст будет записан в локальную базу памяти Jarvis. Он не будет автоматически добавлен в обучение."
+        ) {
+            runApi(
+                "Сохранение памяти",
+                "/api/v1/memory/remember",
+                JSONObject()
+                    .put("content", value)
+                    .put("category", category)
+                    .put("confirmed", true),
+                null
+            ) {
+                memoryContentInput.text.clear()
+                loadMemory()
+            }
+        }
+    }
+
+    private fun loadMemory() {
+        runApi(
+            "Загрузка памяти",
+            "/api/v1/memory/list",
+            JSONObject().put("limit", 100),
+            null
+        ) { payload ->
+            renderMemory(payload.optJSONArray("entries") ?: JSONArray())
+        }
+    }
+
+    private fun recallMemory() {
+        val query = memoryQueryInput.text.toString().trim()
+        if (query.isBlank()) {
+            loadMemory()
+            return
+        }
+        runApi(
+            "Поиск памяти",
+            "/api/v1/memory/recall",
+            JSONObject().put("query", query).put("limit", 20),
+            null
+        ) { payload ->
+            renderMemory(payload.optJSONArray("entries") ?: JSONArray())
+        }
+    }
+
+    private fun renderMemory(entries: JSONArray) {
+        memoryList.removeAllViews()
+        if (entries.length() == 0) {
+            memoryList.addView(TextView(this).apply {
+                text = "Записей не найдено."
+                setTextColor(Color.rgb(151, 164, 186))
+                textSize = 11f
+            })
+            return
+        }
+        for (index in 0 until entries.length()) {
+            val item = entries.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            val card = recordCard(
+                "[" + item.optString("category", "general") + "] " +
+                    item.optString("content").take(1_200)
+            )
+            addAction(card, "Удалить запись") {
+                confirm(
+                    "Удалить запись памяти?",
+                    "Запись будет удалена из локальной базы Jarvis. Это действие нельзя отменить."
+                ) {
+                    runApi(
+                        "Удаление памяти",
+                        "/api/v1/memory/forget",
+                        JSONObject().put("memory_id", id),
+                        null
+                    ) { loadMemory() }
+                }
+            }
+            memoryList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6 })
+        }
+    }
+
+    private fun buildLibrarySection(parent: LinearLayout) {
+        val card = section(
+            parent,
+            "Локальная библиотека документов",
+            "Документы не становятся частью обучения. Добавление разрешает локальный поиск по их содержимому."
+        )
+        libraryTitleInput = addInput(card, "Название документа")
+        libraryRightsInput = addInput(
+            card,
+            "Основание прав: например, собственный текст пользователя",
+            defaultText = "user-provided content"
+        )
+        libraryContentInput = addInput(card, "Текст документа", multiline = true)
+        addAction(card, "Добавить документ", primary = true) { addLibraryDocument() }
+        libraryQueryInput = addInput(card, "Поисковый запрос по документам")
+        addAction(card, "Поиск по библиотеке") { searchLibrary() }
+        addAction(card, "Показать все документы") { loadLibrary() }
+        libraryList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(libraryList)
+    }
+
+    private fun addLibraryDocument() {
+        val title = libraryTitleInput.text.toString().trim()
+        val text = libraryContentInput.text.toString().trim()
+        val rights = libraryRightsInput.text.toString().trim()
+        if (title.isBlank() || text.isBlank() || rights.isBlank()) {
+            status.text = "Для документа нужны название, текст и основание прав."
+            return
+        }
+        confirm(
+            "Добавить документ и разрешить поиск?",
+            "Jarvis сохранит текст в локальной библиотеке и включит его в поиск. Проверь, что у тебя есть право использовать этот материал."
+        ) {
+            runApi(
+                "Добавление документа",
+                "/api/v1/library/add",
+                JSONObject()
+                    .put("title", title)
+                    .put("content", text)
+                    .put("rights_basis", rights)
+                    .put("source_ref", "android-user:" + System.currentTimeMillis())
+                    .put("approved_for_retrieval", true),
+                null
+            ) {
+                libraryTitleInput.text.clear()
+                libraryContentInput.text.clear()
+                loadLibrary()
+            }
+        }
+    }
+
+    private fun loadLibrary() {
+        runApi(
+            "Загрузка библиотеки",
+            "/api/v1/library/list",
+            JSONObject().put("limit", 100),
+            null
+        ) { payload ->
+            renderLibrary(payload.optJSONArray("documents") ?: JSONArray())
+        }
+    }
+
+    private fun searchLibrary() {
+        val query = libraryQueryInput.text.toString().trim()
+        if (query.isBlank()) {
+            loadLibrary()
+            return
+        }
+        runApi(
+            "Поиск по библиотеке",
+            "/api/v1/library/search",
+            JSONObject().put("query", query).put("limit", 30),
+            null
+        ) { payload ->
+            renderLibrary(payload.optJSONArray("results") ?: JSONArray())
+        }
+    }
+
+    private fun renderLibrary(entries: JSONArray) {
+        libraryList.removeAllViews()
+        if (entries.length() == 0) {
+            libraryList.addView(TextView(this).apply {
+                text = "Документы не найдены."
+                setTextColor(Color.rgb(151, 164, 186))
+                textSize = 11f
+            })
+            return
+        }
+        for (index in 0 until entries.length()) {
+            val item = entries.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            val documentContent = item.optString("content")
+            val snippet = item.optString("snippet")
+            val displayed = if (documentContent.isNotBlank()) documentContent else snippet
+            val card = recordCard(
+                item.optString("title", "Документ") + "\n" + displayed.take(900)
+            )
+            addAction(card, "Удалить документ") {
+                confirm(
+                    "Удалить документ?",
+                    "Документ будет удалён из локальной библиотеки и перестанет участвовать в поиске."
+                ) {
+                    runApi(
+                        "Удаление документа",
+                        "/api/v1/library/delete",
+                        JSONObject().put("document_id", id),
+                        null
+                    ) { loadLibrary() }
+                }
+            }
+            libraryList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6 })
+        }
+    }
+
+    private fun buildProjectSection(parent: LinearLayout) {
+        val card = section(
+            parent,
+            "Проекты и файлы",
+            "Анализ проекта и чтение файлов выполняются без запуска кода. Запуск тестов доступен только в Windows workspace."
+        )
+        projectPathInput = addInput(
+            card,
+            "Папка проекта внутри JarvisWorkspace (пусто — корень)",
+            defaultText = ""
+        )
+        projectOutput = addOutput(card, "Отчёт проекта появится здесь.")
+        addAction(card, "Анализировать структуру проекта", primary = true) {
+            runApi(
+                "Анализ проекта",
+                "/api/v1/workspace/inspect",
+                JSONObject()
+                    .put("relative_dir", projectPathInput.text.toString().trim())
+                    .put("probe_toolchains", false),
+                projectOutput
+            ) { payload ->
+                val projects = payload.optJSONArray("projects") ?: JSONArray()
+                val lines = mutableListOf(
+                    "Просмотрено файлов: " + payload.optInt("scanned_files"),
+                    "Код проекта запускался: " + payload.optBoolean("executed_project_code"),
+                    ""
+                )
+                for (index in 0 until projects.length()) {
+                    val item = projects.optJSONObject(index) ?: continue
+                    lines += item.optString("language") + " · " + item.optString("root")
+                    val details = item.optJSONObject("details")
+                    if (details != null) {
+                        val packageName = details.optString("package_name")
+                        val framework = details.optString("targetFramework")
+                        if (packageName.isNotBlank()) lines += "  Пакет: " + packageName
+                        if (framework.isNotBlank()) lines += "  Framework: " + framework
+                    }
+                }
+                projectOutput.text = lines.joinToString("\n").take(10_000)
+            }
+        }
+        addAction(card, "Список файлов рабочей папки") {
+            runApi(
+                "Список файлов",
+                "/api/v1/workspace/list",
+                JSONObject()
+                    .put("relative_dir", projectPathInput.text.toString().trim())
+                    .put("limit", 100),
+                projectOutput
+            ) { payload ->
+                val files = payload.optJSONArray("files") ?: JSONArray()
+                projectOutput.text = buildString {
+                    append("Файлов: " + files.length() + "\n\n")
+                    for (index in 0 until files.length()) {
+                        val item = files.optJSONObject(index) ?: continue
+                        append(item.optString("path"))
+                        append("\n")
+                    }
+                }.take(12_000)
+            }
+        }
+
+        filePathInput = addInput(card, "Путь к файлу внутри рабочей папки")
+        fileOutput = addOutput(card, "Содержимое файла появится здесь.")
+        addAction(card, "Прочитать файл (без изменения)") {
+            val relativePath = filePathInput.text.toString().trim()
+            if (relativePath.isBlank()) {
+                status.text = "Укажи относительный путь к файлу."
+                return@addAction
+            }
+            runApi(
+                "Чтение файла",
+                "/api/v1/workspace/read",
+                JSONObject().put("path", relativePath),
+                fileOutput
+            ) { payload ->
+                fileOutput.text = payload.optString("content").take(18_000)
+            }
+        }
+    }
+
+    private fun buildCodingSection(parent: LinearLayout) {
+        val card = section(
+            parent,
+            "Coding Agent",
+            "План → предложение патча → ревью → применение после отдельного подтверждения. Самовольного изменения файлов нет."
+        )
+        codingTaskInput = addInput(card, "Опиши задачу для локального coding-agent", multiline = true)
+        codingOutput = addOutput(card, "Результаты coding-agent появятся здесь.")
+        addAction(card, "1. Составить план", primary = true) {
+            val task = codingTaskInput.text.toString().trim()
+            if (task.isBlank()) {
+                status.text = "Сначала опиши задачу."
+                return@addAction
+            }
+            codingSessionId = null
+            codingReviewPassed = false
+            runApi(
+                "Планирование задачи",
+                "/api/v1/coding/plan",
+                JSONObject().put("task", task),
+                codingOutput
+            ) { payload ->
+                codingSessionId = payload.optString("session_id").takeIf { it.isNotBlank() }
+                codingOutput.text = pretty(payload)
+                status.text = if (codingSessionId == null) {
+                    "План не вернул идентификатор сессии."
+                } else {
+                    "План создан. Файлы ещё не менялись."
+                }
+            }
+        }
+        addAction(card, "2. Предложить патч") {
+            withCodingSession { session ->
+                codingReviewPassed = false
+                runApi(
+                    "Предложение патча",
+                    "/api/v1/coding/propose",
+                    JSONObject().put("session_id", session),
+                    codingOutput
+                ) { payload -> codingOutput.text = pretty(payload) }
+            }
+        }
+        addAction(card, "3. Проверить патч") {
+            withCodingSession { session ->
+                runApi(
+                    "Ревью патча",
+                    "/api/v1/coding/review",
+                    JSONObject().put("session_id", session),
+                    codingOutput
+                ) { payload ->
+                    codingReviewPassed = payload.optBoolean("apply_allowed", false)
+                    codingOutput.text = pretty(payload)
+                    status.text = if (codingReviewPassed) {
+                        "Ревью пройдено. Применение всё равно потребует подтверждения."
+                    } else {
+                        "Ревью не разрешило применение. Файлы не изменены."
+                    }
+                }
+            }
+        }
+        addAction(card, "4. Применить после подтверждения", primary = true) {
+            withCodingSession { session ->
+                if (!codingReviewPassed) {
+                    status.text = "Сначала нужен успешный этап ревью."
+                    return@withCodingSession
+                }
+                confirm(
+                    "Применить изменения к файлам?",
+                    "Jarvis запишет только проверенный патч в выделенную рабочую папку. Убедись, что содержимое и список файлов в ревью тебя устраивают."
+                ) {
+                    runApi(
+                        "Применение патча",
+                        "/api/v1/coding/apply",
+                        JSONObject()
+                            .put("session_id", session)
+                            .put("confirmed", true),
+                        codingOutput
+                    ) { payload ->
+                        codingReviewPassed = false
+                        codingOutput.text = pretty(payload)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun withCodingSession(action: (String) -> Unit) {
+        val session = codingSessionId
+        if (session.isNullOrBlank()) {
+            status.text = "Сначала создай план задачи."
+            return
+        }
+        action(session)
+    }
+
+    private fun recordCard(text: String): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(10, 9, 10, 9)
+            background = rounded(Color.rgb(29, 39, 57), 12)
+        }
+        card.addView(TextView(this).apply {
+            this.text = text
+            textSize = 10.5f
+            setTextColor(Color.rgb(205, 216, 233))
+        })
+        return card
+    }
+
+    private fun confirm(title: String, message: String, action: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Подтвердить") { _, _ -> action() }
+            .show()
+    }
+
+    private fun pretty(payload: JSONObject): String {
+        return try {
+            payload.toString(2).take(18_000)
+        } catch (_: Exception) {
+            payload.toString().take(18_000)
+        }
+    }
+
+    private fun runApi(
+        label: String,
+        path: String,
+        payload: JSONObject,
+        output: TextView?,
+        onSuccess: (JSONObject) -> Unit
+    ) {
+        if (requestInProgress) {
+            status.text = "Дождись завершения предыдущего запроса."
+            return
+        }
+        requestInProgress = true
+        status.text = label + ": запрос к Jarvis API…"
+        output?.text = "Выполняется…"
+
+        executor.execute {
+            var response: JSONObject? = null
+            var failure: String? = null
+            try {
+                response = postApi(path, payload)
+            } catch (error: Exception) {
+                failure = error.message ?: "Неизвестная ошибка API."
+            }
+            runOnUiThread {
+                requestInProgress = false
+                val result = response
+                if (result != null) {
+                    status.text = label + ": готово"
+                    onSuccess(result)
+                } else {
+                    val message = failure ?: "Запрос не выполнен."
+                    status.text = label + ": ошибка"
+                    output?.text = message.take(1_500)
+                }
+            }
+        }
+    }
+
+    private fun postApi(path: String, payload: JSONObject): JSONObject {
+        val configuredEndpoint = preferences.getString("endpoint", "").orEmpty().trim()
+        OpenAiCompatibleEngine.validateEndpoint(configuredEndpoint)
+        val endpointUri = URI(configuredEndpoint)
+        val origin = URI(
+            endpointUri.scheme,
+            null,
+            endpointUri.host,
+            endpointUri.port,
+            null,
+            null,
+            null
+        ).toASCIIString().trimEnd('/')
+        val connection = (URL(origin + path).openConnection() as HttpURLConnection)
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 60_000
+            connection.doOutput = true
+            connection.useCaches = false
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            val apiKey = secureStore.get("provider.api_key.v1").orEmpty()
+            if (apiKey.isNotBlank()) {
+                connection.setRequestProperty("Authorization", "Bearer " + apiKey)
+            }
+            connection.outputStream.use { output ->
+                output.write(payload.toString().toByteArray(StandardCharsets.UTF_8))
+            }
+
+            val responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+            val body = stream?.bufferedReader(StandardCharsets.UTF_8)
+                ?.use { it.readText().take(2_000_001) }
+                .orEmpty()
+            if (body.length > 2_000_000) {
+                throw IllegalStateException("Ответ Jarvis API слишком большой.")
+            }
+            if (responseCode !in 200..299) {
+                val message = try {
+                    JSONObject(body).optJSONObject("error")
+                        ?.optString("message")
+                        ?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                    null
+                }
+                throw IllegalStateException(
+                    message ?: "Jarvis API вернул HTTP " + responseCode
+                )
+            }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun rounded(color: Int, radiusDp: Int): GradientDrawable {
+        val density = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radiusDp * density
+        }
+    }
+
+    override fun onDestroy() {
         executor.shutdownNow()
         super.onDestroy()
     }
