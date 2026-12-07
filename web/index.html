@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#080d18"><meta name="description" content="Jarvis — персональный ИИ-помощник">
+  <title>JARVIS — персональный ИИ</title><link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><div class="brand-mark">J</div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div>
+      <button class="new-chat" id="newChat">＋ Новый диалог</button>
+      <div class="side-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <button class="nav active" data-panel="chat">◈ <span>Ассистент</span></button>
+      <button class="nav" data-panel="memory">⌁ <span>Память</span></button>
+      <button class="nav" data-panel="tools">⌘ <span>Инструменты</span></button>
+      <button class="nav" data-panel="settings">⚙ <span>Настройки</span></button>
+      <div class="sidebar-bottom"><span class="status-dot"></span><span id="connectionLabel">Проверка соединения…</span><button id="checkHealth" title="Проверить сервер">↻</button></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><button class="mobile-menu" id="menuToggle">☰</button><div class="top-title"><span class="eyebrow">PERSONAL AI SYSTEM</span><b id="pageTitle">Ассистент</b></div><div class="top-actions"><span class="model-pill" id="modelState">Модель не подключена</span><button class="icon-button" id="settingsShortcut" title="Настройки">⚙</button></div></header>
+      <section class="view active" id="chatView">
+        <div class="welcome" id="welcome"><div class="orb"><span></span></div><div class="eyebrow">СИСТЕМА ГОТОВА К РАБОТЕ</div><h1>Чем займёмся<br><em>сегодня?</em></h1><p>Я — Jarvis. Подключи ИИ-модель в настройках, и мы сможем работать вместе.</p>
+          <div class="suggestions"><button data-prompt="Составь план изучения сложной темы и проверь его источниками.">Исследовать тему <span>↗</span></button><button data-prompt="Помоги разобраться в ошибке в моём коде.">Разобрать код <span>⌘</span></button><button data-prompt="Суммируй этот документ и выдели главное.">Работа с документами <span>▤</span></button></div>
+        </div>
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <div class="composer-wrap"><div class="attachment-list" id="attachmentList"></div><form class="composer" id="chatForm"><input type="file" id="fileInput" hidden multiple accept=".txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.pdf"><button type="button" class="tool-button" id="attachButton" title="Прикрепить текстовый файл">＋</button><textarea id="prompt" rows="1" placeholder="Напиши сообщение Jarvis…" aria-label="Сообщение"></textarea><button type="button" class="tool-button" id="voiceButton" title="Голосовой ввод">🎙</button><button class="send-button" id="sendButton" type="submit" aria-label="Отправить">↑</button></form><div class="composer-note">Проверяй важные ответы. Jarvis может ошибаться. Не отправляй пароли и секретные ключи.</div></div>
+      </section>
+      <section class="view" id="memoryView"><div class="panel-heading"><span class="eyebrow">ПЕРСОНАЛЬНЫЙ КОНТЕКСТ</span><h2>Память Jarvis</h2><p>Пока память хранится только в этом браузере на этом устройстве.</p></div><div class="memory-card"><label for="memoryText">Заметки, которые Jarvis будет получать вместе с запросом</label><textarea id="memoryText" rows="9" placeholder="Предпочтения, текущие проекты, важный контекст…"></textarea><div class="row-actions"><button class="primary-button" id="saveMemory">Сохранить память</button><button class="quiet-button" id="clearMemory">Очистить</button></div><small id="memoryStatus">Локальное хранение браузера</small></div></section>
+      <section class="view" id="toolsView"><div class="panel-heading"><span class="eyebrow">ВОЗМОЖНОСТИ</span><h2>Инструменты</h2><p>Подключаемые функции. Доступность зависит от выбранной модели и серверных модулей.</p></div><div class="tool-grid"><article><b>Голос</b><p>Распознавание речи браузером и озвучивание ответов.</p><span class="tag">Браузерная функция</span></article><article><b>Файлы</b><p>Чтение текстовых файлов и передача содержимого модели.</p><span class="tag">В этой версии</span></article><article><b>Веб-поиск</b><p>Нужен отдельный серверный поисковый модуль. Не имитируем результаты поиска.</p><span class="tag pending">Следующий этап</span></article><article><b>Изображения</b><p>Нужна мультимодальная модель и защищённая передача вложений.</p><span class="tag pending">Следующий этап</span></article><article><b>Генерация файлов</b><p>Нужен изолированный исполнитель задач с проверкой результата.</p><span class="tag pending">Следующий этап</span></article><article><b>Автоматизация</b><p>Будет подключаться через разрешаемые пользователем инструменты.</p><span class="tag pending">Следующий этап</span></article></div></section>
+      <section class="view" id="settingsView"><div class="panel-heading"><span class="eyebrow">КОНФИГУРАЦИЯ</span><h2>Настройки системы</h2><p>Укажи адрес собственного inference-сервера. Секретный ключ хранится только в текущем браузере; для публичного сайта используй серверный секрет.</p></div><div class="settings-card"><label for="endpoint">Адрес API (для диагностики)</label><input id="endpoint" placeholder="https://your-server.example.com"><label for="apiKey">Ключ локального сервера (не для публичного сайта)</label><input id="apiKey" type="password" autocomplete="off" placeholder="Необязательно"><div class="row-actions"><button class="primary-button" id="saveSettings">Сохранить настройки</button><button class="quiet-button" id="testConnection">Проверить подключение</button></div><div id="settingsStatus" class="notice">Для публичного Cloudflare Pages развертывания адрес и ключ задаются серверными переменными JARVIS_INFERENCE_URL и JARVIS_API_KEY.</div></div></section>
+    </main>
+  </div>
+  <script src="/app.js" defer></script>
+</body></html>
