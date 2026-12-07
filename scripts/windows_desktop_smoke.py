@@ -189,7 +189,7 @@ def main() -> None:
         rendered = app.capability_output.get("1.0", "end")
         if "Анализ проекта" not in rendered or "Веб-исследование" not in rendered:
             raise AssertionError("Capability catalogue did not render its test entries")
-        app.capability_filter_var.set("Инспекция")
+        app.capability_filter_var.set("Анализ")
         app._render_capabilities()
         filtered = app.capability_output.get("1.0", "end")
         if "Анализ проекта" not in filtered or "Веб-исследование" in filtered:
