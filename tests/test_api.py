@@ -20,7 +20,6 @@ from brain.workspace import WorkspaceAgent
 from brain.project_inspector import ProjectInspector
 from brain.coding_agent import CodingAgent
 from brain.commands import CustomCommandResolver, CustomCommandStore
-from brain.capabilities import build_capability_catalog
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import JarvisRuntime, create_server
 from brain.tokenizer import JarvisTokenizer

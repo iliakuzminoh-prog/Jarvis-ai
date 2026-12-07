@@ -163,6 +163,40 @@ def main() -> None:
                 f"Desktop controls were not constructed: {missing_controls}"
             )
 
+        app.capabilities = [
+            {
+                "capability_id": "workspace.inspect",
+                "category": "Разработка",
+                "name": "Анализ проекта",
+                "description": "Проверка структуры и средств разработки",
+                "endpoint": "POST /api/v1/workspace/inspect",
+                "available": True,
+                "confirmation": "Не требуется",
+                "availability_reason": None,
+            },
+            {
+                "capability_id": "research.web",
+                "category": "Знания",
+                "name": "Веб-исследование",
+                "description": "Поиск доступен только после настройки провайдера",
+                "endpoint": "POST /api/v1/ask",
+                "available": False,
+                "confirmation": "Включается отдельно для запроса",
+                "availability_reason": "Провайдеры не настроены",
+            },
+        ]
+        app._render_capabilities()
+        rendered = app.capability_output.get("1.0", "end")
+        if "Анализ проекта" not in rendered or "Веб-исследование" not in rendered:
+            raise AssertionError("Capability catalogue did not render its test entries")
+        app.capability_filter_var.set("Инспекция")
+        app._render_capabilities()
+        filtered = app.capability_output.get("1.0", "end")
+        if "Анализ проекта" not in filtered or "Веб-исследование" in filtered:
+            raise AssertionError("Capability catalogue text filter did not work")
+        app.capability_filter_var.set("")
+        app._render_capabilities()
+
         for page in ("memory", "files", "pc", "settings", "overview"):
             app.show_page(page)
 

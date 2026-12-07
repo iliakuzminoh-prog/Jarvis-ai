@@ -135,7 +135,7 @@ service. The catalogue reports live availability, category, purpose, endpoint,
 operation class, network use, project-code execution and confirmation policy.
 It excludes roadmap ideas and inactive providers from the available count.
 
-The catalogue currently contains the implemented route/tool capabilities
+The catalogue currently contains 34 implemented route/tool capabilities
 listed in brain/capabilities.py. This is a starting point for the much larger
 function-library target, not a claim that one thousand functions already exist.
 New capabilities must register a stable ID, input/output contract, provider,
