@@ -1812,13 +1812,13 @@ class WorkspaceActivity : Activity() {
                         .mapNotNull { index -> providers.optString(index).takeIf { it.isNotBlank() } }
                         .joinToString()
                     val report = buildString {
-                        append("Подключено к Jarvis API\\n")
-                        append("Модель: " + result.optString("model", "не указана") + "\\n")
-                        append("Устройство: " + result.optString("device", "не указано") + "\\n")
+                        append("Подключено к Jarvis API\n")
+                        append("Модель: " + result.optString("model", "не указана") + "\n")
+                        append("Устройство: " + result.optString("device", "не указано") + "\n")
                         append("Память: " + if (result.optBoolean("persistent_memory_enabled")) "доступна" else "не подключена")
-                        append("\\nБиблиотека: " + if (result.optBoolean("document_library_enabled")) "доступна" else "не подключена")
-                        append("\\nWorkspace: " + if (result.optBoolean("workspace_enabled")) "доступен" else "не подключён")
-                        append("\\nПоиск: " + if (result.optBoolean("web_research_enabled")) providerNames.ifBlank { "включён" } else "выключен")
+                        append("\nБиблиотека: " + if (result.optBoolean("document_library_enabled")) "доступна" else "не подключена")
+                        append("\nWorkspace: " + if (result.optBoolean("workspace_enabled")) "доступен" else "не подключён")
+                        append("\nПоиск: " + if (result.optBoolean("web_research_enabled")) providerNames.ifBlank { "включён" } else "выключен")
                     }
                     status.text = "Jarvis API подключён"
                     capabilitiesOutput.text = report
