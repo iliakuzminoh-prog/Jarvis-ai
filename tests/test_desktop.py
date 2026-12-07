@@ -133,6 +133,7 @@ def test_desktop_shell_exposes_windows_workspace_sections() -> None:
         "overview",
         "chat",
         "brain",
+        "capabilities",
         "memory",
         "files",
         "pc",
