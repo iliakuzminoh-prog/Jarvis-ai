@@ -1598,6 +1598,7 @@ class WorkspaceActivity : Activity() {
     private lateinit var commandMatchOutput: TextView
     private lateinit var commandList: LinearLayout
     private var selectedCommandId: String? = null
+    private var selectedCommandEnabled = true
 
     private var codingSessionId: String? = null
     private var codingReviewPassed = false
@@ -1659,6 +1660,7 @@ class WorkspaceActivity : Activity() {
         buildLibrarySection(content)
         buildProjectSection(content)
         buildCodingSection(content)
+        buildCommandsSection(content)
         buildCommandsSection(content)
     }
 
@@ -2295,6 +2297,7 @@ class WorkspaceActivity : Activity() {
         }
         addAction(card, "Очистить форму") {
             selectedCommandId = null
+            selectedCommandEnabled = true
             commandNameInput.text.clear()
             commandDescriptionInput.text.clear()
             commandExamplesInput.text.clear()
@@ -2360,6 +2363,7 @@ class WorkspaceActivity : Activity() {
 
     private fun fillCommandForm(item: JSONObject) {
         selectedCommandId = item.optString("id").takeIf { it.isNotBlank() }
+        selectedCommandEnabled = item.optBoolean("enabled", true)
         commandNameInput.setText(item.optString("name"))
         commandDescriptionInput.setText(item.optString("description"))
         val examples = item.optJSONArray("examples") ?: JSONArray()
@@ -2395,7 +2399,7 @@ class WorkspaceActivity : Activity() {
             .put("description", description)
             .put("instructions", instructions)
             .put("examples", JSONArray(examples))
-            .put("enabled", true)
+            .put("enabled", selectedCommandEnabled)
             .put("confirmed", true)
         selectedCommandId?.let { payload.put("command_id", it) }
         confirm(
