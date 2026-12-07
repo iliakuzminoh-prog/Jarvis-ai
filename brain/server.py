@@ -1123,14 +1123,14 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         supplied = self.headers.get("Authorization", "")
         return hmac.compare_digest(supplied, "Bearer " + self.api_key)
 
-    def request_payload(self) -> dict[str, Any]:
+    def request_payload(self, *, max_bytes: int = _MAX_REQUEST_BYTES) -> dict[str, Any]:
         raw_length = self.headers.get("Content-Length", "")
         if not raw_length.isdigit():
             raise ValueError("Content-Length must be a positive integer")
         length = int(raw_length)
-        if not 1 <= length <= _MAX_REQUEST_BYTES:
+        if not 1 <= length <= max_bytes:
             raise ValueError(
-                f"Request body must be between 1 byte and {_MAX_REQUEST_BYTES} bytes"
+                f"Request body must be between 1 byte and {max_bytes} bytes"
             )
         raw = self.rfile.read(length)
         if len(raw) != length:
@@ -1301,7 +1301,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            payload = self.request_payload()
+            workspace_file_routes = {
+                "/api/v1/workspace/preview-write",
+                "/api/v1/workspace/write",
+            }
+            payload = self.request_payload(
+                max_bytes=5_000_000 if path in workspace_file_routes else _MAX_REQUEST_BYTES
+            )
             options = self._generation_options(payload)
 
             if path.startswith("/api/v1/browser/"):
