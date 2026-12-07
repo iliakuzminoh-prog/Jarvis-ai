@@ -1,17 +1,29 @@
 export async function onRequestGet({ env }) {
-  if (!env.JARVIS_INFERENCE_URL) {
-    return Response.json({ ok: true, configured: false, reachable: false }, { headers: { "Cache-Control": "no-store" } });
+  const configured = Boolean(env.JARVIS_INFERENCE_URL);
+  if (!configured) {
+    return Response.json({ ok: true, site: "online", inference: "not_configured", database: Boolean(env.DB) }, {
+      headers: { "Cache-Control": "no-store" }
+    });
   }
   try {
     const target = new URL(env.JARVIS_INFERENCE_URL);
-    target.pathname = target.pathname.replace(/\\/v1\\/chat\\/completions\\/?$/, "") + "/health";
+    if (target.pathname.endsWith("/v1/chat/completions")) {
+      target.pathname = target.pathname.slice(0, -"/v1/chat/completions".length) + "/health";
+    } else {
+      target.pathname = target.pathname.replace(/\/$/, "") + "/health";
+    }
     target.search = "";
     const headers = {};
     if (env.JARVIS_API_KEY) headers.Authorization = `Bearer ${env.JARVIS_API_KEY}`;
     const upstream = await fetch(target, { headers, signal: AbortSignal.timeout(8000) });
     const data = await upstream.json().catch(() => ({}));
-    return Response.json({ ok: upstream.ok, configured: true, reachable: upstream.ok, model: data.model || null, device: data.device || null }, { status: 200, headers: { "Cache-Control": "no-store" } });
+    return Response.json({
+      ok: upstream.ok, site: "online", inference: upstream.ok ? "reachable" : "unavailable",
+      model: data.model || null, device: data.device || null, database: Boolean(env.DB)
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch {
-    return Response.json({ ok: false, configured: true, reachable: false }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ ok: false, site: "online", inference: "unavailable", database: Boolean(env.DB) }, {
+      headers: { "Cache-Control": "no-store" }
+    });
   }
 }
