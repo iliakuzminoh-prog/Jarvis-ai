@@ -2339,7 +2339,8 @@ class JarvisDesktop:
         if not selected or selected[0]>=len(self.custom_commands):
             self.command_status_var.set("Сначала выбери команду")
             return
-        item=self.custom_commands[selected[0]]        enabled=not bool(item.get("enabled",True))
+        item=self.custom_commands[selected[0]]
+        enabled=not bool(item.get("enabled",True))
         from tkinter import messagebox
         action="включить" if enabled else "отключить"
         if not messagebox.askyesno(
