@@ -22,8 +22,8 @@ import torch
 
 from .knowledge import LocalKnowledgeIndex
 from .local_tools import run_local_tool
-from .research import ResearchService, build_research_service
 from .browser import BrowserError, BrowserService
+from .research import ResearchService, build_research_service
 from .memory import PersistentMemoryStore
 from .library import DocumentLibrary
 from .workspace import WorkspaceAgent
@@ -1238,7 +1238,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         {
                             "id": self.runtime.model_name,
                             "object": "model",
-                            "owned_by": "jarvis",                            "source_model": getattr(self.runtime, "model_provenance", {}),
+                            "owned_by": "jarvis",
+                            "source_model": getattr(self.runtime, "model_provenance", {}),
                             "parameters": self.runtime.parameter_count,
                             "device": str(self.runtime.device),
                             "context_length": self.runtime.config.context_length,
