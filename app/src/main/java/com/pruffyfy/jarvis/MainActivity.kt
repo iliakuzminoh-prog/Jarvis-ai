@@ -370,10 +370,7 @@ private class ConversationMemory(context: Context) {
  * Temporary network adapter. The app talks to the Jarvis gateway by default.
  * The provider's model key stays on the server; the app stores only the Jarvis
  * access code in Android Keystore.
- */ The application depends on AssistantEngine,
- * not on this protocol. The future owned model will use another implementation.
- */
-private class OpenAiCompatibleEngine(
+ private class OpenAiCompatibleEngine(
     private val endpoint: String,
     private val apiKey: String,
     private val model: String
