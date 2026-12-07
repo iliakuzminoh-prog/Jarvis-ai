@@ -76,3 +76,17 @@ Or start the checkpoint, local API and desktop window together:
     python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite
 
 The desktop workspace uses Tkinter from the standard Python installation and draws its own interface artwork at runtime. It does not depend on paid UI packages or bundled third-party image, font, voice, or music assets. Its self-hosted mode stops the local API when the window closes. Both desktop modes connect only to localhost, keep bounded conversation context, display the producing engine and list clickable HTTPS sources. The Windows panels manage separate local memory and document-library databases, a local custom-command library, and a dedicated project workspace. The coding agent uses the local model in bounded plan/propose/review/apply stages: at most three files per plan, existing files up to 1.2 KiB in model context, and 512 generated tokens per stage. Malformed JSON and changed files are rejected. Applying a patch requires a separate successful review and user confirmation. Static validation is not behavioral testing, and fixed Python checks are not an OS sandbox. The API abstains when a configured knowledge index lacks enough evidence unless Transformer fallback is explicitly enabled. Jarvis inference runs from the checkpoint on disk and does not call ChatGPT, Gemini, DeepSeek or another hosted model.
+
+
+## Cross-platform browser
+
+Windows desktop and Android share the same Jarvis browser API:
+
+- `POST /api/v1/browser/search` searches the configured public-source providers and returns provider names, titles, URLs, snippets, publication dates and revision dates.
+- `POST /api/v1/browser/open` reads a public HTTPS page into a bounded text view with title, description, fetch time and page metadata. The server-side reader does not execute page scripts, download files or add page text to the training corpus.
+- The Windows desktop has a Browser page with search, result selection, extracted-page reading and an option to open the full website in the system browser.
+- Android has a separate Browser activity with search, address bar, in-app WebView, back/forward/reload, and external-browser handoff. WebView file/content access and mixed content are disabled, downloads are blocked, TLS errors are rejected, and no JavaScript bridge is exposed to websites.
+
+Start the Jarvis API with `--enable-web-research` to enable search. The built-in baseline searches Russian and English Wikipedia. For wider general-web coverage, configure a SearXNG instance with JSON output and pass `--searxng-url` (or set `JARVIS_SEARXNG_URL`). Without that provider, direct HTTPS page reading still works, but general search coverage is limited. Search snippets are leads rather than proof; inspect the original source and its date before treating a claim as confirmed.
+
+The server-side page reader accepts public HTTPS on port 443, checks DNS answers for non-public addresses, validates redirects, and caps response size and extracted text. This is a conservative public-page reader, not a fully featured Chromium clone. The Android WebView renders regular websites locally; the read-only server reader is the common extraction path used by both clients. Neither client downloads arbitrary files in this browser stage.
