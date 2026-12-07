@@ -49,6 +49,28 @@ A document import or memory write is not a training operation. The services are
 separate from the model checkpoint, and all stored information remains local.
 The Windows desktop exposes a My Commands page where the user can create/edit/delete and disable/enable personal recipes, define up to eight example phrases per command, and test recognition against a new phrase. Disabled recipes remain saved but are excluded from matching. Candidate matching first uses lexical/fuzzy matching; when wording differs, a few saved recipes are passed to the local model for semantic selection. The instruction is treated as user-level guidance and cannot grant arbitrary Windows execution. The command-recognition benchmark at `scripts/command_recognition_benchmark.py` reads labelled JSONL cases (`query` plus exact `expected_command` name, or `null` for no match), calls only `/api/v1/commands/match`, and reports exact accuracy, command precision/recall, no-match specificity and per-case predictions. It does not create, edit or delete saved commands. Example: `python scripts/command_recognition_benchmark.py --base-url http://127.0.0.1:8000 --dataset tests/data/command_benchmark.example.jsonl --output command-recognition-report.json`. Add the example commands in the desktop UI first, keeping their names identical to the expected labels. The desktop also exposes user-confirmed memory management, private document add/import/search/delete, workspace browsing/editing with diff preview and confirmation, and a model-assisted coding panel with plan/propose/review/apply stages. The current coding model is deliberately bounded: at most three files per plan, existing source files up to about 1.2 KiB each, and 512 generated tokens per stage. It rejects malformed JSON, validates workspace paths, checks Python syntax, and requires a separate user confirmation to apply. Static review is not behavioral verification, and the coding workflow is not yet a multi-file repair loop or IDE-grade system. The fixed pytest profile executes project code with the current user's permissions and must not be used on untrusted projects.
 
+
+## Android workspace and API connection
+
+The Android app's Workspace activity uses the same server routes as the Windows desktop:
+
+- Capabilities: `POST /api/v1/capabilities/list`.
+- Memory: `POST /api/v1/memory/list`, `/recall`, `/remember`, and `/forget`.
+- Private documents: `POST /api/v1/library/list`, `/search`, `/add`, and `/delete`.
+- Project inspection and file reading: `POST /api/v1/workspace/inspect`, `/list`, and `/read`.
+- Coding agent: `POST /api/v1/coding/plan`, `/propose`, `/review`, and `/apply`.
+
+The UI confirms memory writes, memory deletion, document addition/retrieval approval, document deletion, and patch application. A coding patch cannot be applied until the server reports a successful review. Android's project inspection and file-reading actions are read-only; the current Android workspace does not expose the Windows fixed Python test runner.
+
+To use the Android app against a Jarvis server running on a Windows PC, keep the Jarvis HTTP API bound to loopback and put a trusted HTTPS reverse proxy in front of it. Set `JARVIS_API_KEY` to a random secret of at least 24 characters before starting the API. Example PowerShell:
+
+```powershell
+$env:JARVIS_API_KEY = "REPLACE_WITH_A_RANDOM_SECRET_OF_AT_LEAST_24_CHARACTERS"
+python -m brain.server --checkpoint PATH --tokenizer PATH --host 127.0.0.1 --port 8765
+```
+
+A reverse proxy such as Caddy can terminate TLS and forward to `127.0.0.1:8765`. Configure the Android app with the HTTPS chat-completions endpoint `https://your-host.example/v1/chat/completions`, the Jarvis model ID reported by `GET /api/v1/health`, and the same API key. The app derives the common API origin from this endpoint and uses it for browser, memory, library, workspace and coding routes. Do not expose the plain HTTP inference server directly to the internet, and do not weaken Android's TLS checks to work around an untrusted certificate.
+
 ## Live web research (opt-in)
 
 Jarvis can search public sources while keeping text generation on the local model.
@@ -281,7 +303,7 @@ Or start the local API and desktop window together in one command:
 
     python -m brain.desktop --checkpoint runs/jarvis-sft-01/jarvis-best.pt --tokenizer datasets/processed/tokenizer.model --knowledge-index datasets/knowledge.sqlite --device auto
 
-The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The Windows desktop workspace is built on Python's standard Tkinter library and requires a Python installation with Tcl/Tk enabled. It draws its own abstract vector identity at runtime and adds no third-party UI package or bundled image/font/audio asset. The Windows shell includes Overview, Chat, Browser, My Commands, Capabilities, Memory, Files and Projects, Project Checks, and Settings. Android is a separate client using the same API; its native browser activity supports search, address navigation, WebView rendering, browser history and external-browser handoff. Full feature parity between the clients is still in progress. Chat keeps bounded context in memory, displays the producing engine, shows source references, and opens HTTPS links only. The free-generation and web-search switches are explicit. Both desktop modes connect only to loopback. Memory, document library, workspace and bounded coding-agent stages are connected; Brain and Settings remain informational pages. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
+The self-hosted mode starts the API on 127.0.0.1 and shuts it down when the window closes. The Windows desktop workspace is built on Python's standard Tkinter library and requires a Python installation with Tcl/Tk enabled. It draws its own abstract vector identity at runtime and adds no third-party UI package or bundled image/font/audio asset. The Windows shell includes Overview, Chat, Browser, My Commands, Capabilities, Memory, Files and Projects, Project Checks, and Settings. Android is a separate client using the same API and now has Chat, Browser and Workspace activities. Its Workspace exposes the capability registry, confirmed memory and document-library operations, read-only project inspection/file reading, and a reviewed coding-agent plan/propose/review/apply flow. Android also has a live API health check. Windows still has broader administration and fixed test-runner controls, so full feature parity is not complete. Chat keeps bounded context in memory, displays the producing engine, shows source references, and opens HTTPS links only. The free-generation and web-search switches are explicit. Both desktop modes connect only to loopback. Memory, document library, workspace and bounded coding-agent stages are connected; Brain and Settings remain informational pages. GET /api/v1/health reports runtime status; POST /v1/chat/completions is retained as a transport adapter for the Android client.
 
 For phone access over a network, do not expose the plain HTTP server directly to the internet. Place it behind a trusted HTTPS reverse proxy, set JARVIS_API_KEY to a random secret of at least 24 characters, and configure the Android client with the HTTPS endpoint. The built-in server does not terminate TLS.
 
