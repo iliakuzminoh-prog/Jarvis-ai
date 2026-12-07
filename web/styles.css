@@ -7,7 +7,7 @@ body{margin:0;background:radial-gradient(ellipse at 68% -20%,#142b49 0,transpare
 .brand{display:flex;gap:12px;align-items:center;padding:0 8px 34px}
 .brand-mark{width:39px;height:39px;border:1px solid #5cc9df88;border-radius:13px;display:grid;place-items:center;color:var(--cyan);font-size:23px;font-weight:800;box-shadow:0 0 25px #3ac3dc22}
 .brand b{letter-spacing:3px;font-size:15px}.brand small{display:block;color:#6d829e;font:9px ui-monospace,monospace;letter-spacing:1.2px;margin-top:3px}
-.new-chat,.primary-button{background:linear-gradient(110deg,#3b83c7,#4d70ce);border:0;color:white;border-radius:11px;padding:13px 15px;font:700 13px inherit;cursor:pointer}
+.new-chat,.primary-button{background:linear-gradient(110deg,#3b83c7,#4d70ce);border:0;color:white;border-radius:11px;padding:13px 15px;font:700 13px Manrope,Inter,system-ui,sans-serif;cursor:pointer}
 .side-label,.eyebrow{font:10px ui-monospace,monospace;letter-spacing:1.7px;color:#7890ad}
 .side-label{margin:31px 10px 12px}
 .nav{display:flex;align-items:center;gap:13px;border:0;background:transparent;color:#9aabc1;padding:13px 12px;border-radius:9px;text-align:left;font-size:14px;cursor:pointer}
@@ -22,7 +22,7 @@ body{margin:0;background:radial-gradient(ellipse at 68% -20%,#142b49 0,transpare
 .model-pill{font:10px ui-monospace,monospace;color:#9cb0c8;border:1px solid var(--line);padding:8px 11px;border-radius:30px}
 .icon-button,.mobile-menu{background:transparent;color:#9aabc1;border:1px solid var(--line);border-radius:9px;padding:8px 10px;cursor:pointer}
 .mobile-menu{display:none}
-.install-button{display:flex;align-items:center;gap:8px;background:linear-gradient(115deg,#4a9ebc,#637ce0);border:1px solid #a2edff55;color:white;border-radius:10px;padding:9px 14px;font:700 11px inherit;cursor:pointer;box-shadow:0 5px 20px #3d8dc533}
+.install-button{display:flex;align-items:center;gap:8px;background:linear-gradient(115deg,#4a9ebc,#637ce0);border:1px solid #a2edff55;color:white;border-radius:10px;padding:9px 14px;font:700 11px Manrope,Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 5px 20px #3d8dc533}
 .install-button span{font-size:16px}.install-button.install-ready{box-shadow:0 0 0 3px #68d9e833,0 5px 24px #3d8dc555}
 .view{display:none;flex:1;min-height:0}.view.active{display:flex;flex-direction:column}
 .welcome{margin:auto;max-width:760px;text-align:center;padding:30px 25px 25px}
@@ -35,7 +35,7 @@ h1{font-size:clamp(36px,5.6vw,62px);line-height:1.08;letter-spacing:-2.8px;margi
 h1 em{font-style:normal;color:var(--cyan)}
 .welcome p,.panel-heading p{color:var(--muted);font-size:14px;line-height:1.8;max-width:590px;margin:0 auto}
 .suggestions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:29px}
-.suggestions button{background:#101b2c;border:1px solid var(--line);color:#c6d5e8;border-radius:10px;padding:12px 14px;font:600 11px inherit;cursor:pointer}
+.suggestions button{background:#101b2c;border:1px solid var(--line);color:#c6d5e8;border-radius:10px;padding:12px 14px;font:600 11px Manrope,Inter,system-ui,sans-serif;cursor:pointer}
 .suggestions button:hover{border-color:#477f9e;background:#14253b}.suggestions span{color:var(--cyan);padding-left:12px}
 .messages{width:min(850px,calc(100% - 40px));margin:0 auto;flex:1;overflow:auto;padding:28px 0 18px;display:flex;flex-direction:column;gap:20px}
 .message{display:flex;gap:12px;max-width:100%}.message.user{flex-direction:row-reverse}
@@ -45,7 +45,7 @@ h1 em{font-style:normal;color:var(--cyan)}
 .user .bubble{background:#172743;border-radius:14px 4px 14px 14px}
 .composer-wrap{width:min(850px,calc(100% - 40px));margin:0 auto;padding:10px 0 24px}
 .composer{display:flex;align-items:flex-end;gap:8px;padding:9px;background:#111d2e;border:1px solid #2a3d59;border-radius:15px;box-shadow:0 12px 40px #0005}
-.composer textarea{flex:1;resize:none;max-height:180px;background:transparent;border:0;outline:0;color:var(--text);font:13px/1.6 inherit;padding:8px 5px}
+.composer textarea{flex:1;resize:none;max-height:180px;background:transparent;border:0;outline:0;color:var(--text);font:13px/1.6 Manrope,Inter,system-ui,sans-serif;padding:8px 5px}
 .composer textarea::placeholder{color:#71839b}
 .tool-button,.send-button{height:37px;min-width:37px;border:0;border-radius:10px;background:#1a2b43;color:#a8bdd5;cursor:pointer}
 .send-button{background:linear-gradient(130deg,#4b9fc5,#6279d5);color:white;font-size:20px}
@@ -55,7 +55,7 @@ h1 em{font-style:normal;color:var(--cyan)}
 .panel-heading p{margin:0}
 .memory-card,.settings-card{margin:0 clamp(22px,7vw,90px) 45px;padding:22px;background:#0f1929;border:1px solid var(--line);border-radius:15px;max-width:760px}
 .memory-card label,.settings-card label{display:block;font-size:12px;color:#a9bad0;margin:13px 0 8px}
-.memory-card textarea,.settings-card input{width:100%;background:#091321;border:1px solid #263852;border-radius:9px;padding:12px;color:var(--text);font:12px/1.7 inherit;outline:none}
+.memory-card textarea,.settings-card input{width:100%;background:#091321;border:1px solid #263852;border-radius:9px;padding:12px;color:var(--text);font:12px/1.7 Manrope,Inter,system-ui,sans-serif;outline:none}
 .settings-card input{height:43px}.row-actions{display:flex;gap:10px;margin-top:15px;flex-wrap:wrap}
 .quiet-button{background:transparent;border:1px solid var(--line);color:#aabbd0;border-radius:10px;padding:11px 15px;cursor:pointer}
 .memory-card small{display:block;color:#70839c;margin-top:13px}.notice{font-size:11px;line-height:1.7;color:#9cb0c8;margin-top:17px}
