@@ -1,6 +1,6 @@
 # Jarvis
 
-Jarvis is being developed as a Windows desktop AI workspace backed by a local inference engine. The Android client remains in the repository as a compatibility target, but the primary product direction is the Windows desktop application.
+Jarvis is being developed as a cross-platform AI workspace backed by a shared local inference engine and API. It has a Windows desktop client and a separate Android client. The clients do not yet have full feature parity, but both can use the shared chat, research, and browser services.
 
 ## Repository structure
 
