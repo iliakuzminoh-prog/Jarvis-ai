@@ -465,6 +465,23 @@ def test_capability_catalog_reports_only_real_runtime_services(
     assert len(ids) == len(set(ids))
 
 
+def test_workspace_preview_accepts_files_above_default_api_body_limit(
+    local_api_with_capabilities: str,
+) -> None:
+    base = local_api_with_capabilities
+    content = "x" * 1_100_000
+    _, preview = _request(
+        base + "/api/v1/workspace/preview-write",
+        method="POST",
+        payload={"path": "large-notes.txt", "content": content},
+    )
+    assert preview["exists"] is False
+    assert preview["changed"] is True
+    assert preview["proposed_sha256"] == hashlib.sha256(
+        content.encode("utf-8")
+    ).hexdigest()
+
+
 def test_workspace_api_previews_writes_and_requires_confirmation_for_checks(
     local_api_with_capabilities: str,
 ) -> None:
