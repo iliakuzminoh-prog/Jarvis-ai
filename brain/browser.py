@@ -436,8 +436,8 @@ class BrowserService:
             )
         report = self.research_service.search(query, limit=limit)
         return {
-            "object": "jarvis.browser_search",
             **report.as_dict(),
+            "object": "jarvis.browser_search",
         }
 
     def open(self, url: str) -> dict[str, Any]:
