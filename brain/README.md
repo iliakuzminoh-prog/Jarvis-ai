@@ -62,6 +62,8 @@ The Android app's Workspace activity uses the same server routes as the Windows 
 
 The UI confirms memory writes, memory deletion, document addition/retrieval approval, document deletion, and patch application. A coding patch cannot be applied until the server reports a successful review. Android's project inspection and file-reading actions are read-only; the current Android workspace does not expose the Windows fixed Python test runner.
 
+Android chat also supports tap-to-dictate and manual speech playback. The microphone permission is requested only after the user taps the mic; recognition inserts editable text and never submits automatically. Recording is cancelled when the chat loses focus. The app requests offline recognition, but the installed system speech service may still require network access. Text-to-speech uses the system TTS engine and reads the last Jarvis answer only after the user taps the speaker control.
+
 To use the Android app against a Jarvis server running on a Windows PC, keep the Jarvis HTTP API bound to loopback and put a trusted HTTPS reverse proxy in front of it. Set `JARVIS_API_KEY` to a random secret of at least 24 characters before starting the API. Example PowerShell:
 
 ```powershell
