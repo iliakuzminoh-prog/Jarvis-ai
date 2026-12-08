@@ -86,6 +86,18 @@ The command writes train.txt, validation.txt, a SentencePiece tokenizer, token s
 
 ## 3. Train Jarvis weights
 
+For one reproducible run that prepares the corpus, trains from random
+initialization, and evaluates a separate approved benchmark:
+
+    python -m brain.pipeline --data datasets/reviewed-ru-en.jsonl --benchmark datasets/benchmark.jsonl --output runs/jarvis-ru-en-01 --steps 1000
+
+The pipeline writes a run manifest, input SHA-256 fingerprints, data/tokenizer
+manifests, training logs, best/latest checkpoints, metrics, and benchmark
+predictions. It refuses to overwrite a non-empty experiment folder and never
+calls a hosted chat model. Small datasets are explicitly flagged as pipeline
+experiments, not capable assistant training.
+
+
     python -m brain.train --train-tokens datasets/processed/train.bin --validation-tokens datasets/processed/validation.bin --tokenizer datasets/processed/tokenizer.model --output runs/jarvis-experiment-01 --steps 1000 --sequence-length 1024 --d-model 512 --layers 8 --heads 8 --kv-heads 4 --batch-size 2 --gradient-accumulation 8
 
 Outputs:
@@ -121,3 +133,15 @@ For phone access over a network, do not expose the plain HTTP server directly to
 ## Quality gates
 
 Before describing a checkpoint as useful, require finite training and validation losses, documented improvement over a baseline, a fixed benchmark with Russian/English and multiple task categories, independent grading, regression checks, and review for hallucinations, unsafe behavior and memorization. A single scalar loss is not a measure of assistant usefulness.
+
+## Core integration
+
+The web gateway accepts only a Jarvis-owned inference server. The server
+identifies itself with engine `jarvis-transformer` and model
+`jarvis-own-checkpoint`; generic third-party chat endpoints are rejected.
+For a local gateway process, install Python dependencies, point
+`JARVIS_CHECKPOINT_PATH` at `jarvis-best.pt`, and `JARVIS_TOKENIZER_PATH` at
+`tokenizer.model`. The gateway starts `python -m brain.server` on loopback and
+stops it when the gateway exits. For a separate private host, configure
+`JARVIS_OWN_BRAIN_URL` to the HTTPS `/v1/chat/completions` endpoint and keep
+`JARVIS_BRAIN_API_KEY` server-side.

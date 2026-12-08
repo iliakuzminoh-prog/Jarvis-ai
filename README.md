@@ -5,7 +5,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, tokenizer, OASST1 importer, provenance-aware data preparation, teacher/judge synthetic-data pipeline, pretraining, benchmark evaluation and local inference server.
+- brain/ — Jarvis's own decoder-only Transformer, provenance-aware corpus preparation, one-command training pipeline, checkpoint evaluation and local inference server.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
@@ -20,6 +20,6 @@ See brain/README.md for the reproducible setup, data formats, training commands,
 ## Data and security
 
 - Never commit API keys, personal data, private conversations, unlicensed text, datasets, or model checkpoints.
-- Gemini/teacher models are used only by the offline data-generation or optional evaluation tools. Jarvis inference generates from the checkpoint loaded by brain.server.
+- Jarvis inference uses only checkpoints trained by the Jarvis-owned Transformer. The web gateway rejects endpoints that do not identify themselves as Jarvis's own model.
 - Remote inference must be exposed through HTTPS with a strong API key. The built-in inference server speaks HTTP and does not terminate TLS.
 - The Android application does not modify Android system files or device settings.
