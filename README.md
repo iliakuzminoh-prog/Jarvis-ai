@@ -35,3 +35,24 @@ portable ZIP and Android APK are published as separate GitHub Actions artifacts.
 The product label "Jarvis.pro v65" identifies the active development target.
 It is not a claim that a trained v65 checkpoint exists or outperforms another
 model. That claim requires real training and independent benchmark results.
+
+## Verified v65 work
+
+- Web assistant: separate task profiles for programming, research, conversation and idea generation; explicit failure reporting instead of fabricated answers.
+- Automatic browser memory: extracts selected project context, stable preferences and workflow decisions from user messages, filters obvious sensitive details, merges repeated facts and retrieves relevant facts for later prompts.
+- Conversation recall: search by message content across saved browser chats and include selected excerpts from relevant earlier chats in a new model request.
+- Android memory: AES/GCM-encrypted local chat history and separate encrypted automatic facts, with search across previous conversations and controls to remove facts.
+- Knowledge base: local text-file import and ranked chunk retrieval from anywhere in a document, rather than always sending the beginning of a file.
+- Clients: Android APK build, self-contained Windows desktop wrapper and separate portable Windows package; package metadata is aligned to 65.0.0.
+
+## Scope and limitations that remain
+
+- Browser memory and chat history are local to that browser profile; Android has its own encrypted on-device history. They are not yet a unified cloud account or synchronized memory across devices.
+- Automatic memory is a conservative rule-based extractor and lexical retrieval system, not a trained embedding model. It can miss implicit facts and should be editable by the user.
+- The model laboratory reports server-provided state. No trained `jarvis-best.pt` checkpoint or tokenizer is currently connected to the public Render service. The approximately 27.7M-parameter default architecture is an experimental starting point, not a competent general assistant.
+- Web search, document parsing, vision, image generation and an advanced custom voice are not enabled merely because their UI/status fields exist. They require their actual service modules and deployment configuration.
+- The Windows application currently hosts the shared web interface in WebView2; its native bridge supports a limited allow-list of desktop actions, not unrestricted computer control.
+
+Public web client: https://jarvis-web-uc99.onrender.com/
+
+The product version 65.0.0 labels the client release. It does not imply a trained model of the same version or benchmark superiority.
