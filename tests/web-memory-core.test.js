@@ -4,7 +4,8 @@ import {
   extractMemoryCandidates,
   mergeMemoryFacts,
   findRelatedChats,
-  buildMemoryContext
+  buildMemoryContext,
+  rankKnowledgeChunks
 } from "../web/memory-core.js";
 
 test("automatic memory keeps stable project decisions without a manual note", () => {
@@ -100,4 +101,29 @@ test("recalled facts and past chat excerpts are composed into assistant context"
   assert.match(context, /Автоматическая память Jarvis/);
   assert.match(context, /Связанные прошлые диалоги/);
   assert.match(context, /Память Jarvis/);
+});
+
+test("knowledge retrieval ranks matching chunks from later sections instead of returning only the file beginning", () => {
+  const beginning = "General introduction to the software project. ".repeat(110);
+  const target = "The specialized memory retrieval pipeline keeps chat history encrypted and ranks matching fragments by relevance. ";
+  const docs = [{
+    id: "doc-1",
+    name: "Technical notes",
+    text: beginning + "\\n\\n" + target.repeat(12)
+  }];
+  const matches = rankKnowledgeChunks("memory retrieval pipeline encrypted chat history", docs, 4);
+  assert.ok(matches.length > 0);
+  assert.ok(matches[0].start > 0, "The best match should come from the later section");
+  assert.match(matches[0].excerpt, /memory retrieval pipeline/i);
+});
+
+test("knowledge retrieval returns bounded ranked excerpts from multiple documents", () => {
+  const docs = [
+    { id: "a", name: "First", text: "Build notes. ".repeat(100) },
+    { id: "b", name: "Memory design", text: "Encrypted memory index and cross-chat recall. ".repeat(30) }
+  ];
+  const matches = rankKnowledgeChunks("encrypted memory index recall", docs, 3);
+  assert.ok(matches.length > 0 && matches.length <= 3);
+  assert.equal(matches[0].name, "Memory design");
+  assert.ok(matches.every(item => item.excerpt.length <= 1600));
 });
