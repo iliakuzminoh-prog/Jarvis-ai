@@ -972,7 +972,6 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
 
   function loadSettings() {
     if ($("accessKey")) $("accessKey").value = getAccessKey();
-    if ($("memoryText")) $("memoryText").value = storage.get(KEYS.memory);
     try {
       const saved = JSON.parse(storage.get(KEYS.preferences, "{}"));
       if (saved && typeof saved === "object" && !Array.isArray(saved)) {
@@ -1840,16 +1839,6 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
           ? "Соединение с сайтом проверено. Статус модели показан вверху."
           : "Сайт не ответил на запрос проверки.";
       }
-    });
-    $("clearMemory")?.addEventListener("click", () => {
-      if (!window.confirm("Очистить локальную память Jarvis?")) return;
-      if ($("memoryText")) $("memoryText").value = "";
-      storage.set(KEYS.memory, "");
-      if ($("memorySaveState")) $("memorySaveState").textContent = "Память очищена";
-    });
-    $("memoryText")?.addEventListener("input", () => {
-      storage.set(KEYS.memory, $("memoryText").value);
-      if ($("memorySaveState")) $("memorySaveState").textContent = "Сохранено автоматически";
     });
     $("importKnowledge")?.addEventListener("click", () => $("knowledgeFiles")?.click());
     $("knowledgeFiles")?.addEventListener("change", async event => {
