@@ -115,6 +115,8 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
     assert manifest["configuration"]["experts"] == 4
     assert manifest["training"]["architecture"]["experts_per_token"] == 2
     assert manifest["resource_estimate"]["parameters_total"] == manifest["training"]["parameters"]
+    assert manifest["resource_estimate"]["inference_dtype_bytes"] == 2
+    assert manifest["resource_estimate"]["training_parameter_and_adamw_state_gib_lower_bound"] > 0
     assert Path(manifest["checkpoint"]).is_file()
     assert Path(manifest["tokenizer"]).is_file()
     predictions = output / "benchmark-predictions.jsonl"

@@ -475,11 +475,13 @@ private class JarvisOwnBrainEngine(
             val experts = it.optInt("experts", 1)
             val selectedExperts = it.optInt("experts_per_token", 1)
             val context = it.optInt("context_length", 0)
+            val inferenceDtype = root.optString("inference_dtype")
             buildList {
                 if (active > 0) add("активно ${formatCount(active)}")
                 else if (total > 0) add("${formatCount(total)} параметров")
                 if (experts > 1) add("MoE $selectedExperts/$experts")
                 if (context > 0) add("контекст $context")
+                if (inferenceDtype.isNotBlank()) add(inferenceDtype)
             }.takeIf { values -> values.isNotEmpty() }?.joinToString(" · ")
         }
         val choices = root.optJSONArray("choices")

@@ -59,21 +59,43 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
 
 
 class JarvisRuntime:
-    def __init__(self, checkpoint_path: str | Path, tokenizer_path: str | Path) -> None:
+    def __init__(
+        self,
+        checkpoint_path: str | Path,
+        tokenizer_path: str | Path,
+        *,
+        dtype: str = "auto",
+    ) -> None:
         self.checkpoint_path = Path(checkpoint_path)
         if not self.checkpoint_path.is_file():
             raise FileNotFoundError(self.checkpoint_path)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        requested_dtype = dtype.strip().lower()
+        if requested_dtype not in {"auto", "float32", "bfloat16"}:
+            raise ValueError("dtype must be auto, float32 or bfloat16")
+        if requested_dtype == "auto":
+            use_bfloat16 = self.device.type == "cuda" and torch.cuda.is_bf16_supported()
+            inference_dtype = torch.bfloat16 if use_bfloat16 else torch.float32
+        elif requested_dtype == "bfloat16":
+            if self.device.type != "cuda" or not torch.cuda.is_bf16_supported():
+                raise RuntimeError("bfloat16 inference requires a CUDA device with bf16 support")
+            inference_dtype = torch.bfloat16
+        else:
+            inference_dtype = torch.float32
+
         checkpoint = torch.load(
             self.checkpoint_path,
-            map_location=self.device,
+            map_location="cpu",
             weights_only=True,
         )
         if checkpoint.get("format_version") != 2:
             raise ValueError("Unsupported Jarvis checkpoint format")
         self.config = ModelConfig.from_dict(checkpoint["config"])
-        self.model = JarvisLanguageModel(self.config).to(self.device)
+        self.model = JarvisLanguageModel(self.config)
         self.model.load_state_dict(checkpoint["model_state"])
+        self.model.to(device=self.device, dtype=inference_dtype)
+        del checkpoint
+        self.inference_dtype = str(inference_dtype).replace("torch.", "")
         self.model.eval()
         self.tokenizer = JarvisTokenizer(tokenizer_path)
         if self.tokenizer.vocab_size != self.config.vocab_size:
@@ -152,6 +174,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "engine": "jarvis-transformer",
                 "model": self.runtime.model_name,
                 "device": str(self.runtime.device),
+                "dtype": self.runtime.inference_dtype,
                 "parameters": self.runtime.model.parameter_count(),
                 "architecture": self.runtime.model.architecture_summary(),
             },
@@ -208,6 +231,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "engine": "jarvis-transformer",
                     "model": self.runtime.model_name,
                     "architecture": self.runtime.model.architecture_summary(),
+                    "inference_dtype": self.runtime.inference_dtype,
                     "choices": [{
                         "index": 0,
                         "message": {"role": "assistant", "content": answer},
@@ -233,6 +257,7 @@ def main() -> None:
     parser.add_argument("--tokenizer", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--dtype", choices=("auto", "float32", "bfloat16"), default="auto")
     args = parser.parse_args()
     if not 1 <= args.port <= 65_535:
         raise SystemExit("port must be between 1 and 65535")
@@ -245,7 +270,7 @@ def main() -> None:
             "Put this HTTP server behind a trusted HTTPS reverse proxy."
         )
 
-    runtime = JarvisRuntime(args.checkpoint, args.tokenizer)
+    runtime = JarvisRuntime(args.checkpoint, args.tokenizer, dtype=args.dtype)
     handler = type(
         "ConfiguredJarvisHandler",
         (JarvisRequestHandler,),
@@ -255,7 +280,8 @@ def main() -> None:
     server.daemon_threads = True
     print(
         f"Jarvis own-model server listening on http://{args.host}:{args.port}; "
-        f"device={runtime.device}; parameters={runtime.model.parameter_count():,}"
+        f"device={runtime.device}; dtype={runtime.inference_dtype}; "
+        f"parameters={runtime.model.parameter_count():,}"
     )
     try:
         server.serve_forever()

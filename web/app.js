@@ -385,6 +385,7 @@
             activeParameters ? activeParameters + " активно на токен" : null,
             architecture.context_length ? "контекст " + architecture.context_length : null,
             architecture.experts > 1 ? architecture.experts + " экспертов · top-" + architecture.experts_per_token : null,
+            data.dtype || null,
             data.device || null
           ].filter(Boolean).join(" · ")
         : "";

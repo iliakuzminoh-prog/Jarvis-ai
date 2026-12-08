@@ -473,7 +473,7 @@ class JarvisLanguageModel(nn.Module):
             logits, past_key_values = self.forward_with_cache(context)
 
             for step in range(max_new_tokens):
-                next_logits = logits[:, -1, :] / temperature
+                next_logits = logits[:, -1, :].float() / temperature
 
                 if 0 < top_k < next_logits.size(-1):
                     cutoff = torch.topk(next_logits, top_k, dim=-1).values[:, -1, None]

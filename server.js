@@ -325,6 +325,7 @@ async function health(res, env, brain) {
       model: validEngine ? data.model : null,
       engine: validEngine ? data.engine : null,
       device: validEngine ? data.device || null : null,
+      dtype: validEngine ? data.dtype || null : null,
       parameters: validEngine ? data.parameters || null : null,
       architecture: validEngine && data.architecture && typeof data.architecture === "object"
         ? data.architecture : null,
