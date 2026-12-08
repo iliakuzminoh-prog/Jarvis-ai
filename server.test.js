@@ -248,7 +248,7 @@ test("Windows and Android downloads stream from a fixed release host through Jar
     await withServer({ JARVIS_RELEASE_BASE_URL: releaseBase }, async base => {
       const windows = await fetch(base + "/downloads/windows/setup");
       assert.equal(windows.status, 200);
-      assert.match(windows.headers.get("content-disposition"), /Jarvis-Setup-x64\\.exe/);
+      assert.ok(windows.headers.get("content-disposition").includes("Jarvis-Setup-x64.exe"));
       assert.equal(await windows.text(), "WIN_SETUP_BINARY");
 
       const portable = await fetch(base + "/downloads/windows/portable");
