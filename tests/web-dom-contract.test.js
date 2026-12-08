@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const html = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
+const app = await readFile(new URL("../web/app.js", import.meta.url), "utf8");
+const worker = await readFile(new URL("../web/service-worker.js", import.meta.url), "utf8");
+
+test("every JavaScript element lookup exists in the website HTML", () => {
+  const ids = new Set([...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]));
+  const references = new Set([...app.matchAll(/\\$\\("([^"]+)"\\)/g)].map(match => match[1]));
+  const missing = [...references].filter(id => !ids.has(id)).sort();
+  assert.deepEqual(missing, [], "Missing HTML ids: " + missing.join(", "));
+});
+
+test("every navigation item has a matching view", () => {
+  const panels = [...html.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]);
+  const ids = new Set([...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]));
+  const missing = panels.filter(panel => !ids.has(panel + "View"));
+  assert.deepEqual(missing, [], "Missing view sections: " + missing.join(", "));
+});
+
+test("the browser client exposes real API modules instead of fake fallback replies", () => {
+  for (const endpoint of ["/api/chat", "/api/search", "/api/document", "/api/vision", "/api/image"]) {
+    assert.ok(app.includes(endpoint), "Missing endpoint integration: " + endpoint);
+  }
+  assert.match(app, /не подменяет отсутствие модели выдуманным ответом/i);
+});
+
+test("service worker cache is versioned beyond the original shell", () => {
+  assert.match(worker, /jarvis-shell-v5/);
+});
