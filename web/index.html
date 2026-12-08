@@ -48,6 +48,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4a5 5 0 0 0 6 6l-9.5 9.5a2.1 2.1 0 0 1-3-3L17 7a5 5 0 0 0-3-3Z"/><path d="m6 6 3 3"/></svg>
           <span>Инструменты</span>
         </button>
+        <button class="nav-item" data-panel="apps">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Приложения</span>
+        </button>
       </div>
 
       <div class="chats-section">
@@ -68,11 +72,20 @@
           <div class="breadcrumb"><span>JARVIS</span><i>/</i><b id="pageTitle">Ассистент</b></div>
         </div>
         <div class="topbar-right">
+          <div class="network-indicator" id="networkIndicator" aria-label="Проверка соединения">
+            <span class="network-pulse"></span><span id="networkLabel">Проверка сети</span>
+          </div>
           <div class="model-indicator"><span class="model-indicator-dot"></span><span id="modelState">Модель не подключена</span></div>
           <button class="install-button" id="installButton"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span>Установить</span></button>
           <button class="top-icon-button" id="settingsShortcut" title="Настройки" aria-label="Настройки"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1-.1 1.8Z"/></svg></button>
         </div>
       </header>
+
+      <div class="task-tracker" id="taskTracker" hidden aria-live="polite">
+        <span class="task-indicator"></span>
+        <div class="task-copy"><b id="taskTitle">Jarvis готов</b><small id="taskDetail">Ожидание команды</small></div>
+        <span class="task-state">АКТИВНО</span>
+      </div>
 
       <section class="view active" id="chatView">
         <div class="welcome" id="welcome">
@@ -95,10 +108,21 @@
 
         <div class="composer-area">
           <div class="attachments-strip" id="attachmentList"></div>
+          <div class="plus-menu" id="plusMenu" hidden role="menu" aria-label="Дополнительные действия">
+            <button type="button" id="plusAttach" role="menuitem"><span>＋</span><b>Прикрепить файл</b><small>Документ, код, изображение</small></button>
+            <button type="button" id="plusImage" role="menuitem"><span>✧</span><b>Создать изображение</b><small>По текстовому описанию</small></button>
+            <button type="button" id="plusKnowledge" role="menuitem"><span>▤</span><b>Добавить в базу знаний</b><small>Сохранить текстовый файл</small></button>
+          </div>
           <form class="composer" id="chatForm">
             <input type="file" id="fileInput" hidden multiple accept=".txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.ini,.sql,.kt,.cs,.java,.pdf,.docx,image/png,image/jpeg,image/webp">
+            <div class="plus-control">
+              <button class="composer-tool plus-button" type="button" id="plusButton" title="Дополнительные действия" aria-label="Дополнительные действия" aria-expanded="false">＋</button>
+            </div>
             <button class="composer-tool" type="button" id="attachButton" title="Прикрепить файл" aria-label="Прикрепить файл"><svg viewBox="0 0 24 24"><path d="m8 12.5 7.2-7.2a4 4 0 0 1 5.7 5.7l-9.5 9.5a6 6 0 0 1-8.5-8.5l9.2-9.2"/></svg></button>
             <textarea id="prompt" rows="1" maxlength="16000" placeholder="Напиши сообщение Jarvis…" aria-label="Сообщение"></textarea>
+            <button class="composer-tool mic-button" type="button" id="micButton" title="Голосовой ввод" aria-label="Голосовой ввод">
+              <svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/></svg>
+            </button>
             <button class="composer-tool voice-call-button" type="button" id="voiceCallButton" title="Голосовой разговор" aria-label="Голосовой разговор"><svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4m-4 0h8"/></svg></button>
             <button class="send-button" id="sendButton" type="submit" aria-label="Отправить сообщение"><svg viewBox="0 0 24 24"><path d="m5 12 14-7-4 14-3-6-7-1Zm7 1 7-8"/></svg></button>
           </form>
@@ -135,6 +159,31 @@
           <article><span class="tool-card-icon">◈</span><b>Анализ изображений</b><p>Подключение отдельной мультимодальной модели.</p><span class="feature-state" id="visionFeature">Проверка…</span></article>
           <article><span class="tool-card-icon">✧</span><b>Генерация изображений</b><p>Отправка запросов в подключённый сервис генерации.</p><span class="feature-state" id="imageFeature">Проверка…</span></article>
           <article><span class="tool-card-icon">⌘</span><b>Собственное ядро</b><p>Архитектура Transformer есть. Для умных ответов необходимы обученные веса и проверенное качество модели.</p><span class="feature-state pending" id="brainFeature">Проверка состояния</span></article>
+        </div>
+      </section>
+
+      <section class="view" id="appsView">
+        <div class="section-intro"><div class="section-eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h2>Приложения</h2><p>Быстрые действия Jarvis и безопасные ярлыки Windows. В браузере доступны запросы ИИ, а управление приложениями включается только в настольной версии.</p></div>
+        <div class="app-launch-grid">
+          <button type="button" class="app-launch-card" data-desktop-app="notepad"><span class="app-launch-icon">▤</span><b>Блокнот</b><small>Открыть текстовый редактор Windows</small><span class="app-launch-tag">Windows</span></button>
+          <button type="button" class="app-launch-card" data-desktop-app="calculator"><span class="app-launch-icon">⌗</span><b>Калькулятор</b><small>Открыть стандартный калькулятор</small><span class="app-launch-tag">Windows</span></button>
+          <button type="button" class="app-launch-card" data-desktop-app="explorer"><span class="app-launch-icon">▣</span><b>Проводник</b><small>Открыть папку пользователя</small><span class="app-launch-tag">Windows</span></button>
+          <button type="button" class="app-launch-card" data-desktop-app="settings"><span class="app-launch-icon">⚙</span><b>Параметры</b><small>Открыть настройки Windows</small><span class="app-launch-tag">Windows</span></button>
+          <button type="button" class="app-launch-card" data-desktop-app="paint"><span class="app-launch-icon">✎</span><b>Paint</b><small>Открыть графический редактор</small><span class="app-launch-tag">Windows</span></button>
+          <button type="button" class="app-launch-card" id="openVoiceFromApps"><span class="app-launch-icon">◉</span><b>Голосовой режим</b><small>Разговор с распознаванием речи и ответами</small><span class="app-launch-tag">Jarvis</span></button>
+        </div>
+
+        <div class="content-panel command-panel">
+          <div class="panel-toolbar"><div><b>Мои команды</b><small>Собственные быстрые сценарии для повторяющихся задач</small></div><span class="autosave-pill"><i></i>Локально</span></div>
+          <div class="command-form">
+            <label for="commandName">Название команды</label>
+            <input id="commandName" maxlength="48" placeholder="Например: Проверить проект">
+            <label for="commandPrompt">Что должен сделать Jarvis</label>
+            <textarea id="commandPrompt" rows="3" maxlength="600" placeholder="Опиши задачу, которую нужно отправить ИИ..."></textarea>
+            <button type="button" class="primary-button" id="createCommand">＋ Сохранить команду</button>
+          </div>
+          <div id="customCommands" class="custom-commands"></div>
+          <p class="command-note">Команды в этой версии запускают сохранённые запросы к Jarvis. Они не выполняют произвольный код и не меняют системные настройки без отдельного подтверждения.</p>
         </div>
       </section>
 
