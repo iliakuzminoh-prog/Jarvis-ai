@@ -31,7 +31,7 @@
     lastAssistantText: "",
     commands: [],
     knowledge: [],
-    preferences: { speakReplies: false }
+    preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan" }
   };
 
   const storage = {
@@ -405,13 +405,47 @@
     indicator.setAttribute("aria-label", online ? "Соединение с сервером доступно" : "Нет соединения с сервером");
   }
 
+  function applyPreferences() {
+    const allowedThemes = ["cyan", "violet", "mint"];
+    const theme = allowedThemes.includes(state.preferences.theme)
+      ? state.preferences.theme
+      : "cyan";
+
+    document.documentElement.dataset.theme = theme;
+    document.body.classList.toggle("reduce-motion", Boolean(state.preferences.reducedMotion));
+    document.body.classList.toggle("compact-ui", Boolean(state.preferences.compactUI));
+
+    if ($("accentTheme")) $("accentTheme").value = theme;
+    if ($("prefCompactUI")) $("prefCompactUI").checked = Boolean(state.preferences.compactUI);
+    if ($("prefReducedMotion")) $("prefReducedMotion").checked = Boolean(state.preferences.reducedMotion);
+    if ($("prefSpeakReplies")) $("prefSpeakReplies").checked = Boolean(state.preferences.speakReplies);
+  }
+
+  function savePreferences() {
+    storage.set(KEYS.preferences, JSON.stringify(state.preferences));
+    applyPreferences();
+    if ($("preferencesStatus")) {
+      $("preferencesStatus").textContent = "Настройки сохранены на этом устройстве.";
+    }
+  }
+
   function loadSettings() {
     if ($("accessKey")) $("accessKey").value = getAccessKey();
     if ($("memoryText")) $("memoryText").value = storage.get(KEYS.memory);
     try {
       const saved = JSON.parse(storage.get(KEYS.preferences, "{}"));
-      state.preferences = { ...state.preferences, ...(saved || {}) };
-    } catch {}
+      if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+        state.preferences = {
+          speakReplies: Boolean(saved.speakReplies),
+          reducedMotion: Boolean(saved.reducedMotion),
+          compactUI: Boolean(saved.compactUI),
+          theme: ["cyan", "violet", "mint"].includes(saved.theme) ? saved.theme : "cyan"
+        };
+      }
+    } catch {
+      state.preferences = { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan" };
+    }
+    applyPreferences();
     renderKnowledge();
     renderCommands();
   }
@@ -651,7 +685,7 @@
       pushMessage("assistant", responseText);
       state.lastAssistantText = responseText;
       finishTask("Ответ получен", "Диалог сохранён на этом устройстве");
-      if (options.voice && state.preferences.speakReplies) await speakText(responseText);
+      if (options.voice || state.preferences.speakReplies) await speakText(responseText);
       return { text: responseText, error: false };
     } catch (error) {
       const message = error.message || "Неизвестная ошибка.";
@@ -995,8 +1029,7 @@
         if (transcript && state.voiceSessionActive) {
           state.voiceProcessing = true;
           if ($("voiceStatus")) $("voiceStatus").textContent = "Отправляю сказанное Jarvis…";
-          const result = await sendMessage(transcript, { voice: true });
-          if (result?.text) await speakText(result.text);
+          await sendMessage(transcript, { voice: true });
           state.voiceProcessing = false;
           if ($("voiceTranscript")) $("voiceTranscript").textContent = "Можешь продолжать разговор.";
           if ($("voiceStatus")) $("voiceStatus").textContent = "Слушаю следующий запрос.";
@@ -1200,6 +1233,22 @@
     $("knowledgeSearch")?.addEventListener("input", event => searchKnowledge(event.target.value));
     $("createCommand")?.addEventListener("click", addCustomCommand);
     $("exportData")?.addEventListener("click", exportChats);
+    $("accentTheme")?.addEventListener("change", event => {
+      state.preferences.theme = event.target.value;
+      savePreferences();
+    });
+    $("prefCompactUI")?.addEventListener("change", event => {
+      state.preferences.compactUI = event.target.checked;
+      savePreferences();
+    });
+    $("prefReducedMotion")?.addEventListener("change", event => {
+      state.preferences.reducedMotion = event.target.checked;
+      savePreferences();
+    });
+    $("prefSpeakReplies")?.addEventListener("change", event => {
+      state.preferences.speakReplies = event.target.checked;
+      savePreferences();
+    });
     $("webSearchToggle")?.addEventListener("change", event => {
       if (event.target.checked && !state.features.search) {
         toast("Поисковый провайдер не настроен. Переключатель не подключает его автоматически.");
