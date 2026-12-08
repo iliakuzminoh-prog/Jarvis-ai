@@ -22,6 +22,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   const MAX_MESSAGE_CHARS = 16000;
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
   const MAX_KNOWLEDGE_TOTAL_CHARS = 1_100_000;
+  const MAX_CHAT_STORAGE_CHARS = 900_000;
 
   const state = {
     chats: [],
@@ -41,7 +42,9 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", voiceURI: "", voiceRate: 0.95 },
     labBusy: false,
     labHistory: [],
-    autoMemory: []
+    autoMemory: [],
+    chatStorageTrimmed: false,
+    chatStorageWarningShown: false
   };
 
   const storage = {
@@ -110,22 +113,45 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   }
 
   function serializeChats() {
-    const compact = state.chats.slice(0, MAX_CHATS).map(chat => ({
-      id: chat.id,
-      title: chat.title,
-      updatedAt: chat.updatedAt,
-      messages: (chat.messages || []).slice(-MAX_MESSAGES).map(message => ({
-        role: message.role,
-        content: String(message.content || "").slice(0, MAX_MESSAGE_CHARS),
-        createdAt: message.createdAt || Date.now()
-      }))
-    }));
+    let remainingChars = MAX_CHAT_STORAGE_CHARS;
+    let trimmed = false;
+    const compact = state.chats.slice(0, MAX_CHATS).map(chat => {
+      const sourceMessages = (chat.messages || []).slice(-MAX_MESSAGES);
+      const selected = [];
+      for (const message of [...sourceMessages].reverse()) {
+        if (remainingChars <= 0) {
+          trimmed = true;
+          break;
+        }
+        const original = String(message.content || "").slice(0, MAX_MESSAGE_CHARS);
+        const content = original.slice(0, remainingChars);
+        if (content.length < original.length) trimmed = true;
+        remainingChars -= content.length;
+        selected.push({
+          role: message.role,
+          content,
+          createdAt: message.createdAt || Date.now()
+        });
+      }
+      if (selected.length < sourceMessages.length) trimmed = true;
+      return {
+        id: chat.id,
+        title: chat.title,
+        updatedAt: chat.updatedAt,
+        messages: selected.reverse()
+      };
+    });
+    state.chatStorageTrimmed = trimmed;
     return JSON.stringify(compact);
   }
 
   function persistChats() {
     const chatsSaved = storage.set(KEYS.chats, serializeChats());
     const activeSaved = storage.set(KEYS.activeChat, state.activeChatId || "");
+    if (state.chatStorageTrimmed && !state.chatStorageWarningShown) {
+      state.chatStorageWarningShown = true;
+      toast("Локальная история достигла безопасного лимита. Создай резервную копию, чтобы сохранить старые диалоги целиком.");
+    }
     return chatsSaved && activeSaved;
   }
 
@@ -1693,7 +1719,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       schema: "jarvis-backup-v1",
       app: "Jarvis.pro v65",
       exportedAt: new Date().toISOString(),
-      chats: state.chats,
+      chats: JSON.parse(serializeChats()),
       activeChatId: state.activeChatId,
       autoMemory: state.autoMemory,
       legacyMemory: storage.get(KEYS.memory),
@@ -1901,9 +1927,21 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       state.commands = before.commands;
       state.preferences = before.preferences;
       state.labHistory = before.labHistory;
+      const rollback = [
+        persistChats(),
+        persistAutoMemory(),
+        persistKnowledge(),
+        persistCommands(),
+        savePreferences(),
+        saveLabHistory()
+      ];
       renderChatList();
       renderMessages();
-      toast("Импорт не завершён: " + (error.message || "ошибка данных") + ". Существующая копия не удалена.");
+      const restored = rollback.every(value => value !== false);
+      toast(restored
+        ? "Импорт не завершён: " + (error.message || "ошибка данных") + ". Исходная копия восстановлена."
+        : "Импорт прерван, но браузер не смог подтвердить полное восстановление данных. Не очищай данные сайта.");
+
     }
   }
 
