@@ -1,4 +1,4 @@
-import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemoryContext } from "./memory-core.js";
+import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemoryContext, rankKnowledgeChunks } from "./memory-core.js";
 
 (() => {
   "use strict";
@@ -21,6 +21,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   const MAX_MESSAGES = 50;
   const MAX_MESSAGE_CHARS = 16000;
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
+  const MAX_KNOWLEDGE_TOTAL_CHARS = 1_100_000;
 
   const state = {
     chats: [],
@@ -1087,19 +1088,18 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     return Array.isArray(result.results) ? result.results : [];
   }
 
+  function contentTokensForSearch(query) {
+    return String(query || "").toLocaleLowerCase("ru-RU")
+      .replace(/ё/g, "е")
+      .match(/[\p{L}\p{N}]{3,}/gu) || [];
+  }
+
   function localKnowledgeContext(query) {
-    const terms = String(query || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(term => term.length > 2);
-    if (!terms.length) return "";
-    const matches = [];
-    for (const doc of state.knowledge) {
-      const content = (doc.name + " " + doc.text).toLowerCase();
-      const score = terms.reduce((sum, term) => sum + (content.includes(term) ? 1 : 0), 0);
-      if (score > 0) matches.push({ doc, score });
-    }
-    return matches.sort((a, b) => b.score - a.score).slice(0, 3)
-      .map(item => "[Фрагмент локальной базы знаний: " + item.doc.name + "]\n" +
-        item.doc.text.slice(0, 5000))
-      .join("\n\n");
+    const matches = rankKnowledgeChunks(query, state.knowledge, 5);
+    return matches.map(item =>
+      "[Релевантный фрагмент локального документа: " + item.name +
+      " · оценка " + item.score + "]\n" + item.excerpt
+    ).join("\n\n").slice(0, 9_000);
   }
 
   function detectDesktopAction(text) {
@@ -1355,8 +1355,14 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   }
 
   function persistKnowledge() {
-    storage.set(KEYS.knowledge, JSON.stringify(state.knowledge));
+    const saved = storage.set(KEYS.knowledge, JSON.stringify(state.knowledge));
+    if (!saved) {
+      if ($("knowledgeStatus")) $("knowledgeStatus").textContent =
+        "Не удалось записать базу в хранилище браузера. Удали крупные документы или экспортируй их отдельно.";
+      return false;
+    }
     renderKnowledge();
+    return true;
   }
 
   function renderKnowledge() {
@@ -1364,8 +1370,12 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     if (!host) return;
     host.replaceChildren();
     if ($("knowledgeCount")) $("knowledgeCount").textContent = String(state.knowledge.length);
+    const storedChars = state.knowledge.reduce((sum, doc) => sum + String(doc.text || "").length, 0);
+    const usedMb = (storedChars * 2 / (1024 * 1024)).toFixed(2).replace(".", ",");
     if ($("knowledgeStatus")) $("knowledgeStatus").textContent =
-      state.knowledge.length ? "Документы сохранены локально и доступны для поиска в диалоге." : "Пока нет документов. Добавь текстовые файлы.";
+      state.knowledge.length
+        ? "Локально сохранено · около " + usedMb + " МБ текста · до 1,1 млн символов в базе."
+        : "Пока нет документов. Добавь текстовые файлы.";
     state.knowledge.forEach(doc => {
       const row = document.createElement("article");
       row.className = "knowledge-document";
@@ -1400,10 +1410,16 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         continue;
       }
       const text = await file.text();
+      const clipped = text.slice(0, 200000);
+      const currentChars = state.knowledge.reduce((sum, doc) => sum + String(doc.text || "").length, 0);
+      if (currentChars + clipped.length > MAX_KNOWLEDGE_TOTAL_CHARS) {
+        toast(file.name + ": достигнут лимит базы 1,1 млн символов. Удали ненужный документ и повтори импорт.");
+        continue;
+      }
       state.knowledge.unshift({
         id: newId(),
         name: file.name,
-        text: text.slice(0, 200000),
+        text: clipped,
         addedAt: Date.now()
       });
     }
@@ -1412,27 +1428,16 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   }
 
   function searchKnowledge(query) {
-    const terms = String(query || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(term => term.length > 2);
     const host = $("knowledgeResults");
     if (!host) return;
     host.replaceChildren();
-    if (!terms.length) return;
-    const matches = [];
-    state.knowledge.forEach(doc => {
-      const lower = doc.text.toLowerCase();
-      const score = terms.reduce((total, term) => total + (lower.includes(term) ? 1 : 0), 0);
-      if (score) {
-        const firstTerm = terms.find(term => lower.includes(term)) || "";
-        const position = lower.indexOf(firstTerm);
-        const excerpt = doc.text.slice(Math.max(0, position - 180), Math.min(doc.text.length, position + 900));
-        matches.push({ doc, score, excerpt });
-      }
-    });
-    matches.sort((a, b) => b.score - a.score).slice(0, 12).forEach(match => {
+    if (contentTokensForSearch(query).length === 0) return;
+    const matches = rankKnowledgeChunks(query, state.knowledge, 12);
+    matches.forEach(match => {
       const row = document.createElement("article");
       row.className = "knowledge-result";
       const title = document.createElement("b");
-      title.textContent = match.doc.name + " · совпадений: " + match.score;
+      title.textContent = match.name + " · релевантность: " + match.score;
       const excerpt = document.createElement("p");
       excerpt.textContent = match.excerpt;
       row.append(title, excerpt);
