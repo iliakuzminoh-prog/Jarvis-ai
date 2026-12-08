@@ -36,6 +36,97 @@ def test_model_forward_and_generate_preserves_training_mode() -> None:
     assert model.training is True
 
 
+def test_kv_cache_matches_full_causal_forward_for_each_decode_step() -> None:
+    torch.manual_seed(1234)
+    config = ModelConfig(
+        vocab_size=128,
+        context_length=32,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config).eval()
+    tokens = torch.randint(0, config.vocab_size, (2, 12))
+
+    prefill_logits, cache = model.forward_with_cache(tokens[:, :7])
+    assert len(cache) == config.n_layers
+    assert cache[0][0].shape == (2, config.n_kv_heads, 7, config.d_model // config.n_heads)
+    assert cache[0][1].shape == cache[0][0].shape
+    full_prefill_logits, _ = model(tokens[:, :7])
+    torch.testing.assert_close(prefill_logits, full_prefill_logits, rtol=1e-5, atol=1e-6)
+
+    for position in range(7, tokens.shape[1]):
+        cached_logits, cache = model.forward_with_cache(tokens[:, position:position + 1], cache)
+        full_logits, _ = model(tokens[:, :position + 1])
+        torch.testing.assert_close(
+            cached_logits[:, -1, :],
+            full_logits[:, -1, :],
+            rtol=1e-5,
+            atol=1e-6,
+        )
+    assert cache[0][0].shape[-2] == tokens.shape[1]
+
+
+def test_kv_cache_rejects_invalid_shapes_and_context_overflow() -> None:
+    config = ModelConfig(
+        vocab_size=64,
+        context_length=8,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+    )
+    model = JarvisLanguageModel(config)
+    tokens = torch.randint(0, config.vocab_size, (1, 4))
+    with pytest.raises(RuntimeError, match="eval"):
+        model.forward_with_cache(tokens)
+
+    model.eval()
+    _, cache = model.forward_with_cache(tokens)
+    with pytest.raises(ValueError, match="one new token"):
+        model.forward_with_cache(torch.ones((1, 2), dtype=torch.long), cache)
+    with pytest.raises(ValueError, match="number of cached layers"):
+        model.forward_with_cache(tokens[:, :1], cache[:1])
+
+    full, full_cache = model.forward_with_cache(torch.ones((1, 8), dtype=torch.long))
+    assert full.shape == (1, 8, config.vocab_size)
+    with pytest.raises(ValueError, match="exceeds"):
+        model.forward_with_cache(torch.ones((1, 1), dtype=torch.long), full_cache)
+
+
+def test_kv_cached_generation_matches_full_recompute_across_sliding_windows() -> None:
+    torch.manual_seed(99)
+    config = ModelConfig(
+        vocab_size=96,
+        context_length=8,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        dropout=0.0,
+    )
+    model = JarvisLanguageModel(config).eval()
+    prompt = [1, 8, 3, 5, 7, 9, 11, 13, 15, 17]
+
+    cached = model.generate(prompt, max_new_tokens=10, temperature=1.0, top_k=1, top_p=1.0)
+
+    reference = list(prompt)
+    with torch.inference_mode():
+        for _ in range(10):
+            context = torch.tensor(reference[-config.context_length:], dtype=torch.long).unsqueeze(0)
+            logits, _ = model(context)
+            next_logits = logits[:, -1, :]
+            cutoff = torch.topk(next_logits, 1, dim=-1).values[:, -1, None]
+            next_logits = next_logits.masked_fill(next_logits < cutoff, float("-inf"))
+            next_token = torch.multinomial(torch.softmax(next_logits, dim=-1), num_samples=1)
+            reference.append(int(next_token.item()))
+
+    assert cached == reference
+    assert model.training is False
+
+
 def test_model_config_rejects_invalid_attention_geometry() -> None:
     with pytest.raises(ValueError, match="positive"):
         ModelConfig(vocab_size=128, d_model=32, n_heads=0).validate()
