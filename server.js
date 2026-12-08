@@ -326,6 +326,8 @@ async function health(res, env, brain) {
       engine: validEngine ? data.engine : null,
       device: validEngine ? data.device || null : null,
       parameters: validEngine ? data.parameters || null : null,
+      architecture: validEngine && data.architecture && typeof data.architecture === "object"
+        ? data.architecture : null,
       brain: { status: brain.status, engine: "jarvis-transformer" },
       features
     });

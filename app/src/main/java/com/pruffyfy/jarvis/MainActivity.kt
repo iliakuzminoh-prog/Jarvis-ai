@@ -49,7 +49,7 @@ private data class ChatMessage(
 )
 
 private sealed class EngineResult {
-    data class Success(val text: String) : EngineResult()
+    data class Success(val text: String, val modelInfo: String? = null) : EngineResult()
     data class Failure(val message: String) : EngineResult()
 }
 
@@ -416,11 +416,11 @@ private class JarvisOwnBrainEngine(
                     else "Сервис вернул HTTP $statusCode: $detail"
                 )
             } else {
-                val answer = extractAnswer(responseBody)
+                val (answer, modelInfo) = extractAnswer(responseBody)
                 if (answer.isBlank()) {
                     EngineResult.Failure("Сервис вернул пустой ответ.")
                 } else {
-                    EngineResult.Success(answer)
+                    EngineResult.Success(answer, modelInfo)
                 }
             }
         } catch (error: Exception) {
@@ -462,11 +462,25 @@ private class JarvisOwnBrainEngine(
             .put("stream", false)
     }
 
-    private fun extractAnswer(responseBody: String): String {
+    private fun extractAnswer(responseBody: String): Pair<String, String?> {
         val root = JSONObject(responseBody)
         require(root.optString("engine") == JARVIS_ENGINE_ID &&
             root.optString("model") == JARVIS_MODEL_ID) {
             "Ответ отклонён: сервер не подтвердил собственное ядро Jarvis."
+        }
+        val architecture = root.optJSONObject("architecture")
+        val modelInfo = architecture?.let {
+            val total = it.optLong("parameters_total", 0L)
+            val active = it.optLong("parameters_active_estimate", 0L)
+            val experts = it.optInt("experts", 1)
+            val selectedExperts = it.optInt("experts_per_token", 1)
+            val context = it.optInt("context_length", 0)
+            buildList {
+                if (active > 0) add("активно ${formatCount(active)}")
+                else if (total > 0) add("${formatCount(total)} параметров")
+                if (experts > 1) add("MoE $selectedExperts/$experts")
+                if (context > 0) add("контекст $context")
+            }.takeIf { values -> values.isNotEmpty() }?.joinToString(" · ")
         }
         val choices = root.optJSONArray("choices")
             ?: throw IllegalStateException("В ответе API отсутствует массив choices.")
@@ -474,7 +488,14 @@ private class JarvisOwnBrainEngine(
             ?: throw IllegalStateException("API не вернул вариант ответа.")
         val message = firstChoice.optJSONObject("message")
             ?: throw IllegalStateException("В ответе API отсутствует объект message.")
-        return message.optString("content").trim()
+        return message.optString("content").trim() to modelInfo
+    }
+
+    private fun formatCount(value: Long): String = when {
+        value >= 1_000_000_000L -> String.format(Locale.US, "%.1fB", value / 1_000_000_000.0)
+        value >= 1_000_000L -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
+        value >= 1_000L -> String.format(Locale.US, "%.1fK", value / 1_000.0)
+        else -> value.toString()
     }
 
     companion object {
@@ -800,7 +821,8 @@ class MainActivity : Activity() {
                         try {
                             conversationMemory.append(activeChatId, ChatMessage("assistant", result.text))
                             addMessage("assistant", result.text)
-                            status.text = "Готов • диалог сохранён"
+                            status.text = result.modelInfo?.let { "Jarvis готов · $it" }
+                                ?: "Готов • диалог сохранён"
                             if (speakNextResponse) {
                                 textToSpeech?.speak(result.text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
                                 speakNextResponse = false

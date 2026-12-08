@@ -157,7 +157,17 @@ test("the gateway forwards chat only to a server identifying as Jarvis own Trans
     if (req.method === "GET" && req.url === "/health") {
       res.end(JSON.stringify({
         status: "ok", engine: "jarvis-transformer",
-        model: "jarvis-own-checkpoint", device: "cpu", parameters: 27_700_000
+        model: "jarvis-own-checkpoint", device: "cpu", parameters: 27_700_000,
+        architecture: {
+          parameters_total: 27_700_000,
+          parameters_active_estimate: 27_700_000,
+          context_length: 4096,
+          layers: 24,
+          width: 1024,
+          experts: 8,
+          experts_per_token: 2,
+          sparse_layers: 12
+        }
       }));
       return;
     }
@@ -169,6 +179,7 @@ test("the gateway forwards chat only to a server identifying as Jarvis own Trans
       res.end(JSON.stringify({
         id: "jarvis-test", object: "chat.completion",
         engine: "jarvis-transformer", model: "jarvis-own-checkpoint",
+        architecture: { parameters_total: 27_700_000, parameters_active_estimate: 19_200_000 },
         choices: [{ index: 0, message: { role: "assistant", content: "Ответ собственного ядра." }, finish_reason: "stop" }]
       }));
       return;
@@ -186,6 +197,9 @@ test("the gateway forwards chat only to a server identifying as Jarvis own Trans
       const healthData = await health.json();
       assert.equal(healthData.configured, true);
       assert.equal(healthData.engine, "jarvis-transformer");
+      assert.equal(healthData.architecture.parameters_total, 27_700_000);
+      assert.equal(healthData.architecture.experts, 8);
+      assert.equal(healthData.architecture.experts_per_token, 2);
 
       const response = await fetch(base + "/api/chat", {
         method: "POST",

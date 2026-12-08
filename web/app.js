@@ -373,10 +373,27 @@
       const siteReady = response.ok && data.site === "online";
       if ($("statusDot")) $("statusDot").classList.toggle("ready", modelReady);
       if (label) label.textContent = modelReady ? "ИИ-сервер подключён" : "Jarvis онлайн · модель не подключена";
+      const architecture = data.architecture || {};
+      const formatParameters = value => Number.isFinite(Number(value))
+        ? new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value))
+        : null;
+      const totalParameters = formatParameters(architecture.parameters_total || data.parameters);
+      const activeParameters = formatParameters(architecture.parameters_active_estimate);
+      const architectureLabel = modelReady
+        ? [
+            totalParameters ? totalParameters + " параметров" : null,
+            activeParameters ? activeParameters + " активно на токен" : null,
+            architecture.context_length ? "контекст " + architecture.context_length : null,
+            architecture.experts > 1 ? architecture.experts + " экспертов · top-" + architecture.experts_per_token : null,
+            data.device || null
+          ].filter(Boolean).join(" · ")
+        : "";
       if (sub) sub.textContent = modelReady
-        ? (data.model || "Модель отвечает по API")
-        : "Веб-сайт доступен, но модель ещё не настроена";
-      if ($("modelState")) $("modelState").textContent = modelReady ? (data.model || "Модель готова") : "ИИ не подключён";
+        ? [data.model || "Собственный Transformer", architectureLabel].filter(Boolean).join(" · ")
+        : "Веб-сайт доступен, но обученный checkpoint собственного ядра ещё не подключён";
+      if ($("modelState")) $("modelState").textContent = modelReady
+        ? "Jarvis · " + (activeParameters || totalParameters || "модель готова")
+        : "Собственное ядро не подключено";
       document.querySelector(".model-indicator-dot")?.classList.toggle("ready", modelReady);
       renderFeatureState("voiceFeature", Boolean(window.SpeechRecognition || window.webkitSpeechRecognition), "Доступно в браузере", "Нет поддержки браузера");
       renderFeatureState("searchFeature", Boolean(state.features.search), "Поиск подключён", "Поиск не подключён");
@@ -384,7 +401,10 @@
       renderFeatureState("visionFeature", Boolean(state.features.vision), "Анализ изображений подключён", "Vision не подключён");
       renderFeatureState("imageFeature", Boolean(state.features.imageGeneration), "Генератор подключён", "Генератор не подключён");
       const ownBrainConfigured = Boolean(state.features.ownBrainCheckpoint || state.features.ownBrainRemote);
-      renderFeatureState("brainFeature", ownBrainConfigured, "Собственное ядро Jarvis настроено", "Checkpoint собственного ядра отсутствует");
+      const expertLabel = architecture.experts > 1
+        ? "MoE · " + architecture.experts + " экспертов, top-" + architecture.experts_per_token
+        : "Плотный Transformer";
+      renderFeatureState("brainFeature", modelReady, modelReady ? expertLabel : "Собственный checkpoint не загружен");
       updateNetworkStatus(navigator.onLine && siteReady);
       return data;
     } catch (error) {
