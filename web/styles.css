@@ -324,3 +324,39 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .download-expiry{display:block;margin-top:10px;color:#71869d;font-size:8px;line-height:1.5}
 .apps-shortcuts-intro{padding-top:18px}
 @media(max-width:700px){.download-grid{width:calc(100% - 28px);grid-template-columns:1fr;margin:0 14px 22px}.download-card{padding:15px}.download-card>p{min-height:0}}
+
+/* User-controlled appearance settings */
+:root[data-theme="violet"]{--cyan:#b9a2ff;--blue:#a38cf4}
+:root[data-theme="mint"]{--cyan:#78e1bf;--blue:#70c8aa}
+:root[data-theme="violet"] .brand-symbol,
+:root[data-theme="violet"] .hero-core{border-color:#b9a2ff80;box-shadow:0 0 42px #a38cf438,inset 0 0 22px #d5c9ff28}
+:root[data-theme="mint"] .brand-symbol,
+:root[data-theme="mint"] .hero-core{border-color:#78e1bf80;box-shadow:0 0 42px #78e1bf30,inset 0 0 22px #c5ffeb22}
+.settings-subheading{margin:0 0 10px;color:#dce8f4;font-size:12px}
+.preference-row{padding:12px 0;border-bottom:1px solid #1b2b40}
+.preference-row>div{min-width:0;flex:1}
+.preference-row b{display:block;color:#d1dfed;font-size:11px}
+.preference-row p{max-width:500px;line-height:1.55}
+.preference-select{min-width:155px;height:36px;padding:0 10px;border:1px solid #2c435d;border-radius:8px;background:#0a1625;color:#d9e7f4;font-size:10px}
+.preference-switch{appearance:none;position:relative;width:39px;height:22px;flex:0 0 39px;border:1px solid #39506a;border-radius:20px;background:#17263a;cursor:pointer;transition:background .16s,border-color .16s}
+.preference-switch:before{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#90a4b9;transition:transform .16s,background .16s}
+.preference-switch:checked{background:#236579;border-color:#65c5d3}
+.preference-switch:checked:before{transform:translateX(17px);background:#efffff}
+.preference-switch:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+body.compact-ui .sidebar{padding:15px 12px 12px}
+body.compact-ui .brand-row{padding-bottom:16px}
+body.compact-ui .side-section{margin-top:19px}
+body.compact-ui .nav-item{height:36px}
+body.compact-ui .content-panel{padding:16px}
+body.compact-ui .section-intro{padding-top:30px;padding-bottom:18px}
+body.reduce-motion *,body.reduce-motion *:before,body.reduce-motion *:after{
+  animation-duration:.01ms!important;
+  animation-iteration-count:1!important;
+  scroll-behavior:auto!important;
+  transition-duration:.01ms!important;
+}
+@media(max-width:700px){
+  .preference-row{gap:10px}
+  .preference-select{min-width:130px;max-width:46%}
+  .preference-row p{max-width:260px}
+}
