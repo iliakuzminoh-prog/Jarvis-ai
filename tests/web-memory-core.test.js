@@ -127,3 +127,31 @@ test("knowledge retrieval returns bounded ranked excerpts from multiple document
   assert.equal(matches[0].name, "Memory design");
   assert.ok(matches.every(item => item.excerpt.length <= 1600));
 });
+
+test("automatic memory rejects age and residential location disclosures", () => {
+  assert.deepEqual(
+    extractMemoryCandidates("Для проекта Jarvis я хочу сохранить все решения, и мне 15 лет."),
+    []
+  );
+  assert.deepEqual(
+    extractMemoryCandidates("Я разрабатываю приложение Jarvis, но живу в небольшом городе рядом с центром."),
+    []
+  );
+});
+
+test("adjacent knowledge chunks overlap so boundary-spanning context is not lost", () => {
+  const marker = "boundarymemorymarker crosssectionrecall";
+  const docs = [{
+    id: "boundary-doc",
+    name: "Boundary notes",
+    text: "a".repeat(1_430) + marker + "b".repeat(1_700)
+  }];
+  const matches = rankKnowledgeChunks(marker, docs, 4);
+  const matchingStarts = matches
+    .filter(item => item.excerpt.includes("boundarymemorymarker"))
+    .map(item => item.start)
+    .sort((a, b) => a - b);
+  assert.ok(matchingStarts.length >= 2, "Both adjacent excerpts should retain the boundary phrase");
+  assert.ok(matchingStarts[1] > matchingStarts[0]);
+  assert.ok(matchingStarts[1] - matchingStarts[0] < 1_600, "Neighboring chunks should overlap");
+});
