@@ -932,6 +932,8 @@ class MainActivity : Activity() {
 
         newChatButton = Button(this).apply {
             text = "＋"
+            minWidth = 0
+            minHeight = dp(42)
             contentDescription = "Новый чат"
             textSize = 19f
             setAllCaps(false)
@@ -1026,6 +1028,8 @@ class MainActivity : Activity() {
         }
         attachButton = Button(this).apply {
             text = "Файл"
+            minWidth = 0
+            minHeight = dp(44)
             textSize = 8f
             setAllCaps(false)
             setTextColor(Color.rgb(173, 218, 234))
@@ -1038,6 +1042,8 @@ class MainActivity : Activity() {
 
         voiceButton = Button(this).apply {
             text = "Голос"
+            minWidth = 0
+            minHeight = dp(44)
             textSize = 8f
             setAllCaps(false)
             setTextColor(Color.rgb(174, 231, 210))
@@ -1051,6 +1057,8 @@ class MainActivity : Activity() {
 
         sendButton = Button(this).apply {
             text = "↑"
+            minWidth = 0
+            minHeight = dp(44)
             textSize = 20f
             setAllCaps(false)
             setTextColor(Color.WHITE)
