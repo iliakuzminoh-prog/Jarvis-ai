@@ -13,7 +13,7 @@
   <link rel="icon" href="/icons/jarvis.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/jarvis.svg">
   <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js" defer></script>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -237,11 +237,57 @@
       </section>
 
       <section class="view" id="memoryView">
-        <div class="section-intro"><div class="section-eyebrow">ПЕРСОНАЛЬНЫЙ КОНТЕКСТ</div><h2>Память Jarvis</h2><p>Сохраняй предпочтения и важные сведения о проектах. Изменения записываются автоматически, без отдельной кнопки «Сохранить».</p></div>
-        <div class="content-panel memory-panel">
-          <div class="panel-toolbar"><div><b>Мои заметки</b><small>Локально в этом браузере</small></div><span class="autosave-pill"><i></i><span id="memorySaveState">Автосохранение включено</span></span></div>
-          <textarea id="memoryText" class="memory-editor" rows="12" placeholder="Например: над какими проектами я работаю, какие решения уже приняты, какие предпочтения учитывать…"></textarea>
-          <div class="memory-footer"><span>Память добавляется к запросам к модели. Не записывай пароли и секреты.</span><button class="quiet-button" id="clearMemory">Очистить память</button></div>
+        <div class="section-intro">
+          <div class="section-eyebrow">АВТОМАТИЧЕСКАЯ ПАМЯТЬ</div>
+          <h2>Jarvis помнит контекст</h2>
+          <p>Память пополняется сама из важных деталей диалогов. Jarvis подбирает подходящие факты и фрагменты прошлых разговоров к новому запросу. Заполнять заметки вручную не нужно.</p>
+        </div>
+        <div class="memory-dashboard">
+          <div class="memory-overview-grid">
+            <article class="memory-overview-card memory-overview-primary">
+              <div class="memory-overview-icon">✧</div>
+              <div><span>АВТОПАМЯТЬ</span><b id="memoryCount">0 фактов</b><small id="memoryStatus">Активна · сохраняет важный контекст</small></div>
+              <i class="memory-live-dot"></i>
+            </article>
+            <article class="memory-overview-card">
+              <div class="memory-overview-icon">◷</div>
+              <div><span>ИСТОРИЯ</span><b id="memoryChatCount">0 диалогов</b><small>Сохранены на этом устройстве</small></div>
+            </article>
+            <article class="memory-overview-card">
+              <div class="memory-overview-icon">⌕</div>
+              <div><span>ВОСПОМИНАНИЕ</span><b id="memoryRecallCount">Автопоиск</b><small>Подходящие чаты добавляются в контекст</small></div>
+            </article>
+          </div>
+
+          <section class="memory-panel content-panel">
+            <div class="memory-section-heading">
+              <div><span class="section-eyebrow">ДОЛГОСРОЧНЫЙ КОНТЕКСТ</span><h3>Что Jarvis запомнил</h3><p>Предпочтения, решения и детали твоих проектов. Повторяющиеся сведения укрепляют запись.</p></div>
+              <button class="quiet-button danger-button" id="clearAutoMemory" type="button">Очистить память</button>
+            </div>
+            <div id="memoryFacts" class="memory-facts" aria-live="polite">
+              <div class="memory-empty-state"><span>✧</span><b>Память пока формируется</b><small>По мере разговоров здесь появятся важные факты и решения.</small></div>
+            </div>
+          </section>
+
+          <section class="memory-panel content-panel">
+            <div class="memory-section-heading">
+              <div><span class="section-eyebrow">ПОИСК ПО ПРОШЛЫМ РАЗГОВОРАМ</span><h3>Вспомнить диалог</h3><p>Введи тему, название проекта или фразу. Можно искать не только по заголовкам, но и по содержимому сообщений.</p></div>
+            </div>
+            <label class="memory-search-label" for="historySearch">Найти в истории</label>
+            <div class="memory-search-box">
+              <span>⌕</span>
+              <input id="historySearch" type="search" autocomplete="off" placeholder="Например: что решили по памяти Jarvis…">
+              <kbd>Поиск</kbd>
+            </div>
+            <div id="historySearchResults" class="memory-history-results" aria-live="polite">
+              <div class="memory-empty-state compact"><b>История готова к поиску</b><small>Найденные диалоги можно открыть одним нажатием.</small></div>
+            </div>
+          </section>
+
+          <div class="memory-privacy-note">
+            <span>◈</span>
+            <p><b>Личные данные под контролем.</b> В этой веб-версии автоматическая память и история хранятся локально в текущем браузере. Факты с паролями, ключами, контактами и чувствительными личными сведениями не сохраняются автоматически. Удаление факта не удаляет сам диалог.</p>
+          </div>
         </div>
       </section>
 
