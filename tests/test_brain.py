@@ -45,6 +45,7 @@ def test_sparse_moe_routes_top_k_experts_and_backpropagates() -> None:
     summary = model.architecture_summary()
     assert summary["experts"] == 4
     assert summary["experts_per_token"] == 2
+    assert summary["vocab_size"] == config.vocab_size
     assert summary["sparse_layers"] == 2
     assert summary["parameters_total"] > summary["parameters_active_estimate"]
 

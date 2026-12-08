@@ -541,6 +541,7 @@ class JarvisLanguageModel(nn.Module):
             "parameters_total": total_parameters,
             "parameters_active_estimate": active_estimate,
             "context_length": self.config.context_length,
+            "vocab_size": self.config.vocab_size,
             "layers": self.config.n_layers,
             "width": self.config.d_model,
             "attention_heads": self.config.n_heads,
