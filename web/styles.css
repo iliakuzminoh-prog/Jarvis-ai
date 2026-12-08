@@ -481,3 +481,72 @@ body.reduce-motion *,body.reduce-motion *:before,body.reduce-motion *:after{
   .voice-setting-row{align-items:flex-start;flex-direction:column}
   .voice-setting-row .preference-select{max-width:100%;width:100%}
 }
+
+
+/* Automatic memory and cross-chat recall */
+.memory-dashboard{width:min(1050px,calc(100% - 44px));display:grid;gap:14px;margin:0 clamp(22px,6vw,78px) 42px}
+.memory-overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.memory-overview-card{position:relative;min-width:0;min-height:112px;display:flex;align-items:center;gap:13px;padding:17px;border:1px solid #20354d;border-radius:14px;background:linear-gradient(145deg,#111f31,#0b1726);overflow:hidden}
+.memory-overview-primary{border-color:#2d5664;background:radial-gradient(ellipse at 85% 20%,#2b728026,transparent 58%),linear-gradient(145deg,#142c3c,#0d1928)}
+.memory-overview-icon{width:39px;height:39px;flex:0 0 39px;display:grid;place-items:center;border:1px solid #345b70;border-radius:12px;background:#18364a;color:#a6e9ef;font-size:19px}
+.memory-overview-card>div:last-of-type{min-width:0}
+.memory-overview-card span{display:block;color:#7790aa;font:8px ui-monospace,monospace;letter-spacing:1.2px}
+.memory-overview-card b{display:block;margin-top:8px;color:#e3eff8;font-size:18px;letter-spacing:-.4px;overflow-wrap:anywhere}
+.memory-overview-card small{display:block;margin-top:5px;color:#8398af;font-size:9px;line-height:1.55}
+.memory-live-dot{position:absolute;right:17px;top:17px;width:7px;height:7px;border-radius:50%;background:#79d9b2;box-shadow:0 0 12px #79d9b277}
+.memory-panel{width:100%;max-width:none;margin:0;padding:22px}
+.memory-section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:16px}
+.memory-section-heading h3{margin:7px 0 5px;color:#e2edf7;font-size:19px;letter-spacing:-.45px}
+.memory-section-heading p{max-width:640px;margin:0;color:#8499b0;font-size:10px;line-height:1.75}
+.memory-section-heading>.quiet-button{flex:0 0 auto}
+.memory-facts{display:grid;gap:8px}
+.memory-fact-row{display:flex;align-items:flex-start;gap:15px;padding:14px 14px 13px;border:1px solid #21364d;border-radius:11px;background:linear-gradient(135deg,#101e2e,#0c1726)}
+.memory-fact-copy{min-width:0;flex:1}
+.memory-fact-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.memory-fact-meta small{color:#71869e;font-size:8px}
+.memory-category{display:inline-flex;align-items:center;min-height:21px;padding:3px 8px;border:1px solid #365167;border-radius:20px;background:#162c3e;color:#a9dce4;font:8px ui-monospace,monospace}
+.memory-category.preference{border-color:#4b436d;background:#24223c;color:#c8c0f1}
+.memory-category.workflow{border-color:#5a4a31;background:#2b261d;color:#ddc18d}
+.memory-fact-copy p{margin:9px 0 0;color:#d4e2f0;font-size:11px;line-height:1.75;overflow-wrap:anywhere}
+.memory-fact-remove{width:29px;height:29px;flex:0 0 29px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#7f93aa;font-size:18px;cursor:pointer}
+.memory-fact-remove:hover{border-color:#654047;background:#2b1d27;color:#eba7ac}
+.memory-empty-state{min-height:145px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:25px;border:1px dashed #2b425b;border-radius:12px;background:#0b1725;text-align:center}
+.memory-empty-state>span{color:#88dce5;font-size:22px}
+.memory-empty-state b{color:#d5e4f0;font-size:11px}
+.memory-empty-state small{max-width:460px;color:#788fa8;font-size:9px;line-height:1.7}
+.memory-empty-state.compact{min-height:100px;padding:18px}
+.memory-search-label{display:block;margin:14px 0 8px;color:#aabbd0;font-size:10px}
+.memory-search-box{height:46px;display:flex;align-items:center;gap:10px;padding:0 12px;border:1px solid #2a405a;border-radius:11px;background:#081421;transition:border-color .15s,box-shadow .15s}
+.memory-search-box:focus-within{border-color:#4a8398;box-shadow:0 0 0 3px #4ba9be14}
+.memory-search-box>span{color:#81d1dd;font-size:18px}
+.memory-search-box input{width:100%;min-width:0;height:100%;border:0;outline:0;background:transparent;color:#e1edf8;font-size:11px}
+.memory-search-box input::placeholder{color:#6e8299}
+.memory-search-box kbd{flex:0 0 auto;padding:4px 7px;border:1px solid #2b4057;border-radius:6px;color:#71869e;font:8px ui-monospace,monospace}
+.memory-history-results{display:grid;gap:8px;margin-top:12px}
+.memory-history-row{display:flex;align-items:center;gap:14px;padding:13px;border:1px solid #22384f;border-radius:11px;background:#101d2c}
+.memory-history-copy{min-width:0;flex:1}
+.memory-history-copy>b{display:block;color:#dbe8f4;font-size:10px;overflow-wrap:anywhere}
+.memory-history-copy>small{display:block;margin-top:5px;color:#7389a2;font-size:8px}
+.memory-history-copy>p{margin:8px 0 0;color:#91a5bc;font-size:9px;line-height:1.65;overflow-wrap:anywhere}
+.memory-open-chat{min-height:33px;flex:0 0 auto;padding:0 11px;border:1px solid #35546b;border-radius:8px;background:#142b3c;color:#b9e8ef;font-size:9px;font-weight:650;cursor:pointer}
+.memory-open-chat:hover{border-color:#54859a;background:#1a3a4b}
+.memory-privacy-note{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border:1px solid #2a3d50;border-radius:11px;background:#0c1724}
+.memory-privacy-note>span{flex:0 0 auto;color:#83c9d4;font-size:17px}
+.memory-privacy-note p{margin:0;color:#8498ae;font-size:9px;line-height:1.8}
+.memory-privacy-note b{color:#c3d6e5}
+@media(max-width:850px){
+  .memory-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .memory-overview-card:last-child{grid-column:1/-1}
+}
+@media(max-width:700px){
+  .memory-dashboard{width:calc(100% - 28px);margin:0 14px 25px}
+  .memory-overview-grid{grid-template-columns:1fr}
+  .memory-overview-card:last-child{grid-column:auto}
+  .memory-overview-card{min-height:88px;padding:13px}
+  .memory-panel{padding:15px}
+  .memory-section-heading{flex-direction:column}
+  .memory-section-heading>.quiet-button{align-self:flex-start}
+  .memory-history-row{align-items:flex-start;flex-direction:column}
+  .memory-open-chat{align-self:flex-start}
+  .memory-search-box kbd{display:none}
+}
