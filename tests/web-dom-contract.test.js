@@ -28,7 +28,7 @@ test("the browser client exposes real API modules instead of fake fallback repli
 });
 
 test("service worker cache is versioned beyond the original shell", () => {
-  assert.match(worker, /jarvis-shell-v9/);
+  assert.match(worker, /jarvis-shell-v10/);
 });
 
 test("Jarvis.pro v65 model laboratory has working controls and its matching view", () => {
@@ -102,4 +102,10 @@ test("manual memory editor is no longer required for conversation recall", () =>
   assert.doesNotMatch(html, /<textarea[^>]+id="memoryText"/);
   assert.match(app, /loadAutoMemory\(\)/);
   assert.match(app, /rememberUserMessage\(item\.content, chat\.id\)/);
+});
+
+test("knowledge search retrieves ranked fragments throughout local documents and respects the storage budget", () => {
+  assert.match(app, /rankKnowledgeChunks\(query, state\.knowledge/);
+  assert.match(app, /MAX_KNOWLEDGE_TOTAL_CHARS = 1_100_000/);
+  assert.match(app, /локальной базы 1,1 млн символов/);
 });
