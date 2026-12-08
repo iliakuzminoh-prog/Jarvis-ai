@@ -8,7 +8,7 @@
   "orientation": "any",
   "background_color": "#080d18",
   "theme_color": "#080d18",
-  "description": "Jarvis.pro v65 — собственное ИИ-ядро и персональный помощник",
+  "description": "Jarvis.pro v65 — личный интерфейс, автоматическая память, база знаний и лаборатория модели",
   "icons": [
     {
       "src": "/icons/jarvis.svg",
