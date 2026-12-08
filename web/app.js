@@ -1029,18 +1029,18 @@
       const history = (chat?.messages || []).slice(-20).filter(message =>
         ["user", "assistant"].includes(message.role)
       );
+      const responseProfile = chooseResponseProfile(text, state.pendingFiles.length > 0);
       const messages = [
         {
           role: "system",
           content: [
             "Ты Jarvis.pro v65, собственная модель проекта Jarvis. Отвечай на языке пользователя. Будь точным, отличай факты от предположений, учитывай переданную историю, память и материалы. Не утверждай, что выполнил действие, если соответствующий инструмент не подтвердил результат. Если свежесть важна, указывай дату источника и дату события. Не выдумывай источники, файлы и результаты инструментов.",
             responseProfile.instruction
-          ].join("\\n\\n")
+          ].join("\n\n")
         },
         ...history.slice(0, -1),
         { role: "user", content: promptContent }
       ];
-      const responseProfile = chooseResponseProfile(text, state.pendingFiles.length > 0);
       setTask("Ожидание ответа ИИ", "Режим: " + responseProfile.label + " · лимит " + responseProfile.maxTokens + " токенов");
       const data = await api("/api/chat", {
         messages,

@@ -68,3 +68,12 @@ test("chat client selects distinct behavior profiles for programming, research a
   assert.match(app, /РЕЖИМ ГЕНЕРАЦИИ ИДЕЙ/);
   assert.match(app, /responseProfile\.maxTokens/);
 });
+
+test("response profile is initialized before composing the model request", () => {
+  const sendStart = app.indexOf("async function sendMessage");
+  const profileIndex = app.indexOf("const responseProfile = chooseResponseProfile", sendStart);
+  const messagesIndex = app.indexOf("const messages = [", sendStart);
+  assert.ok(sendStart >= 0);
+  assert.ok(profileIndex > sendStart);
+  assert.ok(messagesIndex > profileIndex, "Response profile must be selected before messages are constructed");
+});
