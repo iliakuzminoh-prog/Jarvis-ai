@@ -77,3 +77,10 @@ test("response profile is initialized before composing the model request", () =>
   assert.ok(profileIndex > sendStart);
   assert.ok(messagesIndex > profileIndex, "Response profile must be selected before messages are constructed");
 });
+
+test("model laboratory includes an idea-generation smoke test", () => {
+  assert.match(html, /labBenchmarkScore.*5/);
+  assert.match(app, /name:"Генерация идей"/);
+  assert.match(app, /Предложи три разные концепции/);
+  assert.match(app, /эксперимент/);
+});
