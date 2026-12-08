@@ -107,7 +107,7 @@ test("manual memory editor is no longer required for conversation recall", () =>
 test("knowledge search retrieves ranked fragments throughout local documents and respects the storage budget", () => {
   assert.match(app, /rankKnowledgeChunks\(query, state\.knowledge/);
   assert.match(app, /MAX_KNOWLEDGE_TOTAL_CHARS = 1_100_000/);
-  assert.match(app, /локальной базы 1,1 млн символов/);
+  assert.match(app, /лимит базы 1,1 млн символов/);
 });
 
 test("backup exports automatic memory and local workspace data without exporting access credentials", () => {
