@@ -11,7 +11,7 @@ android {
         applicationId = "com.pruffyfy.jarvis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = 65
         versionName = "0.1.0"
     }
 
