@@ -1,8 +1,9 @@
-const CACHE_NAME = "jarvis-shell-v8";
+const CACHE_NAME = "jarvis-shell-v9";
 const APP_SHELL = [
   "/",
   "/index.html",
   "/styles.css",
+  "/memory-core.js",
   "/app.js",
   "/manifest.webmanifest",
   "/icons/jarvis.svg"
