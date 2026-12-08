@@ -7,7 +7,8 @@ const SENSITIVE_PATTERNS = [
   /парол|password|passphrase|api[ _-]?key|access[ _-]?token|токен доступа|личный код|секрет|secret|private key/i,
   /паспорт|банков|номер карты|cvv|cvc|телефон|номер телефона|электронн(ая|ой) почт|e-?mail|домашн(ий|его) адрес|улиц[аеуы]/i,
   /диагноз|лекарств|болезн|медицин|терапи|травм|депресси|тревожн|самоповреж|суицид/i,
-  /религи|вероисповед|церков|молитв|атеист|политическ|политика|партия|выборы|расов|этническ|национальност|сексуальн(ая|ой) ориентац|гендерн(ая|ой) идентичност/i
+  /религи|вероисповед|церков|молитв|атеист|политическ|политика|партия|выборы|расов|этническ|национальност|сексуальн(ая|ой) ориентац|гендерн(ая|ой) идентичност/i,
+  /дата рождения|родил[сяась]|мне\\s+\\d{1,2}\\s+лет|живу в|проживаю в|место жительства|точный адрес|нахожусь по адресу/i
 ];
 
 const MEMORY_SIGNAL = {
@@ -217,8 +218,8 @@ export function rankKnowledgeChunks(query, documents, limit = 5) {
     const source = doc.text.replace(/\r/g, "");
     if (!source.trim()) continue;
     const titleScore = scoreText(query, String(doc.name || ""));
-    const step = chunkSize - overlap;
-    for (let start = 0; start < source.length; start += step) {
+    let start = 0;
+    while (start < source.length) {
       let end = Math.min(source.length, start + chunkSize);
       if (end < source.length) {
         const boundary = source.lastIndexOf("\n", end);
@@ -235,7 +236,7 @@ export function rankKnowledgeChunks(query, documents, limit = 5) {
         });
       }
       if (end >= source.length) break;
-      start = Math.max(start, end - step);
+      start = Math.max(start + 1, end - overlap);
     }
   }
   ranked.sort((a, b) => b.score - a.score || a.start - b.start);
