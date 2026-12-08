@@ -48,9 +48,18 @@ jobs:
       - name: Compile installer
         shell: pwsh
         run: |
-          $compiler = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found." }
-          & $compiler "desktop/installer/Jarvis.iss"
+          $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($compiler) {
+            $compilerPath = $compiler.Source
+          } else {
+            $candidatePaths = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            $compilerPath = $candidatePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (!$compilerPath) { throw "Inno Setup compiler not found in PATH or standard installation folders." }
+          & $compilerPath "desktop/installer/Jarvis.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
       - name: Create portable package
         shell: pwsh
