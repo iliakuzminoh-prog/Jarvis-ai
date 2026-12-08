@@ -323,7 +323,7 @@ class JarvisLanguageModel(nn.Module):
                 config,
                 use_moe=(
                     config.n_experts > 1
-                    and (layer_index + 1) % config.moe_every_n_layers == 0
+                    and layer_index % config.moe_every_n_layers == 0
                 ),
             )
             for layer_index in range(config.n_layers)
