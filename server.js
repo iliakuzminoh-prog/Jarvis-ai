@@ -647,6 +647,28 @@ export function createJarvisServer(env = process.env) {
     if (req.method === "GET" && ["/api/health", "/health"].includes(url.pathname)) {
       return health(res, env, brain);
     }
+    if (req.method === "GET" && url.pathname === "/api/version") {
+      const flags = featureFlags(env, brain);
+      return json(res, 200, {
+        product: "Jarvis.pro",
+        version: "65.1.0",
+        channel: "preview",
+        clients: {
+          windows: { version: "65.1.0", setup: "/downloads/windows/setup", portable: "/downloads/windows/portable" },
+          android: { versionName: "65.1.0", versionCode: 66, apk: "/downloads/android" }
+        },
+        downloads: {
+          windowsSetup: "/downloads/windows/setup",
+          windowsPortable: "/downloads/windows/portable",
+          androidApk: "/downloads/android"
+        },
+        brain: {
+          engine: "jarvis-transformer",
+          configured: Boolean(brain.endpoint()),
+          checkpointConnected: Boolean(flags.ownBrainCheckpoint || flags.ownBrainRemote)
+        }
+      });
+    }
     if (req.method === "GET" && url.pathname === "/api/status") {
       return json(res, 200, { site: "online", model: null, features: featureFlags(env, brain), brain: { status: brain.status, engine: "jarvis-transformer" } });
     }

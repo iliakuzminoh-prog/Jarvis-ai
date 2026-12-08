@@ -158,3 +158,21 @@ test("downloads page separates Windows and Android and exposes same-origin downl
   assert.match(worker, /jarvis-shell-v12/);
   assert.ok(worker.includes('"/app.js"'));
 });
+
+
+test("web client exposes RU/EN/FR/TR language settings and multilingual speech locales", () => {
+  for (const language of ["auto", "ru", "en", "fr", "tr"]) {
+    assert.match(html, new RegExp('option value="' + language + '"'));
+  }
+  assert.match(app, /responseLanguageInstruction\\(\\)/);
+  assert.match(app, /recognition\\.lang = speechLocaleForText\\(\"\"\\)/);
+  assert.match(app, /utterance\\.lang = selectedVoice\\?\\.lang \\|\\| desiredLocale/);
+  assert.match(worker, /jarvis-shell-v13/);
+});
+
+test("Windows WebView update check uses native executable version and public server manifest", () => {
+  assert.match(app, /checkDesktopUpdate\\(desktop\\)/);
+  assert.match(app, /fetch\\(\"\\/api\\/version\"/);
+  assert.match(app, /Jarvis\\\\s\\+/);
+  assert.match(html, /id="downloadWindowsSetup"/);
+});

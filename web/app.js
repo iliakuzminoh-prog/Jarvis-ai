@@ -39,7 +39,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     lastAssistantText: "",
     commands: [],
     knowledge: [],
-    preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", voiceURI: "", voiceRate: 0.95 },
+    preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", responseLanguage: "auto", voiceURI: "", voiceRate: 0.95 },
     labBusy: false,
     labHistory: [],
     autoMemory: [],
@@ -885,28 +885,32 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   }
 
   function renderAvailableVoices() {
-    const select=$("voiceChoice");
-    if (!select||!("speechSynthesis" in window)) {
-      if ($("voiceAvailability")) $("voiceAvailability").textContent="Озвучивание не поддерживается этим браузером.";
+    const select = $("voiceChoice");
+    if (!select || !("speechSynthesis" in window)) {
+      if ($("voiceAvailability")) $("voiceAvailability").textContent = "Озвучивание не поддерживается этим браузером.";
       return;
     }
-    const voices=speechSynthesis.getVoices();
-    const russian=voices.filter(voice=>String(voice.lang||"").toLowerCase().startsWith("ru"));
+    const voices = speechSynthesis.getVoices().filter(voice =>
+      /^(ru|en|fr|tr)(-|$)/i.test(String(voice.lang || ""))
+    );
     select.replaceChildren();
-    const automatic=document.createElement("option");
-    automatic.value="";
-    automatic.textContent=russian.length?"Автоматический русский голос":"Русские голоса не найдены";
+    const automatic = document.createElement("option");
+    automatic.value = "";
+    automatic.textContent = "Автоматический голос выбранного языка";
     select.append(automatic);
-    russian.forEach(voice=>{
-      const option=document.createElement("option");
-      option.value=voice.voiceURI;
-      option.textContent=voice.name+" · "+voice.lang;
+    voices.forEach(voice => {
+      const option = document.createElement("option");
+      option.value = voice.voiceURI;
+      const language = String(voice.lang || "").slice(0, 2).toLowerCase();
+      option.textContent = (SUPPORTED_LANGUAGES[language]?.label || voice.lang) + " · " + voice.name;
       select.append(option);
     });
-    select.value=state.preferences.voiceURI||"";
-    if ($("voiceAvailability")) $("voiceAvailability").textContent=russian.length
-      ? russian.length+" русских голосов доступны на этом устройстве."
-      : "Браузер пока не сообщил русский голос. Можно установить русский голос в системе.";
+    select.value = state.preferences.voiceURI || "";
+    if ($("voiceAvailability")) {
+      $("voiceAvailability").textContent = voices.length
+        ? voices.length + " голосов RU / EN / FR / TR доступны на этом устройстве."
+        : "Подходящие голоса не найдены. Установи языковые голоса в Windows или браузере.";
+    }
   }
 
   async function checkHealth() {
@@ -988,6 +992,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     document.body.classList.toggle("compact-ui", Boolean(state.preferences.compactUI));
 
     if ($("accentTheme")) $("accentTheme").value = theme;
+    if ($("responseLanguage")) $("responseLanguage").value = state.preferences.responseLanguage || "auto";
     if ($("prefCompactUI")) $("prefCompactUI").checked = Boolean(state.preferences.compactUI);
     if ($("prefReducedMotion")) $("prefReducedMotion").checked = Boolean(state.preferences.reducedMotion);
     if ($("prefSpeakReplies")) $("prefSpeakReplies").checked = Boolean(state.preferences.speakReplies);
@@ -1015,12 +1020,13 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
           reducedMotion: Boolean(saved.reducedMotion),
           compactUI: Boolean(saved.compactUI),
           theme: ["cyan", "violet", "mint"].includes(saved.theme) ? saved.theme : "cyan",
+          responseLanguage: ["auto", "ru", "en", "fr", "tr"].includes(saved.responseLanguage) ? saved.responseLanguage : "auto",
           voiceURI: typeof saved.voiceURI === "string" ? saved.voiceURI.slice(0, 240) : "",
           voiceRate: Number.isFinite(Number(saved.voiceRate)) ? Math.min(1.15, Math.max(0.8, Number(saved.voiceRate))) : 0.95
         };
       }
     } catch {
-      state.preferences = { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", voiceURI: "", voiceRate: 0.95 };
+      state.preferences = { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", responseLanguage: "auto", voiceURI: "", voiceRate: 0.95 };
     }
     applyPreferences();
     renderKnowledge();
@@ -1271,7 +1277,8 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         {
           role: "system",
           content: [
-            "Ты Jarvis.pro v65, собственная модель проекта Jarvis. Отвечай на языке пользователя. Будь точным, отличай факты от предположений, учитывай переданную историю, память и материалы. Не утверждай, что выполнил действие, если соответствующий инструмент не подтвердил результат. Если свежесть важна, указывай дату источника и дату события. Не выдумывай источники, файлы и результаты инструментов.",
+            "Ты Jarvis.pro v65. Будь точным, отличай факты от предположений, учитывай переданную историю, память и материалы. Не утверждай, что выполнил действие, если соответствующий инструмент не подтвердил результат. Если свежесть важна, указывай дату источника и дату события. Не выдумывай источники, файлы и результаты инструментов.",
+            responseLanguageInstruction(),
             responseProfile.instruction
           ].join("\n\n")
         },
@@ -1580,7 +1587,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       state.voiceSingleShot = true;
       const recognition = new SpeechRecognition();
       state.voiceRecognition = recognition;
-      recognition.lang = "ru-RU";
+      recognition.lang = speechLocaleForText("");
       recognition.interimResults = true;
       recognition.continuous = false;
       recognition.onresult = event => {
@@ -1635,7 +1642,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     try {
       const recognition = new SpeechRecognition();
       state.voiceRecognition = recognition;
-      recognition.lang = "ru-RU";
+      recognition.lang = speechLocaleForText("");
       recognition.continuous = false;
       recognition.interimResults = true;
       let finalText = "";
@@ -1676,6 +1683,44 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     }
   }
 
+
+  const SUPPORTED_LANGUAGES = Object.freeze({
+    ru: { label: "Русский", locale: "ru-RU" },
+    en: { label: "English", locale: "en-US" },
+    fr: { label: "Français", locale: "fr-FR" },
+    tr: { label: "Türkçe", locale: "tr-TR" }
+  });
+
+  function preferredResponseLanguage() {
+    const value = String(state.preferences.responseLanguage || "auto").toLowerCase();
+    return Object.hasOwn(SUPPORTED_LANGUAGES, value) ? value : "auto";
+  }
+
+  function detectTextLanguage(text) {
+    const value = String(text || "");
+    if (/[А-Яа-яЁё]/u.test(value)) return "ru";
+    if (/[çğıöşü]/iu.test(value) || /\b(merhaba|evet|hayır|için|değil|lütfen|teşekkürler)\b/iu.test(value)) return "tr";
+    if (/[àâçéèêëîïôùûüÿœæ]/iu.test(value) || /\b(bonjour|merci|avec|pour|est-ce|vous|nous)\b/iu.test(value)) return "fr";
+    return "en";
+  }
+
+  function speechLocaleForText(text = "") {
+    const preferred = preferredResponseLanguage();
+    if (preferred !== "auto") return SUPPORTED_LANGUAGES[preferred].locale;
+    const browserLanguage = String(navigator.language || "").toLowerCase().slice(0, 2);
+    if (Object.hasOwn(SUPPORTED_LANGUAGES, browserLanguage)) return SUPPORTED_LANGUAGES[browserLanguage].locale;
+    return SUPPORTED_LANGUAGES[detectTextLanguage(text)].locale;
+  }
+
+  function responseLanguageInstruction() {
+    const language = preferredResponseLanguage();
+    if (language === "auto") {
+      return "ЯЗЫК ОТВЕТА: автоматически определяй язык последнего сообщения пользователя и отвечай на нём. Поддерживай русский, английский, французский и турецкий. Не смешивай языки без просьбы пользователя.";
+    }
+    const selected = SUPPORTED_LANGUAGES[language];
+    return "ЯЗЫК ОТВЕТА: отвечай на " + selected.label + " (" + selected.locale + "). Сохраняй естественную грамматику, орфографию и идиоматичные формулировки. Не переключайся на другой язык, если пользователь явно не попросил перевод или другой язык.";
+  }
+
   async function speakText(text) {
     if (!("speechSynthesis" in window) || !text) return;
     return new Promise(resolve => {
@@ -1684,9 +1729,11 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         const utterance = new SpeechSynthesisUtterance(String(text).slice(0, 12000));
         const availableVoices = speechSynthesis.getVoices();
         const selectedVoice = availableVoices.find(voice => voice.voiceURI === state.preferences.voiceURI);
-        const defaultRussianVoice = availableVoices.find(voice => String(voice.lang || "").toLowerCase().startsWith("ru"));
-        utterance.voice = selectedVoice || defaultRussianVoice || null;
-        utterance.lang = "ru-RU";
+        const desiredLocale = speechLocaleForText(text);
+        const desiredPrefix = desiredLocale.slice(0, 2).toLowerCase();
+        const preferredVoice = availableVoices.find(voice => String(voice.lang || "").toLowerCase().startsWith(desiredPrefix));
+        utterance.voice = selectedVoice || preferredVoice || null;
+        utterance.lang = selectedVoice?.lang || desiredLocale;
         utterance.rate = Math.min(1.15, Math.max(0.8, Number(state.preferences.voiceRate) || 0.95));
         utterance.onend = resolve;
         utterance.onerror = resolve;
@@ -2088,6 +2135,12 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       state.labHistory = [];
       saveLabHistory();
     });
+    $("responseLanguage")?.addEventListener("change", event => {
+      state.preferences.responseLanguage = event.target.value;
+      state.preferences.voiceURI = "";
+      savePreferences();
+      toast("Язык ответов и голосовой ввод обновлены.");
+    });
     $("voiceChoice")?.addEventListener("change", event => {
       state.preferences.voiceURI = event.target.value;
       savePreferences();
@@ -2169,6 +2222,37 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       });
     });
     $("openVoiceFromApps")?.addEventListener("click", openVoiceCall);
+    checkDesktopUpdate(desktop);
+  }
+
+  function compareVersionStrings(left, right) {
+    const a = String(left || "0").split(".").map(value => Number.parseInt(value, 10) || 0);
+    const b = String(right || "0").split(".").map(value => Number.parseInt(value, 10) || 0);
+    for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+      const difference = (a[index] || 0) - (b[index] || 0);
+      if (difference) return difference;
+    }
+    return 0;
+  }
+
+  async function checkDesktopUpdate(desktop) {
+    if (!desktop || typeof desktop.request !== "function") return;
+    try {
+      const [environment, response] = await Promise.all([
+        desktop.request("get_environment"),
+        fetch("/api/version", { cache: "no-store" })
+      ]);
+      if (!environment?.ok || !response.ok) return;
+      const match = String(environment.message || "").match(/Jarvis\\s+(\\d+(?:\\.\\d+){1,2})/i);
+      if (!match) return;
+      const manifest = await response.json();
+      const latest = manifest.clients?.windows?.version;
+      if (latest && compareVersionStrings(match[1], latest) < 0) {
+        toast("Доступно обновление Jarvis для Windows " + latest + ". Открой раздел «Приложения» и скачай новый EXE.");
+      }
+    } catch {
+      // Informational update check; never block app startup.
+    }
   }
 
   function init() {

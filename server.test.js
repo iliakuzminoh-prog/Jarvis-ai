@@ -278,3 +278,19 @@ test("unknown download routes cannot be used as an arbitrary URL proxy", async (
     assert.equal((await response.json()).error, "Такая сборка не найдена.");
   });
 });
+
+test("public version manifest reports separate Windows and Android clients and truthful brain state", async () => {
+  await withServer({}, async base => {
+    const response = await fetch(base + "/api/version");
+    const data = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(data.version, "65.1.0");
+    assert.equal(data.clients.windows.version, "65.1.0");
+    assert.equal(data.clients.android.versionName, "65.1.0");
+    assert.equal(data.clients.android.versionCode, 66);
+    assert.equal(data.clients.android.apk, "/downloads/android");
+    assert.equal(data.brain.engine, "jarvis-transformer");
+    assert.equal(data.brain.configured, false);
+    assert.equal(data.brain.checkpointConnected, false);
+  });
+});
