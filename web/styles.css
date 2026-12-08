@@ -308,3 +308,19 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 @media(prefers-reduced-motion:reduce){
   .task-indicator,.mic-button.recording{animation:none}
 }
+
+/* Download center */
+.download-grid{width:min(1050px,calc(100% - 44px));display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:0 clamp(22px,6vw,78px) 25px}
+.download-card{min-width:0;padding:19px;border:1px solid #2a405a;border-radius:14px;background:linear-gradient(145deg,#13243a,#0d1726);box-shadow:0 12px 30px #0002}
+.download-platform{display:flex;align-items:center;gap:12px}
+.download-platform-icon{width:42px;height:42px;display:grid;place-items:center;flex:0 0 42px;border-radius:12px;font-size:17px;font-weight:800}
+.download-platform-icon.android{background:#173c31;border:1px solid #326c57;color:#a6e9c2}
+.download-platform-icon.windows{background:#17354a;border:1px solid #35617a;color:#a7e5f2}
+.download-platform b{display:block;color:#e3edf7;font-size:12px}
+.download-platform small{display:block;margin-top:5px;color:#859bb2;font-size:9px}
+.download-card>p{min-height:44px;margin:17px 0;color:#8da2b8;font-size:10px;line-height:1.75}
+.download-link{min-height:39px;padding:0 13px;display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid #3b7790;border-radius:9px;background:linear-gradient(110deg,#1d566e,#304e7e);color:#e4f8ff;text-decoration:none;font-size:10px;font-weight:700}
+.download-link:hover{filter:brightness(1.13)}
+.download-expiry{display:block;margin-top:10px;color:#71869d;font-size:8px;line-height:1.5}
+.apps-shortcuts-intro{padding-top:18px}
+@media(max-width:700px){.download-grid{width:calc(100% - 28px);grid-template-columns:1fr;margin:0 14px 22px}.download-card{padding:15px}.download-card>p{min-height:0}}
