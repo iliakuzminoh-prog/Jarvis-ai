@@ -195,6 +195,7 @@ private data class MemoryFact(
 
 private class ConversationMemory(context: Context) {
     private val secureStore = SecureStringStore(context)
+    private val chatSearchIndex = mutableMapOf<String, Pair<Long, Set<String>>>()
 
     @Synchronized
     fun listChats(): List<ChatSummary> {
@@ -260,6 +261,7 @@ private class ConversationMemory(context: Context) {
             totalChars -= updated.removeAt(0).content.length
         }
         secureStore.put(messageKey(chatId), encodeMessages(updated))
+        chatSearchIndex.remove(chatId)
 
         if (boundedMessage.role == "user") rememberFromMessage(chatId, boundedMessage.content)
 
@@ -278,6 +280,7 @@ private class ConversationMemory(context: Context) {
     @Synchronized
     fun deleteChat(chatId: String) {
         secureStore.remove(messageKey(chatId))
+        chatSearchIndex.remove(chatId)
         writeIndex(listChats().filterNot { it.id == chatId })
         writeMemoryFacts(readMemoryFacts().filterNot { it.sourceChatId == chatId })
     }
@@ -315,10 +318,32 @@ private class ConversationMemory(context: Context) {
     fun searchChats(query: String): List<ChatSummary> {
         val normalized = query.trim()
         if (normalized.isBlank()) return listChats()
+        val queryTokens = memoryTokens(normalized)
+        if (queryTokens.isEmpty()) return emptyList()
         return listChats().mapNotNull { chat ->
-            val messages = load(chat.id)
-            val best = messages.maxOfOrNull { scoreText(normalized, it.content) } ?: 0
-            val score = maxOf(best, scoreText(normalized, chat.title))
+            val cached = chatSearchIndex[chat.id]
+            val indexedTokens = if (cached?.first == chat.updatedAt) {
+                cached.second
+            } else {
+                val searchable = buildString {
+                    append(chat.title)
+                    append(' ')
+                    load(chat.id).forEach { message ->
+                        append(message.content)
+                        append(' ')
+                    }
+                }
+                memoryTokens(searchable).also { tokens ->
+                    chatSearchIndex[chat.id] = chat.updatedAt to tokens
+                }
+            }
+            val score = queryTokens.fold(0) { total, term ->
+                total + when {
+                    term in indexedTokens -> 3
+                    indexedTokens.any { it.startsWith(term) || term.startsWith(it) } -> 1
+                    else -> 0
+                }
+            }
             if (score > 0) chat to score else null
         }.sortedWith(compareByDescending<Pair<ChatSummary, Int>> { it.second }
             .thenByDescending { it.first.updatedAt })
