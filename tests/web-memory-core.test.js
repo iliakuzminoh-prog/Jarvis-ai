@@ -13,7 +13,7 @@ test("automatic memory keeps stable project decisions without a manual note", ()
     "chat-1"
   );
   assert.equal(facts.length, 1);
-  assert.match(facts[0].text, /проект Jarvis/i);
+  assert.match(facts[0].text, /проект[ае] Jarvis/i);
   assert.equal(facts[0].category, "project");
   assert.equal(facts[0].sourceChatId, "chat-1");
 });
