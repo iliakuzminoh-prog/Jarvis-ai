@@ -28,7 +28,7 @@ test("the browser client exposes real API modules instead of fake fallback repli
 });
 
 test("service worker cache is versioned beyond the original shell", () => {
-  assert.match(worker, /jarvis-shell-v12/);
+  assert.match(worker, /jarvis-shell-v13/);
 });
 
 test("Jarvis.pro v65 model laboratory has working controls and its matching view", () => {
@@ -155,24 +155,25 @@ test("downloads page separates Windows and Android and exposes same-origin downl
     assert.ok(match, "Missing " + id);
     assert.equal(match[1], expectedPath);
   }
-  assert.match(worker, /jarvis-shell-v12/);
+  assert.match(worker, /jarvis-shell-v13/);
   assert.ok(worker.includes('"/app.js"'));
 });
 
 
+
 test("web client exposes RU/EN/FR/TR language settings and multilingual speech locales", () => {
   for (const language of ["auto", "ru", "en", "fr", "tr"]) {
-    assert.match(html, new RegExp('option value="' + language + '"'));
+    assert.ok(html.includes('option value="' + language + '"'));
   }
-  assert.match(app, /responseLanguageInstruction\\(\\)/);
-  assert.match(app, /recognition\\.lang = speechLocaleForText\\(\"\"\\)/);
-  assert.match(app, /utterance\\.lang = selectedVoice\\?\\.lang \\|\\| desiredLocale/);
-  assert.match(worker, /jarvis-shell-v13/);
+  assert.ok(app.includes("responseLanguageInstruction()"));
+  assert.ok(app.includes('recognition.lang = speechLocaleForText("")'));
+  assert.ok(app.includes("utterance.lang = selectedVoice?.lang || desiredLocale"));
+  assert.ok(worker.includes('const CACHE_NAME = "jarvis-shell-v13"'));
 });
 
 test("Windows WebView update check uses native executable version and public server manifest", () => {
-  assert.match(app, /checkDesktopUpdate\\(desktop\\)/);
-  assert.match(app, /fetch\\(\"\\/api\\/version\"/);
-  assert.match(app, /Jarvis\\\\s\\+/);
-  assert.match(html, /id="downloadWindowsSetup"/);
+  assert.ok(app.includes("checkDesktopUpdate(desktop)"));
+  assert.ok(app.includes('fetch("/api/version"'));
+  assert.ok(app.includes("match(/Jarvis"));
+  assert.ok(html.includes('id="downloadWindowsSetup"'));
 });

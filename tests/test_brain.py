@@ -224,15 +224,15 @@ def test_language_markers_are_added_to_training_examples() -> None:
             "prompt": "Question",
             "answer": "Answer",
         })
-        assert text.startswith(marker + "\\n")
+        assert text.startswith(marker + "\n")
         assert "<|user|>" in text
         assert "<|assistant|>" in text
         assert marker in SPECIAL_SYMBOLS
 
 
 def test_language_markers_are_added_to_plain_text_corpus_records() -> None:
-    assert format_training_text({"language": "fr", "text": "Bonjour."}) == "<|lang_fr|>\\nBonjour."
-    assert format_training_text({"language": "tr", "text": "Merhaba."}) == "<|lang_tr|>\\nMerhaba."
+    assert format_training_text({"language": "fr", "text": "Bonjour."}) == "<|lang_fr|>\nBonjour."
+    assert format_training_text({"language": "tr", "text": "Merhaba."}) == "<|lang_tr|>\nMerhaba."
     assert format_training_text({"language": "unknown", "text": "Plain text."}) == "Plain text."
 
 

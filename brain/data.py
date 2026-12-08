@@ -32,7 +32,7 @@ def format_training_text(record: dict) -> str:
         "fr": "<|lang_fr|>",
         "tr": "<|lang_tr|>",
     }.get(language)
-    prefix = language_marker + "\\n" if language_marker else ""
+    prefix = language_marker + "\n" if language_marker else ""
 
     raw_text = record.get("text")
     if isinstance(raw_text, str) and raw_text.strip():
@@ -48,11 +48,11 @@ def format_training_text(record: dict) -> str:
     ):
         return (
             prefix
-            + "<|user|>\\n"
+            + "<|user|>\n"
             + _WHITESPACE.sub(" ", prompt).strip()
-            + "\\n<|assistant|>\\n"
+            + "\n<|assistant|>\n"
             + _WHITESPACE.sub(" ", answer).strip()
-            + "\\n<|end|>"
+            + "\n<|end|>"
         )
     return ""
 
