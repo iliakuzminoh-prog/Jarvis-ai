@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080d18">
-  <meta name="description" content="Jarvis.pro v65 — собственное ИИ-ядро, лаборатория тестирования и приложения для Windows и Android">
+  <meta name="description" content="Jarvis.pro v65 — персональный интерфейс ИИ, автоматическая память, база знаний и лаборатория собственной модели">
   <meta name="application-name" content="Jarvis">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Jarvis">
@@ -140,7 +140,7 @@
           <div class="model-hero-copy">
             <div class="section-eyebrow">СОБСТВЕННАЯ МОДЕЛЬ · ЛАБОРАТОРИЯ</div>
             <div class="model-title-row"><h1>Jarvis.pro <span>v65</span></h1><span class="release-pill">PREVIEW · R&D</span></div>
-            <p>Собственная архитектура Transformer с разреженными экспертами. Здесь можно проверить состояние сервера, архитектурные параметры и фактические ответы модели. Никаких нарисованных процентов готовности.</p>
+            <p>Экспериментальная архитектура Decoder Transformer с поддержкой разреженных экспертов. Здесь можно проверить состояние сервера, архитектурные параметры и ответы только реально подключённого checkpoint. Никаких нарисованных процентов готовности.</p>
             <div class="model-hero-actions">
               <button class="primary-button" id="labRefresh" type="button">Проверить ядро</button>
               <button class="quiet-button" id="labRunBenchmark" type="button">Запустить базовый тест</button>
@@ -296,7 +296,7 @@
         <div class="tool-cards">
           <article><span class="tool-card-icon">◉</span><b>Голосовой разговор</b><p>Распознавание речи и озвучивание ответов в голосовом режиме.</p><span class="feature-state" id="voiceFeature">Возможности браузера</span></article>
           <article><span class="tool-card-icon">⌕</span><b>Веб-поиск</b><p>Подключаемый поисковый сервер с результатами и ссылками.</p><span class="feature-state" id="searchFeature">Проверка…</span></article>
-          <article><span class="tool-card-icon">▤</span><b>Документы</b><p>Чтение текста и серверное извлечение из PDF/DOCX.</p><span class="feature-state" id="documentFeature">Проверка…</span></article>
+          <article><span class="tool-card-icon">▤</span><b>Документы</b><p>Локальная база текстовых документов; PDF/DOCX требуют отдельного серверного обработчика.</p><span class="feature-state" id="documentFeature">Проверка…</span></article>
           <article><span class="tool-card-icon">◈</span><b>Анализ изображений</b><p>Подключение отдельной мультимодальной модели.</p><span class="feature-state" id="visionFeature">Проверка…</span></article>
           <article><span class="tool-card-icon">✧</span><b>Генерация изображений</b><p>Отправка запросов в подключённый сервис генерации.</p><span class="feature-state" id="imageFeature">Проверка…</span></article>
           <article><span class="tool-card-icon">⌘</span><b>Собственное ядро</b><p>Decoder Transformer с разреженной MoE-архитектурой, KV-cache и настраиваемым масштабом. Реальная интеллектуальность зависит от обучения и независимых проверок.</p><span class="feature-state pending" id="brainFeature">Проверка состояния</span></article>
