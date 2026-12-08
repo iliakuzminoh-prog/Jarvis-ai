@@ -80,9 +80,21 @@ class RotaryEmbedding(nn.Module):
         self.register_buffer("inverse_frequencies", inverse, persistent=False)
 
     def forward(
-        self, sequence_length: int, *, device: torch.device, dtype: torch.dtype
+        self,
+        sequence_length: int,
+        *,
+        device: torch.device,
+        dtype: torch.dtype,
+        start_position: int = 0,
     ) -> tuple[Tensor, Tensor]:
-        positions = torch.arange(sequence_length, device=device, dtype=torch.float32)
+        if sequence_length < 1 or start_position < 0:
+            raise ValueError("Rotary positions must be non-negative and sequence length positive")
+        positions = torch.arange(
+            start_position,
+            start_position + sequence_length,
+            device=device,
+            dtype=torch.float32,
+        )
         angles = torch.outer(positions, self.inverse_frequencies.to(device=device))
         return (
             angles.cos()[None, None, :, :].to(dtype=dtype),
@@ -112,7 +124,15 @@ class GroupedQueryAttention(nn.Module):
         self.output = nn.Linear(config.d_model, config.d_model, bias=False)
         self.residual_dropout = nn.Dropout(config.dropout)
 
-    def forward(self, x: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
+    def forward(
+        self,
+        x: Tensor,
+        cosine: Tensor,
+        sine: Tensor,
+        *,
+        past_key_value: tuple[Tensor, Tensor] | None = None,
+        use_cache: bool = False,
+    ) -> Tensor | tuple[Tensor, tuple[Tensor, Tensor]]:
         batch, sequence, width = x.shape
         q = self.query(x).view(batch, sequence, self.n_heads, self.head_dim).transpose(1, 2)
         k = self.key(x).view(batch, sequence, self.n_kv_heads, self.head_dim).transpose(1, 2)
@@ -120,20 +140,49 @@ class GroupedQueryAttention(nn.Module):
         q = apply_rotary(q, cosine, sine)
         k = apply_rotary(k, cosine, sine)
 
+        if past_key_value is not None:
+            if not use_cache:
+                raise ValueError("past_key_value requires use_cache=True")
+            if sequence != 1:
+                raise ValueError("Cached decoding currently accepts exactly one new token")
+            past_key, past_value = past_key_value
+            expected = (batch, self.n_kv_heads, self.head_dim)
+            if (
+                past_key.ndim != 4
+                or past_value.shape != past_key.shape
+                or (past_key.shape[0], past_key.shape[1], past_key.shape[3]) != expected
+            ):
+                raise ValueError("Cached key/value tensors have an incompatible shape")
+            if past_key.device != k.device or past_value.device != v.device:
+                raise ValueError("Cached key/value tensors must be on the model device")
+            if past_key.dtype != k.dtype or past_value.dtype != v.dtype:
+                raise ValueError("Cached key/value tensors must match the model dtype")
+            key_cache = torch.cat((past_key, k), dim=-2)
+            value_cache = torch.cat((past_value, v), dim=-2)
+        else:
+            key_cache = k
+            value_cache = v
+
+        attention_key = key_cache
+        attention_value = value_cache
         if self.n_kv_heads != self.n_heads:
             repeats = self.n_heads // self.n_kv_heads
-            k = k.repeat_interleave(repeats, dim=1)
-            v = v.repeat_interleave(repeats, dim=1)
+            attention_key = attention_key.repeat_interleave(repeats, dim=1)
+            attention_value = attention_value.repeat_interleave(repeats, dim=1)
 
         attended = F.scaled_dot_product_attention(
             q,
-            k,
-            v,
+            attention_key,
+            attention_value,
             dropout_p=self.dropout if self.training else 0.0,
-            is_causal=True,
+            # Cached decode has one query; every cached key is in its causal past.
+            is_causal=past_key_value is None,
         )
         attended = attended.transpose(1, 2).contiguous().view(batch, sequence, width)
-        return self.residual_dropout(self.output(attended))
+        output = self.residual_dropout(self.output(attended))
+        if use_cache:
+            return output, (key_cache, value_cache)
+        return output
 
 
 class SwiGLU(nn.Module):
@@ -161,6 +210,27 @@ class TransformerBlock(nn.Module):
     def forward(self, x: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
         x = x + self.attention(self.attention_norm(x), cosine, sine)
         return x + self.feed_forward(self.feed_forward_norm(x))
+
+    def forward_with_cache(
+        self,
+        x: Tensor,
+        cosine: Tensor,
+        sine: Tensor,
+        past_key_value: tuple[Tensor, Tensor] | None = None,
+    ) -> tuple[Tensor, tuple[Tensor, Tensor]]:
+        attention_result = self.attention(
+            self.attention_norm(x),
+            cosine,
+            sine,
+            past_key_value=past_key_value,
+            use_cache=True,
+        )
+        if not isinstance(attention_result, tuple):
+            raise RuntimeError("Attention did not return its requested key/value cache")
+        attention_output, present = attention_result
+        x = x + attention_output
+        x = x + self.feed_forward(self.feed_forward_norm(x))
+        return x, present
 
 
 class JarvisLanguageModel(nn.Module):
@@ -213,6 +283,57 @@ class JarvisLanguageModel(nn.Module):
         return logits, loss
 
     @torch.inference_mode()
+    def forward_with_cache(
+        self,
+        token_ids: Tensor,
+        past_key_values: tuple[tuple[Tensor, Tensor], ...] | None = None,
+    ) -> tuple[Tensor, tuple[tuple[Tensor, Tensor], ...]]:
+        """Run a prefill or one-token decode step and return per-layer KV caches."""
+        if self.training:
+            raise RuntimeError("forward_with_cache requires model.eval()")
+        if token_ids.ndim != 2:
+            raise ValueError("token_ids must have shape [batch, sequence]")
+        batch, sequence = token_ids.shape
+        if sequence < 1:
+            raise ValueError("token_ids cannot have an empty sequence")
+
+        if past_key_values is None:
+            past_length = 0
+        else:
+            if len(past_key_values) != len(self.blocks):
+                raise ValueError("The number of cached layers does not match the model")
+            if sequence != 1:
+                raise ValueError("Cached decoding currently accepts exactly one new token")
+            first_key, first_value = past_key_values[0]
+            if first_key.ndim != 4 or first_value.shape != first_key.shape:
+                raise ValueError("Cached key/value tensors have an incompatible shape")
+            past_length = first_key.shape[-2]
+            if past_length < 1:
+                raise ValueError("Cached context cannot be empty")
+            for key, value in past_key_values:
+                if key.ndim != 4 or value.shape != key.shape or key.shape[-2] != past_length:
+                    raise ValueError("All cached layers must have matching sequence lengths")
+                if key.shape[0] != batch:
+                    raise ValueError("Cached batch size does not match token_ids")
+        if past_length + sequence > self.config.context_length:
+            raise ValueError("Cached context exceeds the configured context window")
+
+        x = self.embedding_dropout(self.token_embedding(token_ids))
+        cosine, sine = self.rotary(
+            sequence,
+            device=x.device,
+            dtype=x.dtype,
+            start_position=past_length,
+        )
+        present_key_values: list[tuple[Tensor, Tensor]] = []
+        for index, block in enumerate(self.blocks):
+            past = None if past_key_values is None else past_key_values[index]
+            x, present = block.forward_with_cache(x, cosine, sine, past)
+            present_key_values.append(present)
+        logits = self.language_head(self.final_norm(x))
+        return logits, tuple(present_key_values)
+
+    @torch.inference_mode()
     def generate(
         self,
         prompt_ids: list[int],
@@ -245,9 +366,11 @@ class JarvisLanguageModel(nn.Module):
         try:
             device = next(self.parameters()).device
             generated = torch.tensor(prompt_ids, dtype=torch.long, device=device).unsqueeze(0)
-            for _ in range(max_new_tokens):
-                context = generated[:, -self.config.context_length:]
-                logits, _ = self(context)
+            context_ids = prompt_ids[-self.config.context_length:]
+            context = torch.tensor(context_ids, dtype=torch.long, device=device).unsqueeze(0)
+            logits, past_key_values = self.forward_with_cache(context)
+
+            for step in range(max_new_tokens):
                 next_logits = logits[:, -1, :] / temperature
 
                 if 0 < top_k < next_logits.size(-1):
@@ -272,6 +395,20 @@ class JarvisLanguageModel(nn.Module):
                 generated = torch.cat((generated, next_token), dim=1)
                 if eos_id is not None and int(next_token.item()) == eos_id:
                     break
+                if step + 1 == max_new_tokens:
+                    break
+
+                context_ids.append(int(next_token.item()))
+                if len(context_ids) > self.config.context_length:
+                    context_ids = context_ids[-self.config.context_length:]
+                    context = torch.tensor(
+                        context_ids, dtype=torch.long, device=device
+                    ).unsqueeze(0)
+                    logits, past_key_values = self.forward_with_cache(context)
+                else:
+                    logits, past_key_values = self.forward_with_cache(
+                        next_token, past_key_values
+                    )
             return generated[0].tolist()
         finally:
             if was_training:
