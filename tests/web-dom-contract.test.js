@@ -156,5 +156,5 @@ test("downloads page separates Windows and Android and exposes same-origin downl
     assert.equal(match[1], expectedPath);
   }
   assert.match(worker, /jarvis-shell-v12/);
-  assert.match(worker, /"\\/app.js"/);
+  assert.ok(worker.includes('"/app.js"'));
 });

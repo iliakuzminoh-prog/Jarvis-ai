@@ -257,13 +257,13 @@ test("Windows and Android downloads stream from a fixed release host through Jar
 
       const android = await fetch(base + "/downloads/android");
       assert.equal(android.status, 200);
-      assert.match(android.headers.get("content-type"), /application\\/vnd\\.android\\.package-archive/);
-      assert.match(android.headers.get("content-disposition"), /Jarvis-Android-preview\\.apk/);
+      assert.ok(android.headers.get("content-type").includes("application/vnd.android.package-archive"));
+      assert.ok(android.headers.get("content-disposition").includes("Jarvis-Android-preview.apk"));
       assert.equal(await android.text(), "ANDROID_APK_BINARY");
 
       const ranged = await fetch(base + "/downloads/android", { headers: { Range: "bytes=0-3" } });
       assert.equal(ranged.status, 206);
-      assert.match(ranged.headers.get("content-range"), /^bytes 0-3\\//);
+      assert.ok(ranged.headers.get("content-range").startsWith("bytes 0-3/"));
       assert.equal(await ranged.text(), "ANDR");
     });
   } finally {
