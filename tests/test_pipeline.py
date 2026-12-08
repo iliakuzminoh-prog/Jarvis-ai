@@ -113,3 +113,128 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
     predictions = output / "benchmark-predictions.jsonl"
     assert predictions.is_file() and predictions.stat().st_size > 0
     assert manifest["evaluation"]["predicted"] == 1
+
+
+def test_node_gateway_launches_local_jarvis_checkpoint_and_serves_chat(tmp_path: Path) -> None:
+    """Smoke-test the real Node -> Python own-model process boundary."""
+    import json
+    import os
+    import shutil
+    import socket
+    import subprocess
+    import time
+    from urllib.error import URLError
+    from urllib.request import Request, urlopen
+
+    import torch
+
+    from brain.model import JarvisLanguageModel, ModelConfig
+    from brain.tokenizer import JarvisTokenizer
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for the gateway integration test")
+
+    root = Path(__file__).resolve().parents[1]
+    corpus = tmp_path / "tokenizer-corpus.txt"
+    corpus.write_text(
+        "\n".join(
+            f"<|user|> Вопрос {index}? <|assistant|> Ответ Jarvis {index}. <|end|>"
+            for index in range(40)
+        ),
+        encoding="utf-8",
+    )
+    tokenizer = JarvisTokenizer.train(corpus, tmp_path / "jarvis-tokenizer", vocab_size=512)
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=64,
+        d_model=32,
+        n_layers=1,
+        n_heads=4,
+        n_kv_heads=4,
+    )
+    model = JarvisLanguageModel(config)
+    checkpoint = tmp_path / "jarvis-smoke.pt"
+    torch.save({
+        "format_version": 2,
+        "config": config.to_dict(),
+        "model_state": model.state_dict(),
+    }, checkpoint)
+
+    def free_port() -> int:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return int(sock.getsockname()[1])
+
+    gateway_port = free_port()
+    brain_port = free_port()
+    access_key = "jarvis-test-access-" + ("k" * 40)
+    env = os.environ.copy()
+    env.update({
+        "PORT": str(gateway_port),
+        "JARVIS_WEB_ACCESS_KEY": access_key,
+        "JARVIS_CHECKPOINT_PATH": str(checkpoint),
+        "JARVIS_TOKENIZER_PATH": str(tokenizer.model_path),
+        "JARVIS_BRAIN_PORT": str(brain_port),
+        "PYTHONPATH": str(root) + os.pathsep + env.get("PYTHONPATH", ""),
+        "PYTHONUNBUFFERED": "1",
+    })
+    log_path = tmp_path / "gateway.log"
+    process: subprocess.Popen | None = None
+
+    try:
+        with log_path.open("w", encoding="utf-8") as log:
+            process = subprocess.Popen(
+                [node, "server.js"],
+                cwd=root,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            base = f"http://127.0.0.1:{gateway_port}"
+            health = None
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    break
+                try:
+                    with urlopen(base + "/api/health", timeout=2) as response:
+                        health = json.loads(response.read().decode("utf-8"))
+                    if health.get("configured") is True:
+                        break
+                except (URLError, TimeoutError, OSError):
+                    time.sleep(0.25)
+
+            log.flush()
+            assert process.poll() is None, log_path.read_text(encoding="utf-8")
+            assert health and health.get("configured") is True, log_path.read_text(encoding="utf-8")
+            assert health.get("engine") == "jarvis-transformer"
+            assert health.get("model") == "jarvis-own-checkpoint"
+            assert health.get("features", {}).get("ownBrainCheckpoint") is True
+
+            request = Request(
+                base + "/api/chat",
+                data=json.dumps({
+                    "messages": [{"role": "user", "content": "Привет, Jarvis."}],
+                    "max_tokens": 4,
+                }, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + access_key,
+                },
+                method="POST",
+            )
+            with urlopen(request, timeout=30) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            assert result.get("engine") == "jarvis-transformer"
+            assert result.get("model") == "jarvis-own-checkpoint"
+            assert isinstance(result.get("choices"), list) and result["choices"]
+            assert isinstance(result["choices"][0]["message"]["content"], str)
+    finally:
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
