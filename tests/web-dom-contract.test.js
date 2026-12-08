@@ -7,15 +7,15 @@ const app = await readFile(new URL("../web/app.js", import.meta.url), "utf8");
 const worker = await readFile(new URL("../web/service-worker.js", import.meta.url), "utf8");
 
 test("every JavaScript element lookup exists in the website HTML", () => {
-  const ids = new Set([...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]));
-  const references = new Set([...app.matchAll(/\\$\\("([^"]+)"\\)/g)].map(match => match[1]));
+  const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(match => match[1]));
+  const references = new Set([...app.matchAll(/\$\("([^"]+)"\)/g)].map(match => match[1]));
   const missing = [...references].filter(id => !ids.has(id)).sort();
   assert.deepEqual(missing, [], "Missing HTML ids: " + missing.join(", "));
 });
 
 test("every navigation item has a matching view", () => {
   const panels = [...html.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]);
-  const ids = new Set([...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]));
+  const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(match => match[1]));
   const missing = panels.filter(panel => !ids.has(panel + "View"));
   assert.deepEqual(missing, [], "Missing view sections: " + missing.join(", "));
 });
