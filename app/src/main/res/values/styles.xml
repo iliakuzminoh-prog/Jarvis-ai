@@ -1,1 +1,19 @@
-<resources><style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:navigationBarColor">#101217</item><item name="android:statusBarColor">#101217</item></style></resources>
+<resources>
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:navigationBarColor">#080E19</item>
+        <item name="android:statusBarColor">#070D17</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="colorAccent">#79E0E5</item>
+        <item name="alertDialogTheme">@style/JarvisDialogTheme</item>
+    </style>
+
+    <style name="JarvisDialogTheme" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/jarvis_dialog_background</item>
+        <item name="android:textColorPrimary">#EAF4FD</item>
+        <item name="android:textColorSecondary">#9EB4C8</item>
+        <item name="colorAccent">#79E0E5</item>
+    </style>
+</resources>
