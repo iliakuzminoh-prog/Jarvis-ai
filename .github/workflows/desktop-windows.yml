@@ -1,0 +1,74 @@
+name: Build Jarvis for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/render-web-deploy
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore
+        run: dotnet restore desktop/Jarvis.Desktop.csproj
+      - name: Publish self-contained Windows app
+        run: >
+          dotnet publish desktop/Jarvis.Desktop.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          --output desktop/publish
+          -p:PublishSingleFile=false
+          -p:PublishTrimmed=false
+      - name: Download official WebView2 Evergreen Bootstrapper
+        shell: pwsh
+        run: |
+          $uri = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          $target = "desktop/installer/WebView2Bootstrapper.exe"
+          Invoke-WebRequest -Uri $uri -OutFile $target
+          if ((Get-Item $target).Length -lt 100000) {
+            throw "Downloaded WebView2 bootstrapper is unexpectedly small."
+          }
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $compiler = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found." }
+          & $compiler "desktop/installer/Jarvis.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+      - name: Create portable package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/artifacts | Out-Null
+          Compress-Archive -Path "desktop/publish/*" -DestinationPath "desktop/artifacts/Jarvis-Portable-x64.zip" -Force
+      - name: Verify output files
+        shell: pwsh
+        run: |
+          if (!(Test-Path "desktop/artifacts/Jarvis-Setup-x64.exe")) { throw "Installer was not created." }
+          if (!(Test-Path "desktop/artifacts/Jarvis-Portable-x64.zip")) { throw "Portable package was not created." }
+          if ((Get-Item "desktop/artifacts/Jarvis-Setup-x64.exe").Length -lt 1000000) { throw "Installer is unexpectedly small." }
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Windows-x64
+          path: |
+            desktop/artifacts/Jarvis-Setup-x64.exe
+            desktop/artifacts/Jarvis-Portable-x64.zip
+          if-no-files-found: error
+          retention-days: 30

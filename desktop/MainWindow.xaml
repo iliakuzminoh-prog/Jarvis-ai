@@ -1,0 +1,25 @@
+<Window x:Class="Jarvis.Desktop.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework" xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf" Title="Jarvis" Width="1360" Height="860" MinWidth="860" MinHeight="620" WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="CenterScreen" Background="#09111D" Foreground="#E4EDF6" UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="46" ResizeBorderThickness="7" GlassFrameThickness="0" CornerRadius="12" UseAeroCaptionButtons="False"/></shell:WindowChrome.WindowChrome>
+  <Border Background="#09111D" BorderBrush="#2A4058" BorderThickness="1" CornerRadius="12">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="*"/><RowDefinition Height="25"/></Grid.RowDefinitions>
+      <Grid Grid.Row="0" Background="#0C1726"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="17,0,0,0">
+          <Border Width="25" Height="25" CornerRadius="8" Background="#173B51" BorderBrush="#4C9CA9" BorderThickness="1"><TextBlock Text="J" Foreground="#C5FBFF" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+          <TextBlock Text="JARVIS" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="#E5F0F8" FontSize="12" FontWeight="Bold"/>
+          <TextBlock Text="DESKTOP" Margin="10,1,0,0" VerticalAlignment="Center" Foreground="#7594AE" FontSize="9"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0">
+          <TextBlock x:Name="StatusText" Text="Подключение к Jarvis…" Margin="0,0,15,0" VerticalAlignment="Center" Foreground="#7E99B1" FontSize="9"/>
+          <Button Style="{StaticResource ChromeButton}" Content="—" Click="Minimize_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+          <Button Style="{StaticResource ChromeButton}" Content="□" Click="Maximize_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+          <Button Style="{StaticResource ChromeButton}" Content="×" Background="#281D2A" Foreground="#E5AAB1" BorderBrush="#543442" Click="Close_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+        </StackPanel>
+      </Grid>
+      <Border Grid.Row="1" Background="#080F1A"><wv2:WebView2 x:Name="Browser" ZoomFactor="1.0"/></Border>
+      <Grid Grid.Row="2" Background="#0C1726"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="Персональный AI-интерфейс" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="#647D96" FontSize="9"/>
+        <TextBlock Grid.Column="1" x:Name="RuntimeText" Text="Windows 10 / 11 · x64" Margin="0,0,14,0" VerticalAlignment="Center" Foreground="#647D96" FontSize="9"/>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>
