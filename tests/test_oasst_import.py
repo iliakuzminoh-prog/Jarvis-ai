@@ -38,7 +38,7 @@ def message(
     }
 
 
-def test_importer_exports_only_reviewed_ru_en_human_answer_pairs() -> None:
+def test_importer_exports_only_reviewed_ru_en_fr_tr_human_answer_pairs() -> None:
     rows = [
         message("u1", "prompter", "Объясни, что такое гравитация.", lang="ru"),
         message(
@@ -80,13 +80,29 @@ def test_importer_exports_only_reviewed_ru_en_human_answer_pairs() -> None:
             parent_id="u5",
             labels=[{"name": "pii", "value": 0.2}],
         ),
-        message("u6", "prompter", "Запрос на удалённом языке.", lang="fr"),
+        message("u6", "prompter", "Question en français ?", lang="fr"),
         message(
             "a6",
             "assistant",
-            "Réponse française.",
+            "Bien sûr, je peux répondre en français naturel.",
             parent_id="u6",
             lang="fr",
+        ),
+        message("u7", "prompter", "Bu işlem nasıl çalışır?", lang="tr"),
+        message(
+            "a8",
+            "assistant",
+            "Bu işlem adım adım açıklanabilir.",
+            parent_id="u7",
+            lang="tr",
+        ),
+        message("u8", "prompter", "Запрос на неподдерживаемом языке.", lang="de"),
+        message(
+            "a9",
+            "assistant",
+            "Antwort auf Deutsch.",
+            parent_id="u8",
+            lang="de",
         ),
         message(
             "a7",
@@ -98,15 +114,15 @@ def test_importer_exports_only_reviewed_ru_en_human_answer_pairs() -> None:
 
     counts: Counter[str] = Counter()
     exported = list(
-        iter_conversation_pairs(rows, languages={"ru", "en"}, stats=counts)
+        iter_conversation_pairs(rows, languages={"ru", "en", "fr", "tr"}, stats=counts)
     )
 
-    assert len(exported) == 2
-    assert {item["language"] for item in exported} == {"ru", "en"}
+    assert len(exported) == 4
+    assert {item["language"] for item in exported} == {"ru", "en", "fr", "tr"}
     assert all(item["approved"] is True for item in exported)
     assert all(item["license"] == DATASET_LICENSE for item in exported)
-    assert all(item["source_id"] in {"a1", "a2"} for item in exported)
-    assert counts["pairs_exported"] == 2
+    assert {item["source_id"] for item in exported} == {"a1", "a2", "a6", "a8"}
+    assert counts["pairs_exported"] == 4
     assert counts["answer_rejected_not_review_approved"] == 1
     assert counts["answer_rejected_synthetic"] == 1
     assert counts["answer_rejected_safety_or_quality_label"] == 1

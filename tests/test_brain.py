@@ -11,7 +11,7 @@ from brain.evaluate import evaluate_checkpoint, parse_judgement
 from brain.model import JarvisLanguageModel, ModelConfig
 from brain.server import format_messages
 from brain.synthetic import parse_json_array, parse_judgement as parse_teacher_judgement
-from brain.tokenizer import JarvisTokenizer
+from brain.tokenizer import SPECIAL_SYMBOLS, JarvisTokenizer
 from brain.train import TokenBlockDataset, learning_rate, train
 
 
@@ -210,6 +210,30 @@ def test_format_training_text_creates_chat_example() -> None:
         "<|user|>\nСколько будет 2+2?\n"
         "<|assistant|>\nЧетыре.\n<|end|>"
     )
+
+def test_language_markers_are_added_to_training_examples() -> None:
+    examples = {
+        "ru": "<|lang_ru|>",
+        "en": "<|lang_en|>",
+        "fr": "<|lang_fr|>",
+        "tr": "<|lang_tr|>",
+    }
+    for language, marker in examples.items():
+        text = format_training_text({
+            "language": language,
+            "prompt": "Question",
+            "answer": "Answer",
+        })
+        assert text.startswith(marker + "\\n")
+        assert "<|user|>" in text
+        assert "<|assistant|>" in text
+        assert marker in SPECIAL_SYMBOLS
+
+
+def test_language_markers_are_added_to_plain_text_corpus_records() -> None:
+    assert format_training_text({"language": "fr", "text": "Bonjour."}) == "<|lang_fr|>\\nBonjour."
+    assert format_training_text({"language": "tr", "text": "Merhaba."}) == "<|lang_tr|>\\nMerhaba."
+    assert format_training_text({"language": "unknown", "text": "Plain text."}) == "Plain text."
 
 
 def test_prepare_corpus_guarantees_both_partitions_with_two_records(

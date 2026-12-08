@@ -8,7 +8,10 @@ from typing import Iterable
 import sentencepiece as spm
 
 
-SPECIAL_SYMBOLS = ["<|system|>", "<|user|>", "<|assistant|>", "<|end|>"]
+SPECIAL_SYMBOLS = [
+    "<|system|>", "<|user|>", "<|assistant|>", "<|end|>",
+    "<|lang_ru|>", "<|lang_en|>", "<|lang_fr|>", "<|lang_tr|>",
+]
 
 
 class JarvisTokenizer:

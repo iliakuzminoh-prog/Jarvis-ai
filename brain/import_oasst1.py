@@ -1,4 +1,4 @@
-"""Import reviewed Russian/English OASST1 conversations into Jarvis JSONL.
+"""Import reviewed OASST1 conversations in Russian, English, French and Turkish into Jarvis JSONL.
 
 OASST1 is a supervised conversation dataset, not a broad pretraining corpus.
 This importer uses its train split only; Jarvis creates its own held-out split
@@ -80,7 +80,7 @@ def iter_conversation_pairs(
     stats: Counter[str] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield clean direct prompter→assistant pairs, preserving message provenance."""
-    language_set = languages or {"en", "ru"}
+    language_set = languages or {"en", "ru", "fr", "tr"}
     if not language_set:
         raise ValueError("At least one language code must be selected")
     if max_pairs is not None and max_pairs < 1:
@@ -232,10 +232,10 @@ def import_oasst1(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Import reviewed OASST1 Russian/English conversation pairs"
+        description="Import reviewed OASST1 RU/EN/FR/TR conversation pairs"
     )
     parser.add_argument("--output", required=True)
-    parser.add_argument("--languages", nargs="+", default=["en", "ru"])
+    parser.add_argument("--languages", nargs="+", default=["en", "ru", "fr", "tr"])
     parser.add_argument("--max-pairs", type=int, default=None)
     parser.add_argument("--revision", default=DATASET_REVISION)
     parser.add_argument("--overwrite", action="store_true")

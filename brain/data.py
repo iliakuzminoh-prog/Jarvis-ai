@@ -24,10 +24,19 @@ def normalize_for_deduplication(text: str) -> str:
 
 
 def format_training_text(record: dict) -> str:
-    """Format a reviewed text record or instruction pair as one training sample."""
+    """Format a reviewed sample with an optional explicit language marker."""
+    language = str(record.get("language", "")).strip().lower()
+    language_marker = {
+        "ru": "<|lang_ru|>",
+        "en": "<|lang_en|>",
+        "fr": "<|lang_fr|>",
+        "tr": "<|lang_tr|>",
+    }.get(language)
+    prefix = language_marker + "\\n" if language_marker else ""
+
     raw_text = record.get("text")
     if isinstance(raw_text, str) and raw_text.strip():
-        return _WHITESPACE.sub(" ", raw_text).strip()
+        return prefix + _WHITESPACE.sub(" ", raw_text).strip()
 
     prompt = record.get("prompt")
     answer = record.get("answer")
@@ -38,13 +47,16 @@ def format_training_text(record: dict) -> str:
         and answer.strip()
     ):
         return (
-            "<|user|>\n"
+            prefix
+            + "<|user|>\\n"
             + _WHITESPACE.sub(" ", prompt).strip()
-            + "\n<|assistant|>\n"
+            + "\\n<|assistant|>\\n"
             + _WHITESPACE.sub(" ", answer).strip()
-            + "\n<|end|>"
+            + "\\n<|end|>"
         )
     return ""
+
+
 
 
 def _iter_jsonl(path: Path) -> Iterator[dict]:
