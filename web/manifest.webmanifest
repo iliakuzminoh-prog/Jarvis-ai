@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "Jarvis — персональный ИИ",
-  "short_name": "Jarvis",
+  "name": "Jarvis.pro v65 — персональный ИИ",
+  "short_name": "Jarvis.pro",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#080d18",
   "theme_color": "#080d18",
-  "description": "Персональный ИИ-помощник Jarvis",
+  "description": "Jarvis.pro v65 — собственное ИИ-ядро и персональный помощник",
   "icons": [
     {
       "src": "/icons/jarvis.svg",

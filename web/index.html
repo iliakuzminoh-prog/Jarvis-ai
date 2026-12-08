@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080d18">
-  <meta name="description" content="Jarvis — персональный ИИ-помощник">
+  <meta name="description" content="Jarvis.pro v65 — собственное ИИ-ядро, лаборатория тестирования и приложения для Windows и Android">
   <meta name="application-name" content="Jarvis">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Jarvis">
-  <title>Jarvis · Персональный ИИ</title>
+  <title>Jarvis.pro v65 · Лаборатория собственного ИИ</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/jarvis.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/jarvis.svg">
@@ -20,7 +20,7 @@
     <aside class="sidebar" id="sidebar" aria-label="Главная навигация">
       <div class="brand-row">
         <div class="brand-symbol">J</div>
-        <div class="brand-copy"><b>JARVIS</b><span>PERSONAL INTELLIGENCE</span></div>
+        <div class="brand-copy"><b>JARVIS.PRO</b><span>PERSONAL INTELLIGENCE · V65</span></div>
         <button class="sidebar-collapse" id="closeSidebar" aria-label="Закрыть меню">×</button>
       </div>
 
@@ -35,6 +35,10 @@
         <button class="nav-item active" data-panel="chat">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6a7.5 7.5 0 1 1 17-3.5Z"/><path d="M8 11h8M8 14h5"/></svg>
           <span>Ассистент</span>
+        </button>
+        <button class="nav-item" data-panel="model">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h6v6H9zM9 1v3m6-3v3M9 20v3m6-3v3M1 9h3m-3 6h3m16-6h3m-3 6h3"/></svg>
+          <span>Jarvis.pro v65</span>
         </button>
         <button class="nav-item" data-panel="knowledge">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10h6"/></svg>
@@ -131,6 +135,97 @@
         </div>
       </section>
 
+      <section class="view model-view" id="modelView">
+        <div class="model-hero">
+          <div class="model-hero-copy">
+            <div class="section-eyebrow">СОБСТВЕННАЯ МОДЕЛЬ · ЛАБОРАТОРИЯ</div>
+            <div class="model-title-row"><h1>Jarvis.pro <span>v65</span></h1><span class="release-pill">PREVIEW · R&D</span></div>
+            <p>Собственная архитектура Transformer с разреженными экспертами. Здесь можно проверить состояние сервера, архитектурные параметры и фактические ответы модели. Никаких нарисованных процентов готовности.</p>
+            <div class="model-hero-actions">
+              <button class="primary-button" id="labRefresh" type="button">Проверить ядро</button>
+              <button class="quiet-button" id="labRunBenchmark" type="button">Запустить базовый тест</button>
+            </div>
+          </div>
+          <div class="model-visual" aria-hidden="true">
+            <div class="model-visual-ring ring-a"></div>
+            <div class="model-visual-ring ring-b"></div>
+            <div class="model-visual-core"><span>J</span><i></i></div>
+            <div class="model-visual-caption">OWN TRANSFORMER</div>
+          </div>
+        </div>
+        <div class="model-status-strip" id="labStatusStrip" role="status" aria-live="polite">
+          <span class="status-indicator" id="labStatusDot"></span>
+          <div><b id="labStatusTitle">Проверка ядра ещё не выполнена</b><small id="labStatusDescription">Состояние будет получено напрямую с inference-сервера.</small></div>
+          <span class="model-status-tag" id="labStatusTag">ОЖИДАНИЕ</span>
+        </div>
+        <div class="model-metrics" aria-label="Параметры активной модели">
+          <article class="model-metric"><span>ВСЕ ПАРАМЕТРЫ</span><b id="labTotalParams">—</b><small>Суммарная ёмкость весов</small></article>
+          <article class="model-metric"><span>АКТИВНО НА ТОКЕН</span><b id="labActiveParams">—</b><small>Расчётное число параметров</small></article>
+          <article class="model-metric"><span>ЭКСПЕРТЫ</span><b id="labExperts">—</b><small id="labExpertDetail">MoE не подтверждён сервером</small></article>
+          <article class="model-metric"><span>КОНТЕКСТ</span><b id="labContext">—</b><small id="labRuntime">Устройство и точность не получены</small></article>
+        </div>
+        <div class="lab-grid">
+          <section class="content-panel lab-test-panel">
+            <div class="panel-toolbar">
+              <div><b>Проверка модели</b><small>Реальный запрос к подключённому Jarvis checkpoint</small></div>
+              <span class="lab-live-badge" id="labTestAvailability">Требует checkpoint</span>
+            </div>
+            <div class="lab-key-notice" id="labKeyNotice">
+              <span id="labKeyNoticeText">Для отправки тестового запроса нужен личный код доступа с сервера. Он хранится только в сессии браузера.</span>
+              <button class="quiet-button" id="labOpenSettings" type="button">Настроить доступ</button>
+            </div>
+            <form id="labPromptForm" class="lab-prompt-form">
+              <label for="labPrompt">Свой тестовый запрос</label>
+              <textarea id="labPrompt" rows="5" maxlength="8000" placeholder="Например: напиши на Python функцию сортировки с проверкой входных данных и объясни сложность алгоритма…" required></textarea>
+              <div class="lab-prompt-controls">
+                <label for="labTokenBudget">Лимит ответа</label>
+                <select id="labTokenBudget">
+                  <option value="96">Короткий · 96 токенов</option>
+                  <option value="192" selected>Обычный · 192 токена</option>
+                  <option value="384">Развёрнутый · 384 токена</option>
+                  <option value="512">Код / сложная задача · 512 токенов</option>
+                </select>
+                <button class="primary-button" id="labSendPrompt" type="submit">Отправить модели</button>
+              </div>
+            </form>
+            <div class="lab-answer-heading"><b>Ответ модели</b><span id="labAnswerMeta">Пока нет запросов</span></div>
+            <pre class="lab-answer" id="labAnswer" aria-live="polite">Здесь появится фактический ответ Jarvis.pro v65. Если веса не подключены, будет показана ошибка сервера.</pre>
+            <div class="lab-benchmark-block">
+              <div class="panel-toolbar"><div><b>Быстрые проверки</b><small>Следование инструкции, арифметика, русский язык и генерация кода</small></div><b id="labBenchmarkScore">— / 4</b></div>
+              <div id="labBenchmarkResults" class="lab-benchmark-results"><p class="inline-status">Тесты ещё не запускались.</p></div>
+            </div>
+            <div class="lab-history-block">
+              <div class="panel-toolbar"><div><b>История испытаний</b><small>Сводка хранится локально в этом браузере</small></div><button class="quiet-button" id="labClearHistory" type="button">Очистить</button></div>
+              <div id="labHistory" class="lab-history"><p class="inline-status">История пока пуста.</p></div>
+            </div>
+          </section>
+          <aside class="lab-side-column">
+            <section class="content-panel lab-architecture-panel">
+              <div class="panel-toolbar"><div><b>Архитектура</b><small>Сведения из активного checkpoint</small></div><span class="feature-state pending" id="labArchitectureState">Нет данных</span></div>
+              <dl class="architecture-list">
+                <div><dt>Слои Transformer</dt><dd id="labLayers">—</dd></div>
+                <div><dt>Ширина модели</dt><dd id="labWidth">—</dd></div>
+                <div><dt>Attention / KV heads</dt><dd id="labHeads">—</dd></div>
+                <div><dt>Разреженные слои</dt><dd id="labSparseLayers">—</dd></div>
+                <div><dt>Размер словаря</dt><dd id="labVocabulary">—</dd></div>
+                <div><dt>Режим точности</dt><dd id="labDtype">—</dd></div>
+              </dl>
+              <p class="architecture-footnote">Пустые поля означают, что сервер пока не загрузил checkpoint или не передал архитектурные сведения. Количество параметров само по себе не измеряет интеллект.</p>
+            </section>
+            <section class="content-panel research-panel">
+              <div class="section-eyebrow">НАУЧНАЯ БАЗА</div>
+              <h3>Знания с проверяемым происхождением</h3>
+              <p>Для будущей исследовательской памяти важны не только тексты, но и авторство, DOI, дата публикации, лицензия и исходная ссылка.</p>
+              <a class="research-source" href="https://cyberleninka.ru/" target="_blank" rel="noopener noreferrer"><span>К</span><div><b>КиберЛенинка</b><small>Открытые научные публикации · читать на сайте</small></div><i>↗</i></a>
+              <a class="research-source" href="https://cyberleninka.ru/terms.html" target="_blank" rel="noopener noreferrer"><span>§</span><div><b>Условия и лицензии</b><small>Проверка прав перед использованием материалов</small></div><i>↗</i></a>
+              <div class="research-policy">Автоматический сбор материалов КиберЛенинки не включён: её условия требуют предварительного письменного согласия на краулинг. Для добавления документов используй файлы с лицензией, разрешающей такое использование.</div>
+              <button class="quiet-button" id="labOpenKnowledge" type="button">Открыть личную базу знаний</button>
+            </section>
+          </aside>
+        </div>
+        <p class="lab-disclaimer">Jarvis.pro v65 — название целевой версии проекта. Лаборатория проверяет только реально подключённые веса. До обучения и независимых сравнительных испытаний нельзя заявлять превосходство над другими моделями.</p>
+      </section>
+
       <section class="view" id="knowledgeView">
         <div class="section-intro"><div class="section-eyebrow">ЛИЧНАЯ БАЗА ДОКУМЕНТОВ</div><h2>База знаний</h2><p>Добавляй заметки, инструкции и исходники. Jarvis сможет находить подходящие фрагменты и учитывать их в диалоге.</p></div>
         <div class="content-panel">
@@ -164,20 +259,33 @@
 
       <section class="view" id="appsView">
         <div class="section-intro"><div class="section-eyebrow">ЗАГРУЗКИ JARVIS</div><h2>Установить Jarvis</h2><p>Сборки Android и Windows 10/11. Файлы сформированы GitHub Actions; тестовые артефакты имеют срок хранения и пока не являются подписанным публичным релизом.</p></div>
-        <div class="download-grid">
-          <article class="download-card">
-            <div class="download-platform"><span class="download-platform-icon android">A</span><div><b>Jarvis для Android</b><small>Android APK · сборка для тестирования</small></div></div>
-            <p>Установочный APK для Android. После скачивания ZIP распакуй архив и открой APK.</p>
-            <a class="download-link" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/actions/runs/48091288628/artifacts/16181777603" target="_blank" rel="noopener noreferrer">Скачать APK <span>↗</span></a>
-            <small class="download-expiry">Артефакт доступен до 8 марта 2027 года</small>
+        <div class="download-grid release-download-grid">
+          <article class="download-card release-download-card">
+            <div class="download-platform"><span class="download-platform-icon windows">EXE</span><div><b>Windows · Установщик</b><small>Windows 10 / 11 · x64 · Setup</small></div></div>
+            <p>Обычная установка в Windows, ярлык в меню «Пуск» и проверка Microsoft WebView2 Runtime.</p>
+            <a class="download-link" id="downloadWindowsSetup" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/actions/workflows/web-checks.yml?query=branch%3Afeature%2Frender-web-deploy" target="_blank" rel="noopener noreferrer">Открыть сборки Windows <span>↗</span></a>
+            <small class="download-expiry">Отдельный артефакт · пока не подписанный публичный релиз</small>
           </article>
-          <article class="download-card">
-            <div class="download-platform"><span class="download-platform-icon windows">W</span><div><b>Jarvis для Windows</b><small>Windows 10 / 11 · x64</small></div></div>
-            <p>Архив содержит Jarvis-Setup-x64.exe и portable ZIP. Установщик включает проверку WebView2 Runtime.</p>
-            <a class="download-link" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/actions/runs/48091288622/artifacts/16182755026" target="_blank" rel="noopener noreferrer">Скачать Windows-пакет <span>↗</span></a>
-            <small class="download-expiry">Артефакт доступен до 7 января 2027 года</small>
+          <article class="download-card release-download-card">
+            <div class="download-platform"><span class="download-platform-icon windows">ZIP</span><div><b>Windows · Portable</b><small>Windows 10 / 11 · x64 · без установки</small></div></div>
+            <p>Распакуй папку в удобное место и запускай Jarvis.Desktop.exe. Настройки Windows не меняются.</p>
+            <a class="download-link" id="downloadWindowsPortable" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/actions/workflows/web-checks.yml?query=branch%3Afeature%2Frender-web-deploy" target="_blank" rel="noopener noreferrer">Открыть portable-сборки <span>↗</span></a>
+            <small class="download-expiry">Отдельный ZIP · данные пользователя не входят в пакет</small>
+          </article>
+          <article class="download-card release-download-card">
+            <div class="download-platform"><span class="download-platform-icon android">APK</span><div><b>Android</b><small>APK · сборка для тестирования</small></div></div>
+            <p>Отдельное Android-приложение с защищённой локальной историей и подключением к собственному серверу Jarvis.</p>
+            <a class="download-link" id="downloadAndroid" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/actions/workflows/build-android.yml?query=branch%3Afeature%2Frender-web-deploy" target="_blank" rel="noopener noreferrer">Открыть Android-сборки <span>↗</span></a>
+            <small class="download-expiry">Debug APK · не является подписанным магазинным релизом</small>
+          </article>
+          <article class="download-card release-download-card">
+            <div class="download-platform"><span class="download-platform-icon pwa">WEB</span><div><b>Веб-приложение</b><small>Windows · Android · другие браузеры</small></div></div>
+            <p>Установка из Chrome или Edge как отдельного приложения. Обновляется через сайт и не требует отдельного APK.</p>
+            <button class="download-link download-action" id="downloadPwa" type="button">Установить веб-приложение <span>＋</span></button>
+            <small class="download-expiry">PWA · требует поддержки установки браузером</small>
           </article>
         </div>
+        <div class="download-release-note"><b>Одна кодовая база, несколько клиентов.</b> Все клиенты используют общую серверную версию. Новые крупные обновления публикуются сначала в этой ветке, проходят CI, затем попадают в отдельные установочные пакеты.</div>
         <div class="section-intro apps-shortcuts-intro"><div class="section-eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h2>Приложения Windows</h2><p>Быстрые действия Jarvis и безопасные ярлыки Windows. Эти действия работают в установленной настольной версии.</p></div>
         <div class="app-launch-grid">
           <button type="button" class="app-launch-card" data-desktop-app="notepad"><span class="app-launch-icon">▤</span><b>Блокнот</b><small>Открыть текстовый редактор Windows</small><span class="app-launch-tag">Windows</span></button>
@@ -232,6 +340,17 @@
             <input id="prefSpeakReplies" class="preference-switch" type="checkbox" aria-label="Озвучивать текстовые ответы">
           </div>
           <div class="settings-feedback" id="preferencesStatus" role="status">Настройки сохраняются на этом устройстве.</div>
+          <div class="settings-divider"></div>
+          <h3 class="settings-subheading">Голосовой вывод</h3>
+          <div class="setting-row preference-row voice-setting-row">
+            <div><b>Голос</b><p>Используются голоса, доступные в браузере или Windows. Отдельная серверная озвучка пока не подключена.</p></div>
+            <select id="voiceChoice" class="preference-select" aria-label="Голос Jarvis"><option value="">Автоматический русский голос</option></select>
+          </div>
+          <div class="setting-row preference-row voice-setting-row">
+            <div><b>Скорость речи</b><p>Можно сделать голос спокойнее или быстрее.</p></div>
+            <div class="voice-rate-control"><input id="voiceRate" type="range" min="0.8" max="1.15" step="0.05" value="0.95"><output id="voiceRateValue">0,95×</output></div>
+          </div>
+          <div class="settings-actions"><button class="quiet-button" id="previewVoice" type="button">Прослушать пример</button><span class="settings-feedback" id="voiceAvailability">Проверяю доступные голоса…</span></div>
           <div class="settings-divider"></div>
           <div class="setting-row"><div><b>Локальные данные</b><p>История диалогов и заметки памяти хранятся в этом браузере.</p></div><button class="quiet-button" id="exportData">Экспортировать чаты</button></div>
         </div>

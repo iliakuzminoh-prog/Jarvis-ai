@@ -9,7 +9,8 @@
     activeChat: "jarvis.web.activeChat.v2",
     knowledge: "jarvis.web.knowledge.v1",
     commands: "jarvis.web.commands.v1",
-    preferences: "jarvis.web.preferences.v1"
+    preferences: "jarvis.web.preferences.v1",
+    labHistory: "jarvis.web.labHistory.v1"
   };
   const MAX_CHATS = 40;
   const MAX_MESSAGES = 50;
@@ -31,7 +32,9 @@
     lastAssistantText: "",
     commands: [],
     knowledge: [],
-    preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan" }
+    preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", voiceURI: "", voiceRate: 0.95 },
+    labBusy: false,
+    labHistory: []
   };
 
   const storage = {
@@ -242,10 +245,12 @@
       memory: "Память",
       tools: "Инструменты",
       apps: "Приложения",
-      settings: "Настройки"
+      settings: "Настройки",
+      model: "Jarvis.pro v65"
     };
     if ($("pageTitle")) $("pageTitle").textContent = titles[name] || "Jarvis";
     $("sidebar")?.classList.remove("open");
+    if (name === "model") refreshLabStatus();
   }
 
   function addMessage(role, content, options = {}) {
@@ -360,6 +365,312 @@
     element.classList.toggle("ready", enabled);
   }
 
+  function formatLabNumber(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) return "—";
+    return new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 2 }).format(number);
+  }
+
+  function renderLabStatus(data) {
+    const configured = Boolean(data?.configured);
+    const architecture = data?.architecture || {};
+    const dot = $("labStatusDot");
+    dot?.classList.toggle("ready", configured);
+    dot?.classList.toggle("error", Boolean(data && !configured));
+    if ($("labStatusTitle")) $("labStatusTitle").textContent = configured
+      ? "Собственное ядро Jarvis отвечает"
+      : (data?.site === "online" ? "Сайт доступен, checkpoint не подключён" : "Сервер ядра недоступен");
+    if ($("labStatusDescription")) $("labStatusDescription").textContent = configured
+      ? [data.model || "Собственный checkpoint", data.device || "устройство не указано", data.dtype || "точность не указана"].join(" · ")
+      : "Веб-сайт и лаборатория загружены, но ответы модели нельзя проверить без обученных jarvis-best.pt и tokenizer.model.";
+    if ($("labStatusTag")) $("labStatusTag").textContent = configured ? "ЯДРО АКТИВНО" : "НЕТ ВЕСОВ";
+    if ($("labTotalParams")) $("labTotalParams").textContent = formatLabNumber(architecture.parameters_total || data?.parameters);
+    if ($("labActiveParams")) $("labActiveParams").textContent = formatLabNumber(architecture.parameters_active_estimate);
+    if ($("labExperts")) $("labExperts").textContent = architecture.experts > 1 ? String(architecture.experts) : (configured ? "1" : "—");
+    if ($("labExpertDetail")) $("labExpertDetail").textContent = architecture.experts > 1
+      ? "Активно top-" + architecture.experts_per_token + " на токен"
+      : (configured ? "Плотный Transformer" : "MoE не подтверждён сервером");
+    if ($("labContext")) $("labContext").textContent = architecture.context_length ? Number(architecture.context_length).toLocaleString("ru-RU") : "—";
+    if ($("labRuntime")) $("labRuntime").textContent = configured
+      ? [data.device || "устройство", data.dtype || "точность"].join(" · ")
+      : "Устройство и точность не получены";
+    const architectureFields = [
+      ["labLayers", architecture.layers],
+      ["labWidth", architecture.width],
+      ["labHeads", architecture.attention_heads && architecture.kv_heads ? architecture.attention_heads + " / " + architecture.kv_heads : null],
+      ["labSparseLayers", architecture.sparse_layers],
+      ["labVocabulary", architecture.vocab_size],
+      ["labDtype", data?.dtype]
+    ];
+    architectureFields.forEach(([id, value]) => {
+      if ($(id)) $(id).textContent = value === undefined || value === null || value === "" ? "—" : String(value);
+    });
+    if ($("labArchitectureState")) {
+      $("labArchitectureState").textContent = configured ? "Получено с сервера" : "Нет checkpoint";
+      $("labArchitectureState").classList.toggle("pending", !configured);
+      $("labArchitectureState").classList.toggle("ready", configured);
+    }
+    const available = Boolean(configured && getAccessKey());
+    if ($("labTestAvailability")) {
+      $("labTestAvailability").textContent = !configured ? "Нет checkpoint" : (available ? "Модель доступна для тестов" : "Нужен код доступа");
+      $("labTestAvailability").classList.toggle("pending", !available);
+      $("labTestAvailability").classList.toggle("ready", available);
+    }
+    if ($("labKeyNotice")) {
+      $("labKeyNotice").hidden = available;
+      if (!configured) {
+        $("labKeyNoticeText").textContent = "Сервер пока не загрузил обученную модель. Проверка ответов станет доступна после подключения checkpoint.";
+      } else {
+        $("labKeyNoticeText").textContent = "Для отправки тестового запроса нужен личный код доступа с сервера. Он хранится только в сессии браузера.";
+      }
+    }
+    ["labRunBenchmark", "labSendPrompt"].forEach(id => {
+      if ($(id)) $(id).disabled = !configured || !getAccessKey() || state.labBusy;
+    });
+  }
+
+  async function refreshLabStatus(showToast = false) {
+    try {
+      const data = await checkHealth();
+      if (!data) throw new Error("Сайт не ответил на проверку.");
+      renderLabStatus(data);
+      if (showToast) toast(data.configured
+        ? "Ядро Jarvis отвечает. Можно запускать тесты."
+        : "Сайт доступен, но обученные веса модели пока не подключены.");
+      return data;
+    } catch (error) {
+      renderLabStatus({ site: "offline", configured: false });
+      if (showToast) toast(error.message || "Не удалось проверить ядро.");
+      return null;
+    }
+  }
+
+  function saveLabHistory() {
+    state.labHistory = state.labHistory.slice(0, 20);
+    storage.set(KEYS.labHistory, JSON.stringify(state.labHistory));
+    renderLabHistory();
+  }
+
+  function loadLabHistory() {
+    try {
+      const saved = JSON.parse(storage.get(KEYS.labHistory, "[]"));
+      state.labHistory = Array.isArray(saved) ? saved.filter(item =>
+        item && typeof item.id === "string" &&
+        typeof item.label === "string" &&
+        typeof item.timestamp === "number" &&
+        typeof item.durationMs === "number"
+      ).slice(0, 20) : [];
+    } catch {
+      state.labHistory = [];
+    }
+    renderLabHistory();
+  }
+
+  function renderLabHistory() {
+    const host = $("labHistory");
+    if (!host) return;
+    host.replaceChildren();
+    if (!state.labHistory.length) {
+      const empty = document.createElement("p");
+      empty.className = "inline-status";
+      empty.textContent = "История пока пуста.";
+      host.append(empty);
+      return;
+    }
+    state.labHistory.forEach(item => {
+      const row = document.createElement("article");
+      row.className = "lab-history-row";
+      const title = document.createElement("b");
+      title.textContent = item.label;
+      const meta = document.createElement("small");
+      meta.textContent = new Date(item.timestamp).toLocaleString("ru-RU") +
+        " · " + Math.round(item.durationMs).toLocaleString("ru-RU") + " мс · " +
+        (item.passed ? "пройдено" : "есть ошибки");
+      const badge = document.createElement("span");
+      badge.className = "lab-result-badge " + (item.passed ? "pass" : "fail");
+      badge.textContent = item.passed ? "PASS" : "FAIL";
+      row.append(title, meta, badge);
+      host.append(row);
+    });
+  }
+
+  function addLabHistory(label, durationMs, passed) {
+    state.labHistory.unshift({
+      id: newId(),
+      label: String(label).slice(0, 80),
+      timestamp: Date.now(),
+      durationMs: Math.max(0, Number(durationMs) || 0),
+      passed: Boolean(passed)
+    });
+    saveLabHistory();
+  }
+
+  function renderLabAnswer(text, meta) {
+    const answer = $("labAnswer");
+    if (answer) answer.textContent = String(text || "");
+    if ($("labAnswerMeta")) $("labAnswerMeta").textContent = String(meta || "");
+  }
+
+  function renderBenchmarkResults(results) {
+    const host = $("labBenchmarkResults");
+    if (!host) return;
+    host.replaceChildren();
+    results.forEach(result => {
+      const row = document.createElement("article");
+      row.className = "lab-benchmark-row";
+      const status = document.createElement("span");
+      status.className = "lab-result-badge " + (result.passed ? "pass" : "fail");
+      status.textContent = result.passed ? "PASS" : "FAIL";
+      const content = document.createElement("div");
+      const title = document.createElement("b");
+      title.textContent = result.name;
+      const detail = document.createElement("small");
+      detail.textContent = result.detail + " · " + Math.round(result.durationMs).toLocaleString("ru-RU") + " мс";
+      content.append(title, detail);
+      row.append(status, content);
+      host.append(row);
+    });
+  }
+
+  async function runLabRequest(messages, maxTokens = 160, temperature = 0.2) {
+    if (!getAccessKey()) throw new Error("Сначала введи личный код доступа в настройках Jarvis.");
+    const started = performance.now();
+    const timeout = AbortSignal.timeout(120_000);
+    const data = await api("/api/chat", {
+      messages,
+      max_tokens: Math.min(512, Math.max(16, Number(maxTokens) || 160)),
+      temperature
+    }, { signal: timeout });
+    const answer = String(data.choices?.[0]?.message?.content || data.reply || "").trim();
+    if (!answer) throw new Error("Модель вернула пустой ответ.");
+    if (data.engine !== "jarvis-transformer" || data.model !== "jarvis-own-checkpoint") {
+      throw new Error("Сервер не подтвердил идентификатор собственного ядра Jarvis.");
+    }
+    return {
+      answer,
+      durationMs: performance.now() - started,
+      architecture: data.architecture || null
+    };
+  }
+
+  async function sendLabPrompt(event) {
+    event?.preventDefault();
+    if (state.labBusy) return;
+    const prompt = ($("labPrompt")?.value || "").trim();
+    if (!prompt) {
+      toast("Сначала напиши тестовый запрос.");
+      $("labPrompt")?.focus();
+      return;
+    }
+    const health = state.health || await refreshLabStatus();
+    if (!health?.configured) {
+      renderLabAnswer("Тест невозможен: обученный checkpoint собственного ядра не подключён.", "Модель не загружена");
+      return;
+    }
+    const budget = Number($("labTokenBudget")?.value || 192);
+    state.labBusy = true;
+    renderLabStatus(health);
+    const sendButton = $("labSendPrompt");
+    if (sendButton) sendButton.disabled = true;
+    renderLabAnswer("Запрос передан Jarvis.pro v65. Ожидаю фактический ответ…", "Выполняется запрос");
+    try {
+      const result = await runLabRequest([
+        { role: "system", content: "Ты Jarvis.pro v65, собственная модель проекта Jarvis. Отвечай точно и на русском языке, если пользователь не просит другой язык. Не выдумывай источники, тесты или выполненные действия." },
+        { role: "user", content: prompt }
+      ], budget, 0.25);
+      renderLabAnswer(result.answer, "Ответ получен за " + Math.round(result.durationMs).toLocaleString("ru-RU") + " мс");
+      addLabHistory("Свой запрос: " + prompt.slice(0, 54), result.durationMs, true);
+    } catch (error) {
+      renderLabAnswer("Ошибка тестового запроса: " + (error.message || "неизвестная ошибка"), "Запрос не выполнен");
+      addLabHistory("Ошибка пользовательского теста", 0, false);
+    } finally {
+      state.labBusy = false;
+      if ($("labSendPrompt")) $("labSendPrompt").disabled = !state.health?.configured || !getAccessKey();
+      if ($("labRunBenchmark")) $("labRunBenchmark").disabled = !state.health?.configured || !getAccessKey();
+    }
+  }
+
+  async function runLabBenchmark() {
+    if (state.labBusy) return;
+    const health = state.health || await refreshLabStatus();
+    if (!health?.configured) {
+      renderLabAnswer("Базовый тест не запущен: на сервере нет обученного checkpoint. Проверка сайта и интерфейса доступна, оценка ответов — нет.", "Нет обученных весов");
+      return;
+    }
+    if (!getAccessKey()) {
+      toast("Сначала введи личный код доступа в настройках Jarvis.");
+      showView("settings");
+      return;
+    }
+    const testCases = [
+      { name:"Следование инструкции", prompt:"Ответь ровно одной строкой, без кавычек и пояснений: JARVIS_PRO_V65_OK", maxTokens:24, temperature:0.05, validate:answer=>answer.includes("JARVIS_PRO_V65_OK"), success:"Маркер инструкции найден", failure:"Нужный маркер не найден" },
+      { name:"Арифметика", prompt:"Вычисли 17 × 23. Ответь только числом.", maxTokens:24, temperature:0.05, validate:answer=>/\b391\b/.test(answer.replace(/\s/g,"")), success:"Получено 391", failure:"Ожидался результат 391" },
+      { name:"Русский язык", prompt:"Одним предложением на русском языке объясни, зачем программному проекту автоматические тесты.", maxTokens:64, temperature:0.2, validate:answer=>/[А-Яа-яЁё]/.test(answer)&&answer.length>=20, success:"Получен содержательный ответ на русском", failure:"Нет достаточного русского текста" },
+      { name:"Генерация кода", prompt:"Напиши только Python-функцию add(a, b), которая возвращает сумму a и b. Код должен содержать определение функции и выражение return a + b.", maxTokens:96, temperature:0.1, validate:answer=>/def\s+add\s*\(/.test(answer)&&/return\s+a\s*\+\s*b/.test(answer), success:"Обнаружена функция add с ожидаемым return", failure:"Ожидаемая структура функции не найдена" }
+    ];
+    state.labBusy = true;
+    if ($("labRunBenchmark")) $("labRunBenchmark").disabled = true;
+    if ($("labSendPrompt")) $("labSendPrompt").disabled = true;
+    if ($("labBenchmarkScore")) $("labBenchmarkScore").textContent = "0 / " + testCases.length;
+    const results = [];
+    renderBenchmarkResults(results);
+    const benchmarkStarted = performance.now();
+    renderLabAnswer("Выполняю четыре короткие проверки по очереди. Результаты будут показаны по мере завершения.", "Тестирование модели");
+    try {
+      for (let index=0; index<testCases.length; index+=1) {
+        const testCase=testCases[index];
+        renderLabAnswer("Тест "+(index+1)+"/"+testCases.length+": "+testCase.name, "Тестирование");
+        try {
+          const result=await runLabRequest([
+            { role:"system", content:"Ты тестируемая языковая модель Jarvis.pro v65. Выполняй пользовательскую инструкцию буквально. Не добавляй лишние пояснения, если просят ответить только результатом." },
+            { role:"user", content:testCase.prompt }
+          ], testCase.maxTokens, testCase.temperature);
+          const passed=Boolean(testCase.validate(result.answer));
+          results.push({name:testCase.name,passed,durationMs:result.durationMs,detail:passed?testCase.success:testCase.failure});
+        } catch(error) {
+          results.push({name:testCase.name,passed:false,durationMs:0,detail:error.message||"Ошибка сервера"});
+        }
+        renderBenchmarkResults(results);
+        if ($("labBenchmarkScore")) $("labBenchmarkScore").textContent=results.filter(item=>item.passed).length+" / "+testCases.length;
+      }
+      const passedCount=results.filter(item=>item.passed).length;
+      const elapsed=performance.now()-benchmarkStarted;
+      renderLabAnswer("Базовая проверка завершена. Успешно: "+passedCount+" из "+testCases.length+".\n"+
+        results.map(item=>(item.passed?"PASS":"FAIL")+" · "+item.name+" · "+item.detail).join("\n"),
+        "Общее время: "+Math.round(elapsed).toLocaleString("ru-RU")+" мс");
+      addLabHistory("Базовый тест: "+passedCount+"/"+testCases.length,elapsed,passedCount===testCases.length);
+    } finally {
+      state.labBusy=false;
+      if ($("labSendPrompt")) $("labSendPrompt").disabled=!state.health?.configured||!getAccessKey();
+      if ($("labRunBenchmark")) $("labRunBenchmark").disabled=!state.health?.configured||!getAccessKey();
+    }
+  }
+
+  function renderAvailableVoices() {
+    const select=$("voiceChoice");
+    if (!select||!("speechSynthesis" in window)) {
+      if ($("voiceAvailability")) $("voiceAvailability").textContent="Озвучивание не поддерживается этим браузером.";
+      return;
+    }
+    const voices=speechSynthesis.getVoices();
+    const russian=voices.filter(voice=>String(voice.lang||"").toLowerCase().startsWith("ru"));
+    select.replaceChildren();
+    const automatic=document.createElement("option");
+    automatic.value="";
+    automatic.textContent=russian.length?"Автоматический русский голос":"Русские голоса не найдены";
+    select.append(automatic);
+    russian.forEach(voice=>{
+      const option=document.createElement("option");
+      option.value=voice.voiceURI;
+      option.textContent=voice.name+" · "+voice.lang;
+      select.append(option);
+    });
+    select.value=state.preferences.voiceURI||"";
+    if ($("voiceAvailability")) $("voiceAvailability").textContent=russian.length
+      ? russian.length+" русских голосов доступны на этом устройстве."
+      : "Браузер пока не сообщил русский голос. Можно установить русский голос в системе.";
+  }
+
   async function checkHealth() {
     const label = $("connectionLabel");
     const sub = $("connectionSub");
@@ -369,6 +680,7 @@
       const data = await response.json();
       state.health = data;
       state.features = data.features || {};
+      renderLabStatus(data);
       const modelReady = Boolean(data.configured);
       const siteReady = response.ok && data.site === "online";
       if ($("statusDot")) $("statusDot").classList.toggle("ready", modelReady);
@@ -441,6 +753,9 @@
     if ($("prefCompactUI")) $("prefCompactUI").checked = Boolean(state.preferences.compactUI);
     if ($("prefReducedMotion")) $("prefReducedMotion").checked = Boolean(state.preferences.reducedMotion);
     if ($("prefSpeakReplies")) $("prefSpeakReplies").checked = Boolean(state.preferences.speakReplies);
+    if ($("voiceRate")) $("voiceRate").value = String(state.preferences.voiceRate || 0.95);
+    if ($("voiceRateValue")) $("voiceRateValue").textContent = (Number(state.preferences.voiceRate || 0.95)).toFixed(2).replace(".", ",") + "×";
+    renderAvailableVoices();
   }
 
   function savePreferences() {
@@ -461,11 +776,13 @@
           speakReplies: Boolean(saved.speakReplies),
           reducedMotion: Boolean(saved.reducedMotion),
           compactUI: Boolean(saved.compactUI),
-          theme: ["cyan", "violet", "mint"].includes(saved.theme) ? saved.theme : "cyan"
+          theme: ["cyan", "violet", "mint"].includes(saved.theme) ? saved.theme : "cyan",
+          voiceURI: typeof saved.voiceURI === "string" ? saved.voiceURI.slice(0, 240) : "",
+          voiceRate: Number.isFinite(Number(saved.voiceRate)) ? Math.min(1.15, Math.max(0.8, Number(saved.voiceRate))) : 0.95
         };
       }
     } catch {
-      state.preferences = { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan" };
+      state.preferences = { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", voiceURI: "", voiceRate: 0.95 };
     }
     applyPreferences();
     renderKnowledge();
@@ -629,6 +946,15 @@
     }
   }
 
+  function chooseResponseBudget(prompt, hasAttachments = false) {
+    const text = String(prompt || "");
+    const coding = /(код|программ|скрипт|функци|класс|рефактор|ошибк|debug|python|javascript|typescript|c#|java|kotlin|sql|api|архитектур|проект|реализуй|создай приложение)/i.test(text);
+    const research = /(исслед|сравни|подробно|объясни|разбер|источник|научн|план|анализ|документ)/i.test(text);
+    if (coding || hasAttachments) return { maxTokens: 512, temperature: 0.2, label: "сложная задача / код" };
+    if (research) return { maxTokens: 384, temperature: 0.35, label: "развёрнутый ответ" };
+    return { maxTokens: 160, temperature: 0.65, label: "короткий разговор" };
+  }
+
   async function sendMessage(rawText, options = {}) {
     const text = String(rawText || "").trim();
     if (state.busy || (!text && state.pendingFiles.length === 0)) return null;
@@ -679,8 +1005,13 @@
         ...history.slice(0, -1),
         { role: "user", content: promptContent }
       ];
-      setTask("Ожидание ответа ИИ", "Запрос передан серверу модели");
-      const data = await api("/api/chat", { messages, max_tokens: 1200, temperature: 0.65 });
+      const responseBudget = chooseResponseBudget(text, state.pendingFiles.length > 0);
+      setTask("Ожидание ответа ИИ", "Режим: " + responseBudget.label + " · лимит " + responseBudget.maxTokens + " токенов");
+      const data = await api("/api/chat", {
+        messages,
+        max_tokens: responseBudget.maxTokens,
+        temperature: responseBudget.temperature
+      });
       responseText = data.choices?.[0]?.message?.content || data.reply || "";
       if (typeof responseText !== "string" || !responseText.trim()) {
         throw new Error("Модель вернула пустой ответ.");
@@ -1073,8 +1404,12 @@
       try {
         speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(String(text).slice(0, 12000));
+        const availableVoices = speechSynthesis.getVoices();
+        const selectedVoice = availableVoices.find(voice => voice.voiceURI === state.preferences.voiceURI);
+        const defaultRussianVoice = availableVoices.find(voice => String(voice.lang || "").toLowerCase().startsWith("ru"));
+        utterance.voice = selectedVoice || defaultRussianVoice || null;
         utterance.lang = "ru-RU";
-        utterance.rate = 1;
+        utterance.rate = Math.min(1.15, Math.max(0.8, Number(state.preferences.voiceRate) || 0.95));
         utterance.onend = resolve;
         utterance.onerror = resolve;
         speechSynthesis.speak(utterance);
@@ -1229,6 +1564,34 @@
       saveAccessKey();
       toast("Личный код доступа удалён из текущей сессии.");
     });
+    $("labRefresh")?.addEventListener("click", () => refreshLabStatus(true));
+    $("labRunBenchmark")?.addEventListener("click", runLabBenchmark);
+    $("labPromptForm")?.addEventListener("submit", sendLabPrompt);
+    $("labOpenSettings")?.addEventListener("click", () => showView("settings"));
+    $("labOpenKnowledge")?.addEventListener("click", () => showView("knowledge"));
+    $("labClearHistory")?.addEventListener("click", () => {
+      if (!state.labHistory.length) return;
+      if (!window.confirm("Очистить локальную историю тестов Jarvis?")) return;
+      state.labHistory = [];
+      saveLabHistory();
+    });
+    $("voiceChoice")?.addEventListener("change", event => {
+      state.preferences.voiceURI = event.target.value;
+      savePreferences();
+    });
+    $("voiceRate")?.addEventListener("input", event => {
+      state.preferences.voiceRate = Math.min(1.15, Math.max(0.8, Number(event.target.value) || 0.95));
+      if ($("voiceRateValue")) $("voiceRateValue").textContent = state.preferences.voiceRate.toFixed(2).replace(".", ",") + "×";
+      savePreferences();
+    });
+    $("previewVoice")?.addEventListener("click", () => {
+      speakText("Здравствуйте. Я Jarvis. Голос и скорость речи можно настроить в параметрах.");
+    });
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.addEventListener?.("voiceschanged", renderAvailableVoices);
+      renderAvailableVoices();
+    }
+    $("downloadPwa")?.addEventListener("click", () => $("installButton")?.click());
     $("testConnection")?.addEventListener("click", async () => {
       if (saveAccessKey()) {
         const data = await checkHealth();
@@ -1305,6 +1668,7 @@
     loadKnowledge();
     loadCommands();
     loadSettings();
+    loadLabHistory();
     bindEvents();
     setUpInstallPrompt();
     renderChatList();

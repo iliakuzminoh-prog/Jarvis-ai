@@ -1,4 +1,4 @@
-# Jarvis
+# Jarvis.pro v65
 
 Jarvis is being developed as a mobile Android AI assistant with an independently trainable language-model stack.
 
@@ -23,3 +23,15 @@ See brain/README.md for the reproducible setup, data formats, training commands,
 - Jarvis inference uses only checkpoints trained by the Jarvis-owned Transformer. The web gateway rejects endpoints that do not identify themselves as Jarvis's own model.
 - Remote inference must be exposed through HTTPS with a strong API key. The built-in inference server speaks HTTP and does not terminate TLS.
 - The Android application does not modify Android system files or device settings.
+
+## Jarvis.pro v65 website
+
+The shared web client includes a model laboratory, live checkpoint health and
+architecture diagnostics, smoke tests for instruction following, arithmetic,
+Russian output and code-format generation, and a local test-history view. It
+does not imply random weights are a trained model. Windows installer, Windows
+portable ZIP and Android APK are published as separate GitHub Actions artifacts.
+
+The product label "Jarvis.pro v65" identifies the active development target.
+It is not a claim that a trained v65 checkpoint exists or outperforms another
+model. That claim requires real training and independent benchmark results.

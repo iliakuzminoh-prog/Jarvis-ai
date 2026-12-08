@@ -28,5 +28,35 @@ test("the browser client exposes real API modules instead of fake fallback repli
 });
 
 test("service worker cache is versioned beyond the original shell", () => {
-  assert.match(worker, /jarvis-shell-v7/);
+  assert.match(worker, /jarvis-shell-v8/);
+});
+
+test("Jarvis.pro v65 model laboratory has working controls and its matching view", () => {
+  const panels = [...html.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]);
+  const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(match => match[1]));
+  assert.ok(panels.includes("model"));
+  assert.ok(ids.has("modelView"));
+  for (const id of ["labRefresh", "labRunBenchmark", "labPromptForm", "labHistory", "labStatusTitle"]) {
+    assert.ok(ids.has(id), "Missing model lab control: " + id);
+  }
+  assert.match(app, /async function runLabBenchmark/);
+  assert.match(app, /async function sendLabPrompt/);
+  assert.match(app, /runLabRequest\(/);
+});
+test("model lab displays only live architecture values and stores local summaries", () => {
+  assert.match(app, /renderLabStatus\(data\)/);
+  assert.match(app, /parameters_total/);
+  assert.match(app, /saveLabHistory/);
+  assert.match(html, /Количество параметров само по себе не измеряет интеллект/);
+});
+test("download center exposes independent Windows installer, portable, Android and PWA clients", () => {
+  for (const id of ["downloadWindowsSetup", "downloadWindowsPortable", "downloadAndroid", "downloadPwa"]) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+  }
+});
+test("browser voice settings use locally available voices and a configurable speech rate", () => {
+  assert.match(html, /id="voiceChoice"/);
+  assert.match(html, /id="voiceRate"/);
+  assert.match(app, /renderAvailableVoices/);
+  assert.match(app, /state\.preferences\.voiceRate/);
 });

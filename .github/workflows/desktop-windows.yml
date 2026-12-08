@@ -72,12 +72,17 @@ jobs:
           if (!(Test-Path "desktop/artifacts/Jarvis-Setup-x64.exe")) { throw "Installer was not created." }
           if (!(Test-Path "desktop/artifacts/Jarvis-Portable-x64.zip")) { throw "Portable package was not created." }
           if ((Get-Item "desktop/artifacts/Jarvis-Setup-x64.exe").Length -lt 1000000) { throw "Installer is unexpectedly small." }
-      - name: Upload Windows packages
+      - name: Upload Windows installer separately
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-Windows-x64
-          path: |
-            desktop/artifacts/Jarvis-Setup-x64.exe
-            desktop/artifacts/Jarvis-Portable-x64.zip
+          name: Jarvis-Windows-Installer-x64
+          path: desktop/artifacts/Jarvis-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload Windows portable package separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Windows-Portable-x64
+          path: desktop/artifacts/Jarvis-Portable-x64.zip
           if-no-files-found: error
           retention-days: 30

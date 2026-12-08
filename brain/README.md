@@ -184,3 +184,20 @@ The current training runtime is still single-process/single-device and does
 not shard parameters or optimizer state across GPUs. Very large configurations
 need FSDP/tensor or pipeline parallelism before training across several devices.
 A 10B+ configuration cannot be treated as trainable on one ordinary GPU.
+
+## Jarvis.pro v65 target and release discipline
+
+The website and client branding use the development target name **Jarvis.pro
+v65**. This name is not a pretrained model release, a quality score, or proof
+of superiority. Until a trained checkpoint and tokenizer are actually supplied,
+the live web status must remain "checkpoint not connected". The browser
+laboratory runs small functional smoke tests against the live own-model
+endpoint; those tests are not a substitute for held-out coding, reasoning,
+knowledge and tool-use benchmarks.
+
+Research-source ingestion must preserve article-level rights metadata, including
+title, authors, DOI, publication date, source URL and exact licence. CyberLeninka's
+current user terms prohibit automated collection of the site's content and
+metadata without prior written permission. Therefore no crawler or hidden
+scraper is implemented. Import only documents where the licence or separate
+written permission allows the intended storage, retrieval and training use.
