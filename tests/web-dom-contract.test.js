@@ -130,3 +130,29 @@ test("browser chat storage stays bounded and export uses the bounded history sna
   assert.match(app, /chats: JSON\.parse\(serializeChats\(\)\)/);
   assert.match(app, /Создай резервную копию/);
 });
+
+test("native app downloads use direct public release assets and the main install button opens the download page", () => {
+  const links = [
+    ["downloadWindowsSetup", "Jarvis-Setup-x64.exe"],
+    ["downloadWindowsPortable", "Jarvis-Portable-x64.zip"],
+    ["downloadAndroid", "Jarvis-Android-preview.apk"]
+  ];
+  for (const [id, asset] of links) {
+    const match = html.match(new RegExp('id="' + id + '"[^>]*href="([^"]+)"'));
+    assert.ok(match, "Missing download link: " + id);
+    assert.ok(match[1].endsWith("/releases/download/jarvis-v65-preview/" + asset), "Download must point directly to the release asset: " + id);
+    assert.doesNotMatch(match[1], /actions\/runs\//, "User-facing downloads must not point at Actions pages");
+  }
+  assert.match(app, /\$\("installButton"\)\?\.addEventListener\("click", \(\) => \{\s*showView\("apps"\)/);
+  assert.match(app, /\$\("downloadPwa"\)\?\.addEventListener\("click", async \(\) =>/);
+  assert.match(html, /Веб-версия \(PWA\)/);
+});
+
+test("public release workflow builds and publishes named Windows and Android files", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/public-release.yml", import.meta.url), "utf8");
+  assert.match(workflow, /Jarvis-Setup-x64\.exe/);
+  assert.match(workflow, /Jarvis-Portable-x64\.zip/);
+  assert.match(workflow, /Jarvis-Android-preview\.apk/);
+  assert.match(workflow, /softprops\/action-gh-release/);
+  assert.match(workflow, /jarvis-v65-preview/);
+});

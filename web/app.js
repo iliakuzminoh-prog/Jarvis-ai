@@ -1949,28 +1949,48 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     window.addEventListener("beforeinstallprompt", event => {
       event.preventDefault();
       state.installPrompt = event;
-      $("installButton")?.classList.add("install-ready");
+      $("downloadPwa")?.classList.add("install-ready");
     });
+
     window.addEventListener("appinstalled", () => {
       state.installPrompt = null;
-      if ($("installButton")) {
-        $("installButton").textContent = "✓ Установлено";
-        $("installButton").disabled = true;
+      const button = $("downloadPwa");
+      if (button) {
+        button.textContent = "✓ Веб-версия установлена";
+        button.disabled = true;
       }
-      toast("Jarvis установлен как веб-приложение.");
+      toast("Jarvis установлен как веб-приложение. Нативные EXE и APK находятся в разделе загрузок.");
     });
-    $("installButton")?.addEventListener("click", async () => {
+
+    // The global install button must lead to native installers, not silently
+    // install a browser shortcut that looks like a desktop application.
+    $("installButton")?.addEventListener("click", () => {
+      showView("apps");
+      const targetId = /Android/i.test(navigator.userAgent)
+        ? "downloadAndroid"
+        : "downloadWindowsSetup";
+      requestAnimationFrame(() => $(targetId)?.focus());
+    });
+
+    // PWA installation is optional and is deliberately separated from EXE/APK.
+    $("downloadPwa")?.addEventListener("click", async () => {
       if (!state.installPrompt) {
-        toast(installInstructions());
+        toast(installInstructions() + " Это веб-ярлык, а не установщик EXE или APK.");
         return;
       }
-      state.installPrompt.prompt();
-      const choice = await state.installPrompt.userChoice;
-      if (choice?.outcome === "accepted") toast("Установка Jarvis запущена.");
-      state.installPrompt = null;
+      try {
+        await state.installPrompt.prompt();
+        const choice = await state.installPrompt.userChoice;
+        if (choice?.outcome === "accepted") {
+          toast("Установка веб-версии Jarvis запущена.");
+        }
+      } catch (error) {
+        toast("Не удалось установить веб-версию: " + (error.message || "ошибка браузера"));
+      } finally {
+        state.installPrompt = null;
+      }
     });
   }
-
   function bindEvents() {
     $("newChat")?.addEventListener("click", () => createChat());
     $("refreshChats")?.addEventListener("click", renderChatList);
@@ -2084,7 +2104,6 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       window.speechSynthesis.addEventListener?.("voiceschanged", renderAvailableVoices);
       renderAvailableVoices();
     }
-    $("downloadPwa")?.addEventListener("click", () => $("installButton")?.click());
     $("testConnection")?.addEventListener("click", async () => {
       if (saveAccessKey()) {
         const data = await checkHealth();
