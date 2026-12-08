@@ -60,3 +60,11 @@ test("browser voice settings use locally available voices and a configurable spe
   assert.match(app, /renderAvailableVoices/);
   assert.match(app, /state\.preferences\.voiceRate/);
 });
+
+test("chat client selects distinct behavior profiles for programming, research and idea generation", () => {
+  assert.match(app, /function chooseResponseProfile/);
+  assert.match(app, /РЕЖИМ ПРОГРАММИРОВАНИЯ/);
+  assert.match(app, /РЕЖИМ ИССЛЕДОВАНИЯ/);
+  assert.match(app, /РЕЖИМ ГЕНЕРАЦИИ ИДЕЙ/);
+  assert.match(app, /responseProfile\.maxTokens/);
+});

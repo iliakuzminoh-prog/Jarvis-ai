@@ -946,13 +946,45 @@
     }
   }
 
-  function chooseResponseBudget(prompt, hasAttachments = false) {
+  function chooseResponseProfile(prompt, hasAttachments = false) {
     const text = String(prompt || "");
     const coding = /(код|программ|скрипт|функци|класс|рефактор|ошибк|debug|python|javascript|typescript|c#|java|kotlin|sql|api|архитектур|проект|реализуй|создай приложение)/i.test(text);
-    const research = /(исслед|сравни|подробно|объясни|разбер|источник|научн|план|анализ|документ)/i.test(text);
-    if (coding || hasAttachments) return { maxTokens: 512, temperature: 0.2, label: "сложная задача / код" };
-    if (research) return { maxTokens: 384, temperature: 0.35, label: "развёрнутый ответ" };
-    return { maxTokens: 160, temperature: 0.65, label: "короткий разговор" };
+    const ideation = /(иде[яи]|придумай|изобрет|концепц|стартап|мозговой штурм|варианты|инновац|вдохнов)/i.test(text);
+    const research = /(исслед|сравни|подробно|объясни|разбер|источник|научн|план|анализ|документ|статья|публикац)/i.test(text);
+    if (coding) {
+      return {
+        mode: "coding",
+        maxTokens: 512,
+        temperature: 0.2,
+        label: "программирование",
+        instruction: "РЕЖИМ ПРОГРАММИРОВАНИЯ. Сначала определи требования и ограничения. Предлагай конкретную реализацию, а не псевдокод, когда данных достаточно. Учитывай крайние случаи, валидацию входов, типы, обработку ошибок, безопасность и производительность. Для нетривиального кода добавляй тесты и краткий способ запуска. Не выдумывай имена API или результаты запуска. Если проектные файлы или среда не переданы, не утверждай, что код собран или протестирован."
+      };
+    }
+    if (ideation) {
+      return {
+        mode: "ideation",
+        maxTokens: 384,
+        temperature: 0.7,
+        label: "генерация идей",
+        instruction: "РЕЖИМ ГЕНЕРАЦИИ ИДЕЙ. Ищи полезные комбинации известных подходов, формулируй несколько различающихся концепций. Для каждой укажи проблему, механизм решения, что в ней действительно новое относительно известных подходов, необходимые компоненты, риски и первый эксперимент для проверки. Не обещай мировую новизну без обзора существующих решений и патентов."
+      };
+    }
+    if (research || hasAttachments) {
+      return {
+        mode: "research",
+        maxTokens: 384,
+        temperature: 0.35,
+        label: "исследование и анализ",
+        instruction: "РЕЖИМ ИССЛЕДОВАНИЯ. Разделяй подтверждённые факты, интерпретации и предположения. Используй только реально переданные источники и материалы; указывай автора, заголовок, URL, DOI и даты, когда эти сведения доступны. Различай дату публикации и дату события. Не выдумывай цитаты, ссылки или лицензии. Если источников недостаточно, скажи об этом и укажи, что нужно проверить."
+      };
+    }
+    return {
+      mode: "conversation",
+      maxTokens: 160,
+      temperature: 0.65,
+      label: "короткий разговор",
+      instruction: "РЕЖИМ РАЗГОВОРА. Отвечай естественно, дружелюбно и по существу. Не перегружай ответ подробностями без необходимости. Если вопрос требует исследования или кода, переключайся на соответствующий подход."
+    };
   }
 
   async function sendMessage(rawText, options = {}) {
@@ -1000,17 +1032,20 @@
       const messages = [
         {
           role: "system",
-          content: "Ты Jarvis, персональный ИИ-помощник. Отвечай на языке пользователя. Будь точным, отличай факты от предположений, учитывай переданную историю, память и материалы. Не утверждай, что выполнил действие, если соответствующий инструмент не подтвердил результат. Если свежесть важна, указывай дату источника и дату события. Не выдумывай источники, файлы и результаты инструментов."
+          content: [
+            "Ты Jarvis.pro v65, собственная модель проекта Jarvis. Отвечай на языке пользователя. Будь точным, отличай факты от предположений, учитывай переданную историю, память и материалы. Не утверждай, что выполнил действие, если соответствующий инструмент не подтвердил результат. Если свежесть важна, указывай дату источника и дату события. Не выдумывай источники, файлы и результаты инструментов.",
+            responseProfile.instruction
+          ].join("\\n\\n")
         },
         ...history.slice(0, -1),
         { role: "user", content: promptContent }
       ];
-      const responseBudget = chooseResponseBudget(text, state.pendingFiles.length > 0);
-      setTask("Ожидание ответа ИИ", "Режим: " + responseBudget.label + " · лимит " + responseBudget.maxTokens + " токенов");
+      const responseProfile = chooseResponseProfile(text, state.pendingFiles.length > 0);
+      setTask("Ожидание ответа ИИ", "Режим: " + responseProfile.label + " · лимит " + responseProfile.maxTokens + " токенов");
       const data = await api("/api/chat", {
         messages,
-        max_tokens: responseBudget.maxTokens,
-        temperature: responseBudget.temperature
+        max_tokens: responseProfile.maxTokens,
+        temperature: responseProfile.temperature
       });
       responseText = data.choices?.[0]?.message?.content || data.reply || "";
       if (typeof responseText !== "string" || !responseText.trim()) {
