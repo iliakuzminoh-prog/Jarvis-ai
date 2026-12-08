@@ -344,7 +344,7 @@ async function chat(req, res, env, brain) {
   const endpoint = brain.endpoint();
   if (!endpoint) {
     return json(res, 503, {
-      error: "Собственный checkpoint Jarvis не подключён. Нужны обученные jarvis-best.pt и tokenizer.model; чужой чат-API не используется."
+      error: "Собственный checkpoint Jarvis не подключён: готовых обученных весов пока нет. Нужны jarvis-best.pt и tokenizer.model; чужой чат-API не используется."
     });
   }
   let body;
