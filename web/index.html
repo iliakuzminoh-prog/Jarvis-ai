@@ -210,6 +210,29 @@
           <div class="settings-actions"><button class="primary-button" id="saveAccessKey">Сохранить код</button><button class="quiet-button" id="testConnection">Проверить подключение</button><button class="quiet-button danger-button" id="removeAccessKey">Удалить с устройства</button></div>
           <div class="settings-feedback" id="settingsStatus" role="status">Код хранится только на этом устройстве. Он не является ключом ИИ-модели.</div>
           <div class="settings-divider"></div>
+          <h3 class="settings-subheading">Внешний вид и поведение</h3>
+          <div class="setting-row preference-row">
+            <div><b>Цветовая тема</b><p>Выбери акцентный цвет интерфейса.</p></div>
+            <select id="accentTheme" class="preference-select" aria-label="Цветовая тема">
+              <option value="cyan">Холодный голубой</option>
+              <option value="violet">Фиолетовый</option>
+              <option value="mint">Мятный</option>
+            </select>
+          </div>
+          <div class="setting-row preference-row">
+            <div><b>Компактный интерфейс</b><p>Уменьшает отступы и плотнее размещает элементы.</p></div>
+            <input id="prefCompactUI" class="preference-switch" type="checkbox" aria-label="Компактный интерфейс">
+          </div>
+          <div class="setting-row preference-row">
+            <div><b>Меньше анимаций</b><p>Отключает большую часть декоративного движения.</p></div>
+            <input id="prefReducedMotion" class="preference-switch" type="checkbox" aria-label="Меньше анимаций">
+          </div>
+          <div class="setting-row preference-row">
+            <div><b>Озвучивать текстовые ответы</b><p>Использует голос браузера. В голосовом разговоре озвучивание включается автоматически.</p></div>
+            <input id="prefSpeakReplies" class="preference-switch" type="checkbox" aria-label="Озвучивать текстовые ответы">
+          </div>
+          <div class="settings-feedback" id="preferencesStatus" role="status">Настройки сохраняются на этом устройстве.</div>
+          <div class="settings-divider"></div>
           <div class="setting-row"><div><b>Локальные данные</b><p>История диалогов и заметки памяти хранятся в этом браузере.</p></div><button class="quiet-button" id="exportData">Экспортировать чаты</button></div>
         </div>
       </section>
