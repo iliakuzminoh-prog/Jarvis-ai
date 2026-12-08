@@ -441,7 +441,7 @@ private class JarvisOwnBrainEngine(
                 .put("role", "system")
                 .put(
                     "content",
-                    "Ты Jarvis — внимательный мобильный AI-помощник. " +
+                    "Ты Jarvis.pro v65 — внимательный мобильный AI-помощник. " +
                         "Учитывай весь переданный диалог, не выдумывай факты и прямо отмечай неопределённость. " +
                         "Отвечай на языке пользователя. Не утверждай, что выполнил действие, если инструмент его не выполнил."
                 )
@@ -632,7 +632,7 @@ class MainActivity : Activity() {
 
         header.addView(
             TextView(this).apply {
-                text = "JARVIS"
+                text = "JARVIS.PRO · V65"
                 textSize = 27f
                 setTextColor(Color.WHITE)
                 typeface = Typeface.DEFAULT_BOLD
@@ -1099,7 +1099,7 @@ class MainActivity : Activity() {
     private fun addMessage(role: String, text: String) {
         val isUser = role == "user"
         val bubble = TextView(this).apply {
-            this.text = (if (isUser) "Вы" else "JARVIS") + "\n" + text
+            this.text = (if (isUser) "Вы" else "JARVIS.PRO V65") + "\n" + text
             textSize = 14.5f
             setTextColor(Color.rgb(239, 242, 248))
             setPadding(16, 13, 16, 13)
