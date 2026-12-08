@@ -1,3 +1,5 @@
+import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemoryContext } from "./memory-core.js";
+
 (() => {
   "use strict";
 
@@ -5,6 +7,9 @@
   const KEYS = {
     accessKey: "jarvis.web.accessKey",
     memory: "jarvis.web.memory.v2",
+    autoMemory: "jarvis.web.autoMemory.v1",
+    autoMemoryIndexed: "jarvis.web.autoMemoryIndexed.v1",
+    legacyMemoryImported: "jarvis.web.legacyMemoryImported.v1",
     chats: "jarvis.web.chats.v2",
     activeChat: "jarvis.web.activeChat.v2",
     knowledge: "jarvis.web.knowledge.v1",
@@ -34,7 +39,8 @@
     knowledge: [],
     preferences: { speakReplies: false, reducedMotion: false, compactUI: false, theme: "cyan", voiceURI: "", voiceRate: 0.95 },
     labBusy: false,
-    labHistory: []
+    labHistory: [],
+    autoMemory: []
   };
 
   const storage = {
@@ -182,6 +188,8 @@
     if (!chat) return;
     if (!window.confirm("Удалить диалог «" + chat.title + "» с этого устройства?")) return;
     state.chats = state.chats.filter(item => item.id !== id);
+    state.autoMemory = state.autoMemory.filter(item => item.sourceChatId !== id);
+    persistAutoMemory();
     if (state.activeChatId === id) {
       state.activeChatId = state.chats[0]?.id || null;
       if (!state.activeChatId) createChat(false);
@@ -251,6 +259,7 @@
     if ($("pageTitle")) $("pageTitle").textContent = titles[name] || "Jarvis";
     $("sidebar")?.classList.remove("open");
     if (name === "model") refreshLabStatus();
+    if (name === "memory") { renderAutoMemory(); renderHistorySearchResults($("historySearch")?.value || ""); }
   }
 
   function addMessage(role, content, options = {}) {
@@ -328,7 +337,201 @@
     state.chats.sort((a, b) => b.updatedAt - a.updatedAt);
     persistChats();
     renderChatList();
+    if (role === "user") rememberUserMessage(item.content, chat.id);
     return item;
+  }
+
+  function persistAutoMemory() {
+    state.autoMemory = state.autoMemory
+      .filter(item => item && typeof item.id === "string" && typeof item.text === "string")
+      .slice(0, 80);
+    storage.set(KEYS.autoMemory, JSON.stringify(state.autoMemory));
+    renderAutoMemory();
+  }
+
+  function loadAutoMemory() {
+    try {
+      const parsed = JSON.parse(storage.get(KEYS.autoMemory, "[]"));
+      state.autoMemory = Array.isArray(parsed)
+        ? mergeMemoryFacts([], parsed, 80)
+        : [];
+    } catch {
+      state.autoMemory = [];
+      toast("Автоматическую память не удалось прочитать. История диалогов не удалялась.");
+    }
+
+    if (storage.get(KEYS.autoMemoryIndexed) !== "1") {
+      for (const chat of state.chats) {
+        for (const message of chat.messages || []) {
+          if (message.role !== "user") continue;
+          state.autoMemory = mergeMemoryFacts(
+            state.autoMemory,
+            extractMemoryCandidates(message.content, chat.id),
+            80
+          );
+        }
+      }
+      storage.set(KEYS.autoMemoryIndexed, "1");
+    }
+
+    const legacy = storage.get(KEYS.memory, "").trim();
+    if (legacy && storage.get(KEYS.legacyMemoryImported) !== "1") {
+      state.autoMemory = mergeMemoryFacts(
+        state.autoMemory,
+        extractMemoryCandidates(legacy, "legacy-memory"),
+        80
+      );
+      storage.set(KEYS.legacyMemoryImported, "1");
+    }
+    persistAutoMemory();
+  }
+
+  function rememberUserMessage(content, chatId) {
+    const candidates = extractMemoryCandidates(content, chatId);
+    if (!candidates.length) return;
+    state.autoMemory = mergeMemoryFacts(state.autoMemory, candidates, 80);
+    persistAutoMemory();
+  }
+
+  function removeMemoryFact(id) {
+    const next = state.autoMemory.filter(item => item.id !== id);
+    if (next.length === state.autoMemory.length) return;
+    state.autoMemory = next;
+    persistAutoMemory();
+  }
+
+  function clearAutoMemory() {
+    if (!state.autoMemory.length) {
+      toast("Автоматическая память уже пуста.");
+      return;
+    }
+    if (!window.confirm("Очистить сохранённые факты Jarvis? История диалогов останется нетронутой.")) return;
+    state.autoMemory = [];
+    persistAutoMemory();
+    toast("Автоматическая память очищена. Новые факты будут собираться из следующих диалогов.");
+  }
+
+  function renderAutoMemory() {
+    const factsHost = $("memoryFacts");
+    const facts = [...state.autoMemory].sort((a, b) =>
+      (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
+    );
+    if ($("memoryCount")) $("memoryCount").textContent =
+      facts.length + (facts.length === 1 ? " факт" : facts.length > 1 && facts.length < 5 ? " факта" : " фактов");
+    if ($("memoryChatCount")) $("memoryChatCount").textContent =
+      state.chats.length + (state.chats.length === 1 ? " диалог" : state.chats.length > 1 && state.chats.length < 5 ? " диалога" : " диалогов");
+    if ($("memoryStatus")) $("memoryStatus").textContent = facts.length
+      ? "Активна · обновлена " + new Date(Math.max(...facts.map(item => Number(item.updatedAt) || 0))).toLocaleDateString("ru-RU")
+      : "Активна · ждет важных деталей из диалогов";
+    if (!factsHost) return;
+    factsHost.replaceChildren();
+    if (!facts.length) {
+      const empty = document.createElement("div");
+      empty.className = "memory-empty-state";
+      const icon = document.createElement("span");
+      icon.textContent = "✧";
+      const title = document.createElement("b");
+      title.textContent = "Память пока формируется";
+      const note = document.createElement("small");
+      note.textContent = "Jarvis будет автоматически выделять устойчивые предпочтения, решения и детали проектов из следующих разговоров.";
+      empty.append(icon, title, note);
+      factsHost.append(empty);
+      return;
+    }
+    facts.forEach(fact => {
+      const row = document.createElement("article");
+      row.className = "memory-fact-row";
+      const content = document.createElement("div");
+      content.className = "memory-fact-copy";
+      const top = document.createElement("div");
+      top.className = "memory-fact-meta";
+      const category = document.createElement("span");
+      category.className = "memory-category " + (fact.category || "project");
+      category.textContent = fact.category === "preference" ? "Предпочтение" :
+        fact.category === "workflow" ? "Решение / процесс" : "Проект";
+      const date = document.createElement("small");
+      date.textContent = new Date(Number(fact.updatedAt) || Date.now()).toLocaleDateString("ru-RU") +
+        ((Number(fact.occurrences) || 1) > 1 ? " · повторялось " + fact.occurrences + " раз" : "");
+      top.append(category, date);
+      const paragraph = document.createElement("p");
+      paragraph.textContent = fact.text;
+      content.append(top, paragraph);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "memory-fact-remove";
+      remove.textContent = "×";
+      remove.title = "Удалить этот факт из памяти";
+      remove.setAttribute("aria-label", "Удалить факт из памяти");
+      remove.addEventListener("click", () => removeMemoryFact(fact.id));
+      row.append(content, remove);
+      factsHost.append(row);
+    });
+  }
+
+  function renderHistorySearchResults(query) {
+    const host = $("historySearchResults");
+    if (!host) return;
+    host.replaceChildren();
+    const search = String(query || "").trim();
+    if (!search) {
+      const empty = document.createElement("div");
+      empty.className = "memory-empty-state compact";
+      const title = document.createElement("b");
+      title.textContent = "История готова к поиску";
+      const note = document.createElement("small");
+      note.textContent = "Найденные диалоги можно открыть одним нажатием.";
+      empty.append(title, note);
+      host.append(empty);
+      if ($("memoryRecallCount")) $("memoryRecallCount").textContent = "Автопоиск";
+      return;
+    }
+    const matches = findRelatedChats(search, state.chats, "", 8);
+    if ($("memoryRecallCount")) $("memoryRecallCount").textContent =
+      matches.length + (matches.length === 1 ? " совпадение" : " совпадений");
+    if (!matches.length) {
+      const empty = document.createElement("div");
+      empty.className = "memory-empty-state compact";
+      const title = document.createElement("b");
+      title.textContent = "Совпадений пока нет";
+      const note = document.createElement("small");
+      note.textContent = "Попробуй другое слово, название проекта или более короткую фразу.";
+      empty.append(title, note);
+      host.append(empty);
+      return;
+    }
+    matches.forEach(match => {
+      const row = document.createElement("article");
+      row.className = "memory-history-row";
+      const copy = document.createElement("div");
+      copy.className = "memory-history-copy";
+      const title = document.createElement("b");
+      title.textContent = match.chat.title || "Без названия";
+      const meta = document.createElement("small");
+      meta.textContent = new Date(Number(match.chat.updatedAt) || Date.now()).toLocaleString("ru-RU") +
+        " · релевантность " + match.score;
+      const excerpt = document.createElement("p");
+      const excerptText = match.excerpt.map(item =>
+        (item.role === "user" ? "Ты: " : "Jarvis: ") + item.content
+      ).join("  ·  ");
+      excerpt.textContent = excerptText.slice(0, 320);
+      copy.append(title, meta, excerpt);
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "memory-open-chat";
+      open.textContent = "Открыть";
+      open.addEventListener("click", () => selectChat(match.chat.id));
+      row.append(copy, open);
+      host.append(row);
+    });
+  }
+
+  function buildAutoMemoryContext(query, activeChatId) {
+    const automatic = buildMemoryContext(query, state.autoMemory, state.chats, activeChatId);
+    const legacy = storage.get(KEYS.memory, "").trim();
+    const legacyContext = legacy
+      ? "[Старая заметка пользователя, перенесённая из прежней версии]\n" + legacy.slice(0, 2000)
+      : "";
+    return [automatic, legacyContext].filter(Boolean).join("\n\n").slice(0, 8500);
   }
 
   function getAccessKey() {
@@ -1017,16 +1220,16 @@
         ? "[Результаты веб-поиска. Проверяй содержание и даты источников, не выдавай фрагменты за полный текст страниц]\n" +
           sources.map((source, index) => (index + 1) + ". " + source.title + "\n" + source.url + "\n" + source.snippet).join("\n\n")
         : "";
-      const memory = $("memoryText")?.value || storage.get(KEYS.memory);
+      const chat = currentChat();
+      const memoryContext = buildAutoMemoryContext(text, chat?.id);
       const promptContent = [
-        memory ? "[Личная память пользователя]\n" + memory : "",
+        memoryContext,
         knowledgeContext,
         fileContext,
         searchContext,
         text
       ].filter(Boolean).join("\n\n");
 
-      const chat = currentChat();
       const history = (chat?.messages || []).slice(-20).filter(message =>
         ["user", "assistant"].includes(message.role)
       );
@@ -1605,6 +1808,8 @@
     $("labPromptForm")?.addEventListener("submit", sendLabPrompt);
     $("labOpenSettings")?.addEventListener("click", () => showView("settings"));
     $("labOpenKnowledge")?.addEventListener("click", () => showView("knowledge"));
+    $("historySearch")?.addEventListener("input", event => renderHistorySearchResults(event.target.value));
+    $("clearAutoMemory")?.addEventListener("click", clearAutoMemory);
     $("labClearHistory")?.addEventListener("click", () => {
       if (!state.labHistory.length) return;
       if (!window.confirm("Очистить локальную историю тестов Jarvis?")) return;
@@ -1701,6 +1906,7 @@
 
   function init() {
     loadChats();
+    loadAutoMemory();
     loadKnowledge();
     loadCommands();
     loadSettings();
