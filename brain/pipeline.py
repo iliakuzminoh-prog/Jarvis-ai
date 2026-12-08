@@ -12,6 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+from .model import ModelConfig
+from .scale import estimate_model
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -173,6 +176,24 @@ def main(argv: list[str] | None = None) -> int:
         raise FileNotFoundError(f"Benchmark file does not exist: {benchmark_path}")
 
     inputs = fingerprint_files(dataset_paths)
+    scale_config = ModelConfig(
+        vocab_size=args.vocab_size,
+        context_length=args.sequence_length,
+        d_model=args.d_model,
+        n_layers=args.layers,
+        n_heads=args.heads,
+        n_kv_heads=args.kv_heads,
+        n_experts=args.experts,
+        experts_per_token=args.experts_per_token,
+        moe_every_n_layers=args.moe_every_n_layers,
+        router_aux_loss_coef=args.router_aux_loss_coef,
+    )
+    scale_config.validate()
+    resource_estimate = estimate_model(
+        scale_config,
+        batch_size=args.batch_size,
+        inference_dtype_bytes=2,
+    )
     benchmark_fingerprint = {
         "name": benchmark_path.name,
         "size_bytes": benchmark_path.stat().st_size,
@@ -196,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         "third_party_chat_inference": False,
         "dataset_files": inputs,
         "benchmark_file": benchmark_fingerprint,
+        "resource_estimate": resource_estimate,
         "configuration": {
             "steps": args.steps,
             "sequence_length": args.sequence_length,

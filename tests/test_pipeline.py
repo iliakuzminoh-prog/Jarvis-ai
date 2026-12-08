@@ -114,6 +114,7 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
     assert manifest["third_party_chat_inference"] is False
     assert manifest["configuration"]["experts"] == 4
     assert manifest["training"]["architecture"]["experts_per_token"] == 2
+    assert manifest["resource_estimate"]["parameters_total"] == manifest["training"]["parameters"]
     assert Path(manifest["checkpoint"]).is_file()
     assert Path(manifest["tokenizer"]).is_file()
     predictions = output / "benchmark-predictions.jsonl"

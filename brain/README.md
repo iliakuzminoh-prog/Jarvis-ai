@@ -166,3 +166,21 @@ Use `python -m brain.train --help` or `python -m brain.pipeline --help` to
 inspect all scale controls. Increase width, depth, context length and expert
 count only after measuring memory, token throughput, validation loss and fixed
 benchmark results. Parameter count is not an intelligence score.
+
+## Resource planning
+
+Before a large experiment, estimate its first-order parameter and memory
+requirements without allocating the model:
+
+    python -m brain.scale --vocab-size 32000 --context-length 8192 --width 2048 --layers 24 --heads 16 --kv-heads 8 --experts 16 --experts-per-token 2
+
+The report includes total parameters, estimated parameters active per token,
+bf16/fp32 weight storage, KV-cache storage and a lower bound for fp32
+parameters + gradients + AdamW moments. It intentionally excludes activations,
+CUDA workspaces and memory fragmentation. The exact resource estimate is also
+written into each training pipeline manifest.
+
+The current training runtime is still single-process/single-device and does
+not shard parameters or optimizer state across GPUs. Very large configurations
+need FSDP/tensor or pipeline parallelism before training across several devices.
+A 10B+ configuration cannot be treated as trainable on one ordinary GPU.
