@@ -470,8 +470,8 @@ private class ConversationMemory(context: Context) {
         val queryTokens = memoryTokens(query)
         val targetTokens = memoryTokens(target)
         if (queryTokens.isEmpty() || targetTokens.isEmpty()) return 0
-        return queryTokens.sumOf { term ->
-            when {
+        return queryTokens.fold(0) { total, term ->
+            total + when {
                 term in targetTokens -> 3
                 targetTokens.any { it.startsWith(term) || term.startsWith(it) } -> 1
                 else -> 0
@@ -1014,6 +1014,7 @@ class MainActivity : Activity() {
     }
 
     private fun restoreConversation() {
+        messages.removeAllViews()
         try {
             val saved = conversationMemory.load(activeChatId)
             saved.forEach { addMessage(it.role, it.content) }
