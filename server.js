@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.join(ROOT, "web");
@@ -552,6 +553,79 @@ function safeStaticPath(urlPath) {
   return resolved === WEB_ROOT || resolved.startsWith(WEB_ROOT + path.sep) ? resolved : null;
 }
 
+
+const PUBLIC_RELEASE_BASE = "https://github.com/iliakuzminoh-prog/Jarvis-ai/releases/download/jarvis-v65-preview/";
+const PUBLIC_DOWNLOADS = Object.freeze({
+  "/downloads/windows/setup": { file: "Jarvis-Setup-x64.exe", type: "application/vnd.microsoft.portable-executable" },
+  "/downloads/windows/portable": { file: "Jarvis-Portable-x64.zip", type: "application/zip" },
+  "/downloads/android": { file: "Jarvis-Android-preview.apk", type: "application/vnd.android.package-archive" },
+  "/downloads/checksums": { file: "SHA256SUMS.txt", type: "text/plain; charset=utf-8" }
+});
+
+async function servePublicDownload(req, res, pathname, env) {
+  const asset = PUBLIC_DOWNLOADS[pathname];
+  if (!asset) return json(res, 404, { error: "Такая сборка не найдена." });
+
+  let base;
+  try {
+    base = new URL(String(env.JARVIS_RELEASE_BASE_URL || PUBLIC_RELEASE_BASE));
+    if (!base.pathname.endsWith("/")) base.pathname += "/";
+    if (base.protocol !== "https:" && base.protocol !== "http:") throw new Error("Unsupported protocol");
+  } catch {
+    return json(res, 503, { error: "Адрес хранилища сборок настроен неверно." });
+  }
+
+  const target = new URL(encodeURIComponent(asset.file), base);
+  const headers = {};
+  if (typeof req.headers.range === "string") headers.Range = req.headers.range;
+
+  try {
+    const upstream = await fetch(target, {
+      method: "GET",
+      headers,
+      redirect: "follow",
+      signal: AbortSignal.timeout(600000)
+    });
+    if (!upstream.ok || !upstream.body) {
+      await upstream.body?.cancel().catch(() => {});
+      return json(res, 502, { error: "Файл сборки временно недоступен. Проверь публичный релиз и повтори загрузку." });
+    }
+
+    const responseHeaders = {
+      "Content-Type": asset.type,
+      "Content-Disposition": 'attachment; filename="' + asset.file + '"',
+      "Cache-Control": "public, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+      "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes"
+    };
+    const length = upstream.headers.get("content-length");
+    const contentRange = upstream.headers.get("content-range");
+    if (length) responseHeaders["Content-Length"] = length;
+    if (contentRange) responseHeaders["Content-Range"] = contentRange;
+    res.writeHead(upstream.status === 206 ? 206 : 200, responseHeaders);
+
+    if (req.method === "HEAD") {
+      await upstream.body.cancel().catch(() => {});
+      return res.end();
+    }
+    const stream = Readable.fromWeb(upstream.body);
+    stream.on("error", () => {
+      if (!res.headersSent) json(res, 502, { error: "Соединение с хранилищем сборок оборвалось." });
+      else res.destroy();
+    });
+    res.on("close", () => {
+      if (!res.writableEnded) stream.destroy();
+    });
+    stream.pipe(res);
+  } catch (error) {
+    if (res.headersSent) return res.destroy();
+    return json(res, 502, {
+      error: "Не удалось получить установочный файл: " +
+        (error?.name === "TimeoutError" ? "истекло время ожидания." : "ошибка хранилища.")
+    });
+  }
+}
+
 export function createJarvisServer(env = process.env) {
   const brain = createOwnBrain(env);
   const server = http.createServer(async (req, res) => {
@@ -563,6 +637,13 @@ export function createJarvisServer(env = process.env) {
       if (originHost !== req.headers.host) return json(res, 403, { error: "Cross-origin запрос отклонён." });
     }
     const url = new URL(req.url || "/", "http://localhost");
+
+    if (url.pathname.startsWith("/downloads/")) {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return json(res, 405, { error: "Загрузка поддерживает только GET и HEAD." });
+      }
+      return servePublicDownload(req, res, url.pathname, env);
+    }
     if (req.method === "GET" && ["/api/health", "/health"].includes(url.pathname)) {
       return health(res, env, brain);
     }
@@ -590,7 +671,8 @@ export function createJarvisServer(env = process.env) {
     res.writeHead(200, {
       "Content-Type": MIME[ext] || "application/octet-stream",
       "Content-Length": stat.size,
-      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=3600"
+      "Cache-Control": (ext === ".html" || ext === ".js" || path.basename(filePath) === "service-worker.js" || ext === ".webmanifest")
+        ? "no-cache" : "public, max-age=3600"
     });
     if (req.method === "HEAD") return res.end();
     const stream = fs.createReadStream(filePath);

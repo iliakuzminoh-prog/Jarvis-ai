@@ -214,3 +214,67 @@ test("the gateway forwards chat only to a server identifying as Jarvis own Trans
     await new Promise(resolve => ownBrain.close(resolve));
   }
 });
+
+test("Windows and Android downloads stream from a fixed release host through Jarvis", async () => {
+  const assets = http.createServer((req, res) => {
+    const files = {
+      "/release/Jarvis-Setup-x64.exe": "WIN_SETUP_BINARY",
+      "/release/Jarvis-Portable-x64.zip": "WIN_PORTABLE_ARCHIVE",
+      "/release/Jarvis-Android-preview.apk": "ANDROID_APK_BINARY",
+      "/release/SHA256SUMS.txt": "deadbeef  Jarvis.apk"
+    };
+    if (!(req.url in files)) {
+      res.writeHead(404);
+      return res.end("missing");
+    }
+    const body = Buffer.from(files[req.url]);
+    if (req.headers.range === "bytes=0-3") {
+      res.writeHead(206, {
+        "Content-Length": "4",
+        "Content-Range": "bytes 0-3/" + body.length,
+        "Accept-Ranges": "bytes"
+      });
+      return res.end(body.subarray(0, 4));
+    }
+    res.writeHead(200, {
+      "Content-Length": String(body.length),
+      "Accept-Ranges": "bytes"
+    });
+    res.end(body);
+  });
+  await new Promise(resolve => assets.listen(0, "127.0.0.1", resolve));
+  const releaseBase = "http://127.0.0.1:" + assets.address().port + "/release/";
+  try {
+    await withServer({ JARVIS_RELEASE_BASE_URL: releaseBase }, async base => {
+      const windows = await fetch(base + "/downloads/windows/setup");
+      assert.equal(windows.status, 200);
+      assert.match(windows.headers.get("content-disposition"), /Jarvis-Setup-x64\\.exe/);
+      assert.equal(await windows.text(), "WIN_SETUP_BINARY");
+
+      const portable = await fetch(base + "/downloads/windows/portable");
+      assert.equal(portable.status, 200);
+      assert.equal(await portable.text(), "WIN_PORTABLE_ARCHIVE");
+
+      const android = await fetch(base + "/downloads/android");
+      assert.equal(android.status, 200);
+      assert.match(android.headers.get("content-type"), /application\\/vnd\\.android\\.package-archive/);
+      assert.match(android.headers.get("content-disposition"), /Jarvis-Android-preview\\.apk/);
+      assert.equal(await android.text(), "ANDROID_APK_BINARY");
+
+      const ranged = await fetch(base + "/downloads/android", { headers: { Range: "bytes=0-3" } });
+      assert.equal(ranged.status, 206);
+      assert.match(ranged.headers.get("content-range"), /^bytes 0-3\\//);
+      assert.equal(await ranged.text(), "ANDR");
+    });
+  } finally {
+    await new Promise(resolve => assets.close(resolve));
+  }
+});
+
+test("unknown download routes cannot be used as an arbitrary URL proxy", async () => {
+  await withServer({}, async base => {
+    const response = await fetch(base + "/downloads/not-allowed");
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).error, "Такая сборка не найдена.");
+  });
+});

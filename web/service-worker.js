@@ -1,4 +1,4 @@
-const CACHE_NAME = "jarvis-shell-v11";
+const CACHE_NAME = "jarvis-shell-v12";
 const APP_SHELL = [
   "/",
   "/index.html",

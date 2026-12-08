@@ -131,23 +131,6 @@ test("browser chat storage stays bounded and export uses the bounded history sna
   assert.match(app, /Создай резервную копию/);
 });
 
-test("native app downloads use direct public release assets and the main install button opens the download page", () => {
-  const links = [
-    ["downloadWindowsSetup", "Jarvis-Setup-x64.exe"],
-    ["downloadWindowsPortable", "Jarvis-Portable-x64.zip"],
-    ["downloadAndroid", "Jarvis-Android-preview.apk"]
-  ];
-  for (const [id, asset] of links) {
-    const match = html.match(new RegExp('id="' + id + '"[^>]*href="([^"]+)"'));
-    assert.ok(match, "Missing download link: " + id);
-    assert.ok(match[1].endsWith("/releases/download/jarvis-v65-preview/" + asset), "Download must point directly to the release asset: " + id);
-    assert.doesNotMatch(match[1], /actions\/runs\//, "User-facing downloads must not point at Actions pages");
-  }
-  assert.match(app, /\$\("installButton"\)\?\.addEventListener\("click", \(\) => \{\s*showView\("apps"\)/);
-  assert.match(app, /\$\("downloadPwa"\)\?\.addEventListener\("click", async \(\) =>/);
-  assert.match(html, /Веб-версия \(PWA\)/);
-});
-
 test("public release workflow builds and publishes named Windows and Android files", async () => {
   const workflow = await readFile(new URL("../.github/workflows/public-release.yml", import.meta.url), "utf8");
   assert.match(workflow, /Jarvis-Setup-x64\.exe/);
@@ -155,4 +138,23 @@ test("public release workflow builds and publishes named Windows and Android fil
   assert.match(workflow, /Jarvis-Android-preview\.apk/);
   assert.match(workflow, /softprops\/action-gh-release/);
   assert.match(workflow, /jarvis-v65-preview/);
+});
+
+test("downloads page separates Windows and Android and exposes same-origin download routes", () => {
+  assert.match(html, /id="windowsDownloadCard"/);
+  assert.match(html, /id="androidDownloadCard"/);
+  assert.match(html, /ДВЕ ВЕРСИИ JARVIS/);
+  const links = [
+    ["downloadWindowsSetup", "/downloads/windows/setup"],
+    ["downloadWindowsPortable", "/downloads/windows/portable"],
+    ["downloadAndroid", "/downloads/android"],
+    ["downloadChecksums", "/downloads/checksums"]
+  ];
+  for (const [id, expectedPath] of links) {
+    const match = html.match(new RegExp('id="' + id + '"[^>]*href="([^"]+)"'));
+    assert.ok(match, "Missing " + id);
+    assert.equal(match[1], expectedPath);
+  }
+  assert.match(worker, /jarvis-shell-v12/);
+  assert.match(worker, /"\\/app.js"/);
 });

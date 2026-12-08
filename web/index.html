@@ -304,34 +304,53 @@
       </section>
 
       <section class="view" id="appsView">
-        <div class="section-intro"><div class="section-eyebrow">ЗАГРУЗКИ JARVIS</div><h2>Установить Jarvis</h2><p>Публичные прямые загрузки для Windows 10/11 и Android. Кнопки скачивают сами установочные файлы, а не страницы сборок.</p></div>
-        <div class="download-grid release-download-grid">
-          <article class="download-card release-download-card">
-            <div class="download-platform"><span class="download-platform-icon windows">EXE</span><div><b>Windows · Установщик</b><small>Windows 10 / 11 · x64 · Setup</small></div></div>
-            <p>Обычная установка в Windows, ярлык в меню «Пуск» и проверка Microsoft WebView2 Runtime.</p>
-            <a class="download-link" id="downloadWindowsSetup" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/releases/download/jarvis-v65-preview/Jarvis-Setup-x64.exe">Скачать установщик EXE <span>↗</span></a>
-            <small class="download-expiry">Установщик Windows · без цифровой подписи издателя</small>
+        <div class="section-intro download-intro">
+          <div class="section-eyebrow">ДВЕ ВЕРСИИ JARVIS</div>
+          <h2>Скачать Jarvis</h2>
+          <p>Выбери устройство. Windows и Android скачиваются отдельно как установочные файлы.</p>
+        </div>
+
+        <div class="download-grid platform-download-grid">
+          <article class="download-card platform-download-card" id="windowsDownloadCard">
+            <div class="platform-card-heading">
+              <span class="download-platform-icon windows">WIN</span>
+              <div><b>Jarvis для Windows</b><small>Windows 10 / 11 · x64</small></div>
+            </div>
+            <p>Полноценная настольная сборка для компьютера. Выбери обычную установку или переносную ZIP-версию.</p>
+            <div class="platform-download-actions">
+              <a class="download-link" id="downloadWindowsSetup" href="/downloads/windows/setup" download>
+                <span><b>Установщик Windows</b><small>EXE · обычная установка</small></span><strong>Скачать EXE ↓</strong>
+              </a>
+              <a class="download-link download-link-secondary" id="downloadWindowsPortable" href="/downloads/windows/portable" download>
+                <span><b>Portable-версия</b><small>ZIP · без установки</small></span><strong>Скачать ZIP ↓</strong>
+              </a>
+            </div>
+            <small class="download-expiry">Windows EXE пока без цифровой подписи издателя. Portable-версия требует WebView2 Runtime.</small>
           </article>
-          <article class="download-card release-download-card">
-            <div class="download-platform"><span class="download-platform-icon windows">ZIP</span><div><b>Windows · Portable</b><small>Windows 10 / 11 · x64 · без установки</small></div></div>
-            <p>Распакуй папку в удобное место и запускай Jarvis.Desktop.exe. Настройки Windows не меняются.</p>
-            <a class="download-link" id="downloadWindowsPortable" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/releases/download/jarvis-v65-preview/Jarvis-Portable-x64.zip">Скачать ZIP <span>↗</span></a>
-            <small class="download-expiry">ZIP · для запуска нужен установленный WebView2 Runtime</small>
-          </article>
-          <article class="download-card release-download-card">
-            <div class="download-platform"><span class="download-platform-icon android">APK</span><div><b>Android</b><small>APK · сборка для тестирования</small></div></div>
-            <p>Отдельное Android-приложение с защищённой локальной историей и подключением к собственному серверу Jarvis.</p>
-            <a class="download-link" id="downloadAndroid" href="https://github.com/iliakuzminoh-prog/Jarvis-ai/releases/download/jarvis-v65-preview/Jarvis-Android-preview.apk">Скачать APK <span>↗</span></a>
-            <small class="download-expiry">Тестовый APK · не опубликован в Google Play</small>
-          </article>
-          <article class="download-card release-download-card">
-            <div class="download-platform"><span class="download-platform-icon pwa">WEB</span><div><b>Веб-версия (PWA)</b><small>Не заменяет EXE или APK</small></div></div>
-            <p>Это ярлык веб-сайта в оболочке браузера. Используй его только вместо нативного приложения, а не для установки EXE или APK.</p>
-            <button class="download-link download-action" id="downloadPwa" type="button">Установить веб-ярлык <span>＋</span></button>
-            <small class="download-expiry">PWA · опционально, не является скачиванием программы</small>
+
+          <article class="download-card platform-download-card" id="androidDownloadCard">
+            <div class="platform-card-heading">
+              <span class="download-platform-icon android">APK</span>
+              <div><b>Jarvis для Android</b><small>Android · APK</small></div>
+            </div>
+            <p>Отдельное Android-приложение. Скачай APK на телефон и установи его через системный установщик Android.</p>
+            <div class="platform-download-actions">
+              <a class="download-link android-download-link" id="downloadAndroid" href="/downloads/android" download>
+                <span><b>Jarvis Android</b><small>APK · тестовая сборка</small></span><strong>Скачать APK ↓</strong>
+              </a>
+            </div>
+            <small class="download-expiry">Debug APK для тестирования. Это не версия из Google Play.</small>
           </article>
         </div>
-        <div class="download-release-note"><b>Нативные клиенты отдельно от сайта.</b> EXE устанавливает программу Windows, APK устанавливает Android-приложение, ZIP содержит portable-версию. PWA только открывает веб-версию. Эти клиентские сборки пока не включают обученные веса Jarvis Brain.</div>
+
+        <div class="download-web-option">
+          <div><b>Нужна только веб-версия?</b><p>PWA создаёт ярлык сайта в браузере. Это не приложение Windows и не Android APK.</p></div>
+          <button class="download-link download-action" id="downloadPwa" type="button">Добавить веб-ярлык <span>＋</span></button>
+        </div>
+        <a class="download-checksums" id="downloadChecksums" href="/downloads/checksums">Контрольные суммы файлов (SHA-256)</a>
+
+        <div class="download-release-note"><b>Важно о версиях.</b> Windows и Android устанавливаются отдельно. Эти клиентские файлы пока не содержат обученные веса Jarvis Brain; подключение модели выполняется отдельно на сервере.</div>
+
         <div class="section-intro apps-shortcuts-intro"><div class="section-eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h2>Приложения Windows</h2><p>Быстрые действия Jarvis и безопасные ярлыки Windows. Эти действия работают в установленной настольной версии.</p></div>
         <div class="app-launch-grid">
           <button type="button" class="app-launch-card" data-desktop-app="notepad"><span class="app-launch-icon">▤</span><b>Блокнот</b><small>Открыть текстовый редактор Windows</small><span class="app-launch-tag">Windows</span></button>
@@ -356,7 +375,7 @@
         </div>
       </section>
 
-      <section class="view" id="settingsView">
+<section class="view" id="settingsView">
         <div class="section-intro"><div class="section-eyebrow">КОНФИГУРАЦИЯ</div><h2>Настройки</h2><p>Здесь вводится только личный код доступа к сайту. Ключ ИИ-провайдера, когда появится серверная модель, останется на сервере и не попадёт в браузер.</p></div>
         <div class="content-panel settings-panel">
           <label for="accessKey">Личный код доступа Jarvis</label>
