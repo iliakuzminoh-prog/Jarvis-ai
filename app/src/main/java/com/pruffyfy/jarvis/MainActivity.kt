@@ -184,6 +184,15 @@ private data class ChatSummary(
     val updatedAt: Long
 )
 
+private data class MemoryFact(
+    val id: String,
+    val text: String,
+    val category: String,
+    val sourceChatId: String,
+    val updatedAt: Long,
+    val occurrences: Int = 1
+)
+
 private class ConversationMemory(context: Context) {
     private val secureStore = SecureStringStore(context)
 
@@ -252,6 +261,8 @@ private class ConversationMemory(context: Context) {
         }
         secureStore.put(messageKey(chatId), encodeMessages(updated))
 
+        if (boundedMessage.role == "user") rememberFromMessage(chatId, boundedMessage.content)
+
         val index = listChats().toMutableList()
         val old = index.find { it.id == chatId }
         val summary = ChatSummary(
@@ -268,6 +279,213 @@ private class ConversationMemory(context: Context) {
     fun deleteChat(chatId: String) {
         secureStore.remove(messageKey(chatId))
         writeIndex(listChats().filterNot { it.id == chatId })
+        writeMemoryFacts(readMemoryFacts().filterNot { it.sourceChatId == chatId })
+    }
+
+    @Synchronized
+    fun initializeMemory() {
+        if (secureStore.get(MEMORY_INDEXED_KEY) == "1") return
+        val initial = mutableListOf<MemoryFact>()
+        for (chat in listChats()) {
+            for (message in load(chat.id)) {
+                if (message.role == "user") {
+                    initial += extractMemoryFacts(chat.id, message.content)
+                }
+            }
+        }
+        mergeAndSaveMemory(initial)
+        secureStore.put(MEMORY_INDEXED_KEY, "1")
+    }
+
+    @Synchronized
+    fun memoryFacts(): List<MemoryFact> = readMemoryFacts()
+        .sortedByDescending { it.updatedAt }
+
+    @Synchronized
+    fun clearMemory() {
+        writeMemoryFacts(emptyList())
+    }
+
+    @Synchronized
+    fun removeMemoryFact(id: String) {
+        writeMemoryFacts(readMemoryFacts().filterNot { it.id == id })
+    }
+
+    @Synchronized
+    fun searchChats(query: String): List<ChatSummary> {
+        val normalized = query.trim()
+        if (normalized.isBlank()) return listChats()
+        return listChats().mapNotNull { chat ->
+            val messages = load(chat.id)
+            val best = messages.maxOfOrNull { scoreText(normalized, it.content) } ?: 0
+            val score = maxOf(best, scoreText(normalized, chat.title))
+            if (score > 0) chat to score else null
+        }.sortedWith(compareByDescending<Pair<ChatSummary, Int>> { it.second }
+            .thenByDescending { it.first.updatedAt })
+            .map { it.first }
+    }
+
+    @Synchronized
+    fun recallContext(query: String, excludeChatId: String): String {
+        if (query.isBlank()) return ""
+        val facts = memoryFacts()
+            .map { it to scoreText(query, it.text) }
+            .filter { it.second > 0 }
+            .sortedWith(compareByDescending<Pair<MemoryFact, Int>> { it.second }
+                .thenByDescending { it.first.updatedAt })
+            .take(5)
+        val related = searchChats(query)
+            .filterNot { it.id == excludeChatId }
+            .take(2)
+        val sections = mutableListOf<String>()
+        if (facts.isNotEmpty()) {
+            sections += "[Автоматическая память Jarvis: учитывай как сохранённый контекст, но проверяй актуальность]\n" +
+                facts.joinToString("\n") { "• " + it.first.text }
+        }
+        if (related.isNotEmpty()) {
+            val snippets = related.mapNotNull { chat ->
+                val messages = load(chat.id)
+                val matchIndex = messages.indices.maxByOrNull { index -> scoreText(query, messages[index].content) }
+                if (matchIndex == null || scoreText(query, messages[matchIndex].content) == 0) return@mapNotNull null
+                val from = maxOf(0, matchIndex - 1)
+                val to = minOf(messages.lastIndex, matchIndex + 1)
+                val excerpt = messages.subList(from, to + 1).joinToString("\n") { message ->
+                    (if (message.role == "user") "Пользователь: " else "Jarvis: ") +
+                        message.content.take(900)
+                }
+                "Диалог «${chat.title.take(90)}»:\n" + excerpt
+            }
+            if (snippets.isNotEmpty()) {
+                sections += "[Фрагменты подходящих прошлых диалогов]\n" + snippets.joinToString("\n\n")
+            }
+        }
+        return sections.joinToString("\n\n").take(4_800)
+    }
+
+    private fun rememberFromMessage(chatId: String, content: String) {
+        val candidates = extractMemoryFacts(chatId, content)
+        if (candidates.isNotEmpty()) mergeAndSaveMemory(candidates)
+    }
+
+    private fun extractMemoryFacts(chatId: String, content: String): List<MemoryFact> {
+        val raw = content.trim()
+        if (raw.length < 20 || SENSITIVE_PATTERN.containsMatchIn(raw) ||
+            EMAIL_PATTERN.containsMatchIn(raw) || PHONE_PATTERN.containsMatchIn(raw)) return emptyList()
+        return raw.replace("\\r", "")
+            .split(Regex("(?<=[.!?…])\\s+|\\n+"))
+            .map { it.trim().replace(Regex("^[-*•]\\s*"), "") }
+            .mapNotNull { sentence ->
+                if (sentence.length !in 20..420 ||
+                    SENSITIVE_PATTERN.containsMatchIn(sentence) ||
+                    EMAIL_PATTERN.containsMatchIn(sentence) ||
+                    PHONE_PATTERN.containsMatchIn(sentence)) return@mapNotNull null
+                val category = when {
+                    PREFERENCE_PATTERN.containsMatchIn(sentence) -> "preference"
+                    WORKFLOW_PATTERN.containsMatchIn(sentence) -> "workflow"
+                    PROJECT_PATTERN.containsMatchIn(sentence) -> "project"
+                    else -> return@mapNotNull null
+                }
+                MemoryFact(
+                    id = java.util.UUID.randomUUID().toString(),
+                    text = sentence,
+                    category = category,
+                    sourceChatId = chatId,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }.distinctBy { it.text.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "") }
+            .take(4)
+    }
+
+    private fun mergeAndSaveMemory(incoming: List<MemoryFact>) {
+        val facts = readMemoryFacts().toMutableList()
+        for (candidate in incoming) {
+            val candidateTokens = memoryTokens(candidate.text)
+            val duplicate = facts.map { fact ->
+                val existingTokens = memoryTokens(fact.text)
+                val common = candidateTokens.intersect(existingTokens).size
+                val ratio = common.toDouble() / maxOf(1, minOf(candidateTokens.size, existingTokens.size))
+                fact to ratio
+            }.maxByOrNull { it.second }
+            if (duplicate != null && duplicate.second >= 0.72) {
+                val index = facts.indexOfFirst { it.id == duplicate.first.id }
+                if (index >= 0) {
+                    val old = facts[index]
+                    facts[index] = old.copy(
+                        sourceChatId = candidate.sourceChatId,
+                        updatedAt = candidate.updatedAt,
+                        occurrences = (old.occurrences + 1).coerceAtMost(999),
+                        text = if (candidate.text.length > old.text.length) candidate.text else old.text
+                    )
+                }
+            } else {
+                facts += candidate
+            }
+        }
+        writeMemoryFacts(facts.sortedByDescending { it.updatedAt }.take(MAX_MEMORY_FACTS))
+    }
+
+    private fun readMemoryFacts(): List<MemoryFact> {
+        val raw = secureStore.get(MEMORY_FACTS_KEY) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val text = item.optString("text")
+                    if (text.length !in 20..420) continue
+                    add(
+                        MemoryFact(
+                            id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            text = text,
+                            category = item.optString("category").ifBlank { "project" },
+                            sourceChatId = item.optString("sourceChatId"),
+                            updatedAt = item.optLong("updatedAt", 0L),
+                            occurrences = item.optInt("occurrences", 1).coerceAtLeast(1)
+                        )
+                    )
+                }
+            }.take(MAX_MEMORY_FACTS)
+        } catch (error: Exception) {
+            throw IllegalStateException("Не удалось прочитать защищённую автопамять Jarvis. Данные не удалены.", error)
+        }
+    }
+
+    private fun writeMemoryFacts(facts: List<MemoryFact>) {
+        val array = JSONArray()
+        facts.sortedByDescending { it.updatedAt }.take(MAX_MEMORY_FACTS).forEach { fact ->
+            array.put(
+                JSONObject()
+                    .put("id", fact.id)
+                    .put("text", fact.text)
+                    .put("category", fact.category)
+                    .put("sourceChatId", fact.sourceChatId)
+                    .put("updatedAt", fact.updatedAt)
+                    .put("occurrences", fact.occurrences)
+            )
+        }
+        secureStore.put(MEMORY_FACTS_KEY, array.toString())
+    }
+
+    private fun scoreText(query: String, target: String): Int {
+        val queryTokens = memoryTokens(query)
+        val targetTokens = memoryTokens(target)
+        if (queryTokens.isEmpty() || targetTokens.isEmpty()) return 0
+        return queryTokens.sumOf { term ->
+            when {
+                term in targetTokens -> 3
+                targetTokens.any { it.startsWith(term) || term.startsWith(it) } -> 1
+                else -> 0
+            }
+        }
+    }
+
+    private fun memoryTokens(value: String): Set<String> {
+        val stopWords = setOf("это", "как", "что", "для", "или", "при", "над", "под", "его", "она", "они", "мне", "тебе", "когда", "если", "чтобы", "уже", "очень", "просто", "потом", "then", "that", "with", "from", "have")
+        return Regex("[\\p{L}\\p{N}]{2,}")
+            .findAll(value.lowercase(Locale.ROOT).replace('ё', 'е'))
+            .map { it.value }
+            .filterNot { it in stopWords }
+            .toSet()
     }
 
     private fun titleFrom(messages: List<ChatMessage>): String {
@@ -363,6 +581,34 @@ private class ConversationMemory(context: Context) {
         const val MAX_SAVED_MESSAGES = 60
         const val MAX_MESSAGE_CHARS = 12_000
         const val MAX_TOTAL_CHARS = 120_000
+        const val MEMORY_FACTS_KEY = "conversation.memory.facts.v1"
+        const val MEMORY_INDEXED_KEY = "conversation.memory.indexed.v1"
+        const val MAX_MEMORY_FACTS = 80
+        val SENSITIVE_PATTERN = Regex(
+            "парол|password|api[ _-]?key|access[ _-]?token|токен доступа|личный код|секрет|secret|" +
+                "паспорт|банков|номер карты|cvv|cvc|телефон|электронн(ая|ой) почт|e-?mail|домашн(ий|его) адрес|" +
+                "диагноз|лекарств|болезн|медицин|травм|депресси|тревожн|самоповреж|суицид|" +
+                "религи|вероисповед|церков|молитв|атеист|политическ|политика|партия|выборы|расов|этническ|" +
+                "национальност|сексуальн(ая|ой) ориентац|гендерн(ая|ой) идентичност",
+            RegexOption.IGNORE_CASE
+        )
+        val EMAIL_PATTERN = Regex("\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", RegexOption.IGNORE_CASE)
+        val PHONE_PATTERN = Regex("\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b")
+        val PREFERENCE_PATTERN = Regex(
+            "я предпочитаю|мне нравится|мне не нравится|мне важно|мне удобнее|мне не подходит|" +
+                "я не хочу|я хочу,? чтобы|не предлагай|не делай|всегда учитывай|учитывай,? что|мой стиль работы",
+            RegexOption.IGNORE_CASE
+        )
+        val PROJECT_PATTERN = Regex(
+            "мой проект|наш проект|проект jarvis|проект novacraft|в проекте|для проекта|работаем над|" +
+                "разрабатываю|разрабатываем|репозиторий|сайт jarvis|приложение jarvis|лаунчер minecraft",
+            RegexOption.IGNORE_CASE
+        )
+        val WORKFLOW_PATTERN = Regex(
+            "дальше делаем|следующий этап|мы решили|решили использовать|уже реализовано|сейчас реализовано|" +
+                "необходимо проверить|перед публикацией|перед сборкой|перед деплоем",
+            RegexOption.IGNORE_CASE
+        )
     }
 }
 
@@ -436,18 +682,25 @@ private class JarvisOwnBrainEngine(
 
     private fun buildRequestBody(conversation: List<ChatMessage>): JSONObject {
         val messages = JSONArray()
+        val rememberedContext = conversation
+            .filter { it.role == "system" }
+            .joinToString("\\n\\n") { it.content }
+        val systemPrompt = buildString {
+            append("Ты Jarvis.pro v65 — внимательный мобильный AI-помощник. ")
+            append("Учитывай весь переданный диалог, не выдумывай факты и прямо отмечай неопределённость. ")
+            append("Отвечай на языке пользователя. Не утверждай, что выполнил действие, если инструмент его не выполнил.")
+            if (rememberedContext.isNotBlank()) {
+                append("\\n\\n")
+                append(rememberedContext)
+            }
+        }
         messages.put(
             JSONObject()
                 .put("role", "system")
-                .put(
-                    "content",
-                    "Ты Jarvis.pro v65 — внимательный мобильный AI-помощник. " +
-                        "Учитывай весь переданный диалог, не выдумывай факты и прямо отмечай неопределённость. " +
-                        "Отвечай на языке пользователя. Не утверждай, что выполнил действие, если инструмент его не выполнил."
-                )
+                .put("content", systemPrompt)
         )
 
-        ConversationWindow.select(conversation).forEach { message ->
+        ConversationWindow.select(conversation.filter { it.role != "system" }).forEach { message ->
             messages.put(
                 JSONObject()
                     .put("role", message.role)
@@ -533,6 +786,7 @@ class MainActivity : Activity() {
     private lateinit var settingsButton: Button
     private lateinit var newChatButton: Button
     private lateinit var chatsButton: Button
+    private lateinit var memoryButton: Button
     private lateinit var attachButton: Button
     private lateinit var voiceButton: Button
     private var activeChatId: String = "default"
@@ -557,7 +811,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         buildUi()
         val savedChats = try {
-            conversationMemory.listChats()
+            conversationMemory.listChats().also { conversationMemory.initializeMemory() }
         } catch (error: Exception) {
             status.text = "Не удалось открыть список чатов"
             addMessage("assistant", error.message ?: "Проверь защищённое хранилище истории.")
@@ -673,6 +927,18 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(145, 155, 174))
         }
         root.addView(status, LinearLayout.LayoutParams(-1, 28))
+
+        memoryButton = Button(this).apply {
+            text = "✧  Автоматическая память"
+            textSize = 11f
+            setTextColor(Color.rgb(178, 228, 237))
+            background = rounded(Color.rgb(20, 43, 58), 14)
+            setOnClickListener { showMemory() }
+        }
+        root.addView(memoryButton, LinearLayout.LayoutParams(-1, 42).apply {
+            topMargin = 4
+            bottomMargin = 9
+        })
 
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -811,8 +1077,14 @@ class MainActivity : Activity() {
 
         executor.execute {
             val result = try {
-                JarvisOwnBrainEngine(endpoint, apiKey)
-                    .respond(conversationMemory.load(activeChatId))
+                val conversation = conversationMemory.load(activeChatId)
+                val recalledContext = conversationMemory.recallContext(prompt, activeChatId)
+                val requestConversation = if (recalledContext.isBlank()) {
+                    conversation
+                } else {
+                    listOf(ChatMessage("system", recalledContext)) + conversation
+                }
+                JarvisOwnBrainEngine(endpoint, apiKey).respond(requestConversation)
             } catch (error: Exception) {
                 EngineResult.Failure(error.message ?: "Не удалось загрузить историю диалога.")
             }
@@ -933,22 +1205,143 @@ class MainActivity : Activity() {
             status.text = "История пока пуста"
             return
         }
-        val labels = chats.map { chat ->
+        val labels = listOf("⌕  Поиск по содержимому всех диалогов") + chats.map { chat ->
             val date = java.text.SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
                 .format(java.util.Date(chat.updatedAt))
             "${chat.title}  ·  $date"
-        }.toTypedArray()
+        }
         AlertDialog.Builder(this)
             .setTitle("История диалогов")
-            .setItems(labels) { _, which ->
-                activeChatId = chats[which].id
-                preferences.edit().putString("active_chat_id", activeChatId).apply()
-                restoreConversation()
-                status.text = "Открыт диалог: ${chats[which].title}"
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    showHistorySearch()
+                } else {
+                    activeChatId = chats[which - 1].id
+                    preferences.edit().putString("active_chat_id", activeChatId).apply()
+                    restoreConversation()
+                    status.text = "Открыт диалог: ${chats[which - 1].title}"
+                }
             }
             .setNeutralButton("Удалить текущий") { _, _ -> confirmDeleteCurrentChat() }
             .setNegativeButton("Закрыть", null)
             .show()
+    }
+
+    private fun showMemory() {
+        val facts = conversationMemory.memoryFacts()
+        val text = if (facts.isEmpty()) {
+            "Автопамять пока формируется. Jarvis будет сохранять устойчивые предпочтения, решения и детали проектов из следующих диалогов.\n\nЛичная история остаётся на устройстве в зашифрованном виде."
+        } else {
+            facts.take(18).joinToString("\\n\\n") { fact ->
+                val kind = when (fact.category) {
+                    "preference" -> "ПРЕДПОЧТЕНИЕ"
+                    "workflow" -> "РЕШЕНИЕ / ПРОЦЕСС"
+                    else -> "ПРОЕКТ"
+                }
+                "[$kind] ${fact.text}" +
+                    if (fact.occurrences > 1) "\\nПовторялось: ${fact.occurrences}" else ""
+            } + "\\n\\nВсего фактов: ${facts.size}. Хранение зашифровано на этом устройстве."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Автоматическая память Jarvis")
+            .setMessage(text)
+            .setPositiveButton("Найти прошлый чат") { _, _ -> showHistorySearch() }
+            .setNeutralButton("Управление фактами") { _, _ -> showMemoryFactList() }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showMemoryFactList() {
+        val facts = conversationMemory.memoryFacts()
+        if (facts.isEmpty()) {
+            showMemory()
+            return
+        }
+        val labels = facts.map { fact ->
+            val category = when (fact.category) {
+                "preference" -> "Предпочтение"
+                "workflow" -> "Решение"
+                else -> "Проект"
+            }
+            "$category · ${fact.text.take(72)}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Факты автопамяти · выбери для удаления")
+            .setItems(labels) { _, which ->
+                val selected = facts[which]
+                AlertDialog.Builder(this)
+                    .setTitle("Удалить факт?")
+                    .setMessage(selected.text)
+                    .setNegativeButton("Оставить", null)
+                    .setPositiveButton("Удалить") { _, _ ->
+                        conversationMemory.removeMemoryFact(selected.id)
+                        status.text = "Факт удалён из автопамяти"
+                        showMemory()
+                    }
+                    .show()
+            }
+            .setNeutralButton("Очистить всё") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Очистить автопамять?")
+                    .setMessage("Сохранённые диалоги останутся нетронутыми.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Очистить") { _, _ ->
+                        conversationMemory.clearMemory()
+                        status.text = "Автоматическая память очищена"
+                    }
+                    .show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showHistorySearch() {
+        val searchInput = EditText(this).apply {
+            hint = "Проект, тема или фраза из переписки"
+            setSingleLine(true)
+            setPadding(20, 14, 20, 14)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(123, 140, 160))
+            background = rounded(Color.rgb(24, 35, 51), 14)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Вспомнить прошлый разговор")
+            .setMessage("Поиск выполняется по названиям и содержимому сохранённых чатов.")
+            .setView(searchInput)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Найти", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val query = searchInput.text.toString().trim()
+                        if (query.length < 2) {
+                            searchInput.error = "Введи хотя бы два символа."
+                            return@setOnClickListener
+                        }
+                        val matches = conversationMemory.searchChats(query)
+                        dialog.dismiss()
+                        if (matches.isEmpty()) {
+                            status.text = "Подходящих прошлых диалогов не найдено"
+                            return@setOnShowListener
+                        }
+                        val labels = matches.map { chat ->
+                            val date = java.text.SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+                                .format(java.util.Date(chat.updatedAt))
+                            "${chat.title} · $date"
+                        }.toTypedArray()
+                        AlertDialog.Builder(this)
+                            .setTitle("Найдено: ${matches.size}")
+                            .setItems(labels) { _, index ->
+                                activeChatId = matches[index].id
+                                preferences.edit().putString("active_chat_id", activeChatId).apply()
+                                restoreConversation()
+                                status.text = "Вспомнили диалог: ${matches[index].title}"
+                            }
+                            .setNegativeButton("Закрыть", null)
+                            .show()
+                    }
+                }
+            }.show()
     }
 
     private fun confirmDeleteCurrentChat() {
@@ -1129,6 +1522,7 @@ class MainActivity : Activity() {
         attachButton.isEnabled = enabled
         voiceButton.isEnabled = enabled
         chatsButton.isEnabled = enabled
+        memoryButton.isEnabled = enabled
         settingsButton.isEnabled = enabled
         newChatButton.isEnabled = enabled
         sendButton.alpha = if (enabled) 1f else 0.55f
