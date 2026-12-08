@@ -123,3 +123,10 @@ test("backup exports automatic memory and local workspace data without exporting
   assert.match(html, /id="importDataFile"/);
   assert.match(html, /id="importData"/);
 });
+
+test("browser chat storage stays bounded and export uses the bounded history snapshot", () => {
+  assert.match(app, /MAX_CHAT_STORAGE_CHARS = 900_000/);
+  assert.match(app, /function serializeChats\(\)/);
+  assert.match(app, /chats: JSON\.parse\(serializeChats\(\)\)/);
+  assert.match(app, /Создай резервную копию/);
+});
