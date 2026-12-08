@@ -371,10 +371,16 @@ private class ConversationMemory(context: Context) {
             val snippets = related.mapNotNull { chat ->
                 val messages = load(chat.id)
                 val matchIndex = messages.indices.maxByOrNull { index -> scoreText(query, messages[index].content) }
-                if (matchIndex == null || scoreText(query, messages[matchIndex].content) == 0) return@mapNotNull null
-                val from = maxOf(0, matchIndex - 1)
-                val to = minOf(messages.lastIndex, matchIndex + 1)
-                val excerpt = messages.subList(from, to + 1).joinToString("\n") { message ->
+                val hasContentMatch = matchIndex != null && scoreText(query, messages[matchIndex].content) > 0
+                val selectedMessages = if (hasContentMatch) {
+                    val from = maxOf(0, matchIndex!! - 1)
+                    val to = minOf(messages.lastIndex, matchIndex + 1)
+                    messages.subList(from, to + 1)
+                } else {
+                    messages.take(2)
+                }
+                if (selectedMessages.isEmpty()) return@mapNotNull null
+                val excerpt = selectedMessages.joinToString("\n") { message ->
                     (if (message.role == "user") "Пользователь: " else "Jarvis: ") +
                         message.content.take(900)
                 }
