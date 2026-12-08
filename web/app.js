@@ -109,7 +109,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     return text.length > 38 ? text.slice(0, 37) + "…" : (text || "Новый диалог");
   }
 
-  function persistChats() {
+  function serializeChats() {
     const compact = state.chats.slice(0, MAX_CHATS).map(chat => ({
       id: chat.id,
       title: chat.title,
@@ -120,8 +120,13 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         createdAt: message.createdAt || Date.now()
       }))
     }));
-    storage.set(KEYS.chats, JSON.stringify(compact));
-    storage.set(KEYS.activeChat, state.activeChatId || "");
+    return JSON.stringify(compact);
+  }
+
+  function persistChats() {
+    const chatsSaved = storage.set(KEYS.chats, serializeChats());
+    const activeSaved = storage.set(KEYS.activeChat, state.activeChatId || "");
+    return chatsSaved && activeSaved;
   }
 
   function loadChats() {
@@ -346,8 +351,9 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     state.autoMemory = state.autoMemory
       .filter(item => item && typeof item.id === "string" && typeof item.text === "string")
       .slice(0, 80);
-    storage.set(KEYS.autoMemory, JSON.stringify(state.autoMemory));
+    const saved = storage.set(KEYS.autoMemory, JSON.stringify(state.autoMemory));
     renderAutoMemory();
+    return saved;
   }
 
   function loadAutoMemory() {
@@ -651,8 +657,9 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
 
   function saveLabHistory() {
     state.labHistory = state.labHistory.slice(0, 20);
-    storage.set(KEYS.labHistory, JSON.stringify(state.labHistory));
+    const saved = storage.set(KEYS.labHistory, JSON.stringify(state.labHistory));
     renderLabHistory();
+    return saved;
   }
 
   function loadLabHistory() {
@@ -964,11 +971,12 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   }
 
   function savePreferences() {
-    storage.set(KEYS.preferences, JSON.stringify(state.preferences));
+    const saved = storage.set(KEYS.preferences, JSON.stringify(state.preferences));
     applyPreferences();
     if ($("preferencesStatus")) {
-      $("preferencesStatus").textContent = "Настройки сохранены на этом устройстве.";
+      $("preferencesStatus").textContent = saved ? "Настройки сохранены на этом устройстве." : "Не удалось сохранить настройки.";
     }
+    return saved;
   }
 
   function loadSettings() {
@@ -1462,8 +1470,9 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
   }
 
   function persistCommands() {
-    storage.set(KEYS.commands, JSON.stringify(state.commands));
+    const saved = storage.set(KEYS.commands, JSON.stringify(state.commands));
     renderCommands();
+    return saved;
   }
 
   function renderCommands() {
@@ -1742,6 +1751,30 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       .slice(0, MAX_CHATS);
   }
 
+  function canPersistWorkspaceBackup() {
+    try {
+      const replacements = new Map([
+        [KEYS.chats, serializeChats()],
+        [KEYS.activeChat, state.activeChatId || ""],
+        [KEYS.autoMemory, JSON.stringify(state.autoMemory)],
+        [KEYS.knowledge, JSON.stringify(state.knowledge)],
+        [KEYS.commands, JSON.stringify(state.commands)],
+        [KEYS.preferences, JSON.stringify(state.preferences)],
+        [KEYS.labHistory, JSON.stringify(state.labHistory)]
+      ]);
+      let characters = 0;
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (!key || replacements.has(key)) continue;
+        characters += key.length + (localStorage.getItem(key) || "").length;
+      }
+      for (const [key, value] of replacements) characters += key.length + value.length;
+      return characters * 2 <= 4_300_000;
+    } catch {
+      return false;
+    }
+  }
+
   async function importBackup(file) {
     if (!file) return;
     if (file.size > 25 * 1024 * 1024) {
@@ -1769,6 +1802,9 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       preferences: state.preferences,
       labHistory: state.labHistory
     };
+    state.knowledge = [...state.knowledge];
+    state.commands = [...state.commands];
+    state.labHistory = [...state.labHistory];
     try {
       state.chats = mergeImportedChats(payload.chats);
       state.autoMemory = mergeMemoryFacts(
@@ -1841,12 +1877,20 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         ? payload.activeChatId
         : (state.chats[0]?.id || null);
       if (!state.activeChatId) createChat(false);
-      persistChats();
-      persistAutoMemory();
-      persistKnowledge();
-      persistCommands();
-      savePreferences();
-      saveLabHistory();
+      if (!canPersistWorkspaceBackup()) {
+        throw new Error("Для этой копии недостаточно свободного места в локальном хранилище. Удали крупные документы или освободи место и повтори импорт.");
+      }
+      const saved = [
+        persistChats(),
+        persistAutoMemory(),
+        persistKnowledge(),
+        persistCommands(),
+        savePreferences(),
+        saveLabHistory()
+      ];
+      if (saved.some(value => value === false)) {
+        throw new Error("Браузер отклонил одну из операций сохранения. Повторный импорт не запускай, пока не проверишь свободное место.");
+      }
       renderChatList();
       renderMessages();
       toast("Резервная копия объединена с текущими данными. Код доступа нужно настроить отдельно.");
