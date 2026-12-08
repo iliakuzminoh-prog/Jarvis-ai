@@ -1233,15 +1233,15 @@ class MainActivity : Activity() {
         val text = if (facts.isEmpty()) {
             "Автопамять пока формируется. Jarvis будет сохранять устойчивые предпочтения, решения и детали проектов из следующих диалогов.\n\nЛичная история остаётся на устройстве в зашифрованном виде."
         } else {
-            facts.take(18).joinToString("\\n\\n") { fact ->
+            facts.take(18).joinToString("\n\n") { fact ->
                 val kind = when (fact.category) {
                     "preference" -> "ПРЕДПОЧТЕНИЕ"
                     "workflow" -> "РЕШЕНИЕ / ПРОЦЕСС"
                     else -> "ПРОЕКТ"
                 }
                 "[$kind] ${fact.text}" +
-                    if (fact.occurrences > 1) "\\nПовторялось: ${fact.occurrences}" else ""
-            } + "\\n\\nВсего фактов: ${facts.size}. Хранение зашифровано на этом устройстве."
+                    if (fact.occurrences > 1) "\nПовторялось: ${fact.occurrences}" else ""
+            } + "\n\nВсего фактов: ${facts.size}. Хранение зашифровано на этом устройстве."
         }
         AlertDialog.Builder(this)
             .setTitle("Автоматическая память Jarvis")
