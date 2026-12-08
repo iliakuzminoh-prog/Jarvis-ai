@@ -367,11 +367,11 @@ private class ConversationMemory(context: Context) {
 }
 
 /**
- * Temporary network adapter. The app talks to the Jarvis gateway by default.
- * The provider's model key stays on the server; the app stores only the Jarvis
- * access code in Android Keystore.
+ * Android transport for the Jarvis-owned Transformer gateway.
+ * Trained model weights and inference stay on the Jarvis server; the app stores
+ * only the personal Jarvis access code in Android Keystore.
  */
-private class OpenAiCompatibleEngine(
+private class JarvisOwnBrainEngine(
     private val endpoint: String,
     private val apiKey: String,
     private val model: String
@@ -381,7 +381,7 @@ private class OpenAiCompatibleEngine(
         var connection: HttpURLConnection? = null
         return try {
             validateEndpoint(endpoint)
-            require(apiKey.isNotBlank()) { "Не задан API-ключ." }
+            require(apiKey.isNotBlank()) { "Не задан личный код доступа Jarvis." }
             require(model.isNotBlank()) { "Не указана модель." }
             require(conversation.isNotEmpty()) { "В диалоге пока нет сообщений." }
 
@@ -729,7 +729,7 @@ class MainActivity : Activity() {
                 addMessage(
                     "assistant",
                     "Я готов. История диалога хранится на устройстве в зашифрованном виде. " +
-                        "Подключение модели настраивается отдельно."
+                        "Подключение к ядру Jarvis настраивается отдельно."
                 )
             } else {
                 status.text = "Восстановлено сообщений: ${saved.size}"
@@ -771,7 +771,7 @@ class MainActivity : Activity() {
         }
 
         if (endpoint.isBlank() || model.isBlank() || apiKey.isBlank()) {
-            status.text = "Модель не подключена"
+            status.text = "Ядро не подключено"
             val notice = "Сообщение сохранено. В настройках указан сервер Jarvis. Введи личный код доступа к сайту, " +
                 "а не API-ключ стороннего провайдера. Если модель на сервере ещё не подключена, Jarvis честно сообщит об этом."
             conversationMemory.append(activeChatId, ChatMessage("assistant", notice))
@@ -785,7 +785,7 @@ class MainActivity : Activity() {
 
         executor.execute {
             val result = try {
-                OpenAiCompatibleEngine(endpoint, apiKey, model)
+                JarvisOwnBrainEngine(endpoint, apiKey, model)
                     .respond(conversationMemory.load(activeChatId))
             } catch (error: Exception) {
                 EngineResult.Failure(error.message ?: "Не удалось загрузить историю диалога.")
@@ -843,7 +843,7 @@ class MainActivity : Activity() {
             setText(preferences.getString("endpoint", DEFAULT_JARVIS_ENDPOINT))
         }
         val modelInput = EditText(this).apply {
-            hint = "Идентификатор модели"
+            hint = "Идентификатор ядра"
             setSingleLine(true)
             setText(preferences.getString("model", DEFAULT_JARVIS_MODEL))
         }
@@ -858,9 +858,9 @@ class MainActivity : Activity() {
         form.addView(keyInput)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Подключение модели")
+            .setTitle("Подключение к ядру Jarvis")
             .setMessage(
-                "Здесь нужен личный код доступа к сайту Jarvis. API-ключ ИИ-провайдера хранится только на сервере. " +
+                "Здесь нужен личный код доступа к собственному ядру Jarvis. Отдельный ключ ИИ-провайдера не используется. " +
                     "Код на телефоне сохраняется в Android Keystore."
             )
             .setView(form)
@@ -876,7 +876,7 @@ class MainActivity : Activity() {
                 val newKey = keyInput.text.toString()
 
                 try {
-                    OpenAiCompatibleEngine.validateEndpoint(endpoint)
+                    JarvisOwnBrainEngine.validateEndpoint(endpoint)
                     require(model.isNotBlank()) { "Укажи идентификатор модели." }
                     require(newKey.isNotBlank() || !secureStore.get(API_KEY_NAME).isNullOrBlank()) {
                         "Введи личный код доступа Jarvis. Это не API-ключ модели."

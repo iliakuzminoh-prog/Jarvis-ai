@@ -137,6 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vocab-size", type=positive_int, default=8_000)
     parser.add_argument("--validation-percent", type=int, default=5)
     parser.add_argument("--evaluate-every", type=positive_int, default=100)
+    parser.add_argument("--max-eval-tokens", type=positive_int, default=128)
     parser.add_argument("--validation-batches", type=positive_int, default=16)
     parser.add_argument("--cpu-threads", type=positive_int, default=4)
     parser.add_argument("--seed", type=int, default=20261208)
@@ -273,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
             "--tokenizer", str(data_dir / "tokenizer.model"),
             "--benchmark", str(benchmark_path),
             "--output", str(predictions_path),
+            "--max-tokens", str(args.max_eval_tokens),
         ]
         run_stage(
             "evaluate-held-out-benchmark",

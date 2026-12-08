@@ -200,7 +200,7 @@ function createOwnBrain(env) {
   }
 
   function start() {
-    if (!hasLocalCheckpoint || child ||
+    if (!hasLocalCheckpoint || child || String(env.JARVIS_OWN_BRAIN_URL || "").trim() ||
         String(env.JARVIS_BRAIN_AUTOSTART || "true").toLowerCase() === "false") {
       return;
     }
@@ -261,6 +261,7 @@ function createOwnBrain(env) {
     endpoint,
     start,
     stop,
+    markReady() { state = "ready"; },
     get status() { return state; },
     get hasLocalCheckpoint() { return hasLocalCheckpoint; },
   };
@@ -315,6 +316,7 @@ async function health(res, env, brain) {
     const upstream = await fetch(target, { headers, signal: AbortSignal.timeout(8_000) });
     const data = await upstream.json().catch(() => ({}));
     const validEngine = upstream.ok && isJarvisBrain(data);
+    if (validEngine) brain.markReady();
     return json(res, 200, {
       ok: true,
       site: "online",

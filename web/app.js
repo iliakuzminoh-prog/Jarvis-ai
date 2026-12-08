@@ -383,7 +383,8 @@
       renderFeatureState("documentFeature", Boolean(state.features.documents), "PDF/DOCX подключены", "Обработка не подключена");
       renderFeatureState("visionFeature", Boolean(state.features.vision), "Анализ изображений подключён", "Vision не подключён");
       renderFeatureState("imageFeature", Boolean(state.features.imageGeneration), "Генератор подключён", "Генератор не подключён");
-      renderFeatureState("brainFeature", Boolean(state.features.ownBrainCheckpoint), "Чекпойнт найден", "Весов модели нет");
+      const ownBrainConfigured = Boolean(state.features.ownBrainCheckpoint || state.features.ownBrainRemote);
+      renderFeatureState("brainFeature", ownBrainConfigured, "Собственное ядро Jarvis настроено", "Checkpoint собственного ядра отсутствует");
       updateNetworkStatus(navigator.onLine && siteReady);
       return data;
     } catch (error) {
