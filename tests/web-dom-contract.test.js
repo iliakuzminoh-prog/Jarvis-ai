@@ -28,5 +28,5 @@ test("the browser client exposes real API modules instead of fake fallback repli
 });
 
 test("service worker cache is versioned beyond the original shell", () => {
-  assert.match(worker, /jarvis-shell-v5/);
+  assert.match(worker, /jarvis-shell-v6/);
 });
