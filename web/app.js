@@ -1681,20 +1681,186 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
 
   function exportChats() {
     const payload = {
+      schema: "jarvis-backup-v1",
+      app: "Jarvis.pro v65",
       exportedAt: new Date().toISOString(),
       chats: state.chats,
-      memory: storage.get(KEYS.memory),
+      activeChatId: state.activeChatId,
+      autoMemory: state.autoMemory,
+      legacyMemory: storage.get(KEYS.memory),
       knowledge: state.knowledge,
-      commands: state.commands
+      commands: state.commands,
+      preferences: state.preferences,
+      labHistory: state.labHistory
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "jarvis-export-" + new Date().toISOString().slice(0, 10) + ".json";
+    anchor.download = "jarvis-backup-" + new Date().toISOString().slice(0, 10) + ".json";
     anchor.click();
-    URL.revokeObjectURL(url);
-    toast("Экспорт создан на этом устройстве.");
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    toast("Резервная копия создана. Личный код доступа в файл не попал.");
+  }
+
+  function mergeImportedChats(imported) {
+    const byId = new Map(state.chats.map(chat => [chat.id, { ...chat, messages: [...chat.messages] }]));
+    for (const raw of imported.slice(0, 100)) {
+      if (!raw || typeof raw.id !== "string" || !raw.id || !Array.isArray(raw.messages)) continue;
+      const incomingMessages = raw.messages
+        .filter(message => message && ["user", "assistant"].includes(message.role) && typeof message.content === "string")
+        .slice(-MAX_MESSAGES)
+        .map(message => ({
+          role: message.role,
+          content: String(message.content).slice(0, MAX_MESSAGE_CHARS),
+          createdAt: Number(message.createdAt) || Date.now()
+        }));
+      const existing = byId.get(raw.id);
+      if (!existing) {
+        byId.set(raw.id, {
+          id: raw.id.slice(0, 120),
+          title: String(raw.title || "Импортированный диалог").slice(0, 120),
+          updatedAt: Number(raw.updatedAt) || Date.now(),
+          messages: incomingMessages
+        });
+        continue;
+      }
+      const merged = [...existing.messages, ...incomingMessages];
+      const unique = new Map();
+      for (const message of merged) {
+        const key = message.role + "|" + message.createdAt + "|" + message.content;
+        unique.set(key, message);
+      }
+      existing.messages = [...unique.values()]
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .slice(-MAX_MESSAGES);
+      existing.updatedAt = Math.max(Number(existing.updatedAt) || 0, Number(raw.updatedAt) || 0);
+      if (existing.title === "Новый диалог" && raw.title) existing.title = String(raw.title).slice(0, 120);
+    }
+    return [...byId.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_CHATS);
+  }
+
+  async function importBackup(file) {
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      toast("Резервная копия больше 25 МБ. Выбери файл поменьше.");
+      return;
+    }
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch {
+      toast("Файл не является корректной резервной копией JSON.");
+      return;
+    }
+    if (!payload || !Array.isArray(payload.chats)) {
+      toast("В резервной копии не найден список диалогов.");
+      return;
+    }
+    if (!window.confirm("Импортировать резервную копию? Данные будут объединены с текущими, а не удалены.")) return;
+
+    const before = {
+      chats: state.chats,
+      autoMemory: state.autoMemory,
+      knowledge: state.knowledge,
+      commands: state.commands,
+      preferences: state.preferences,
+      labHistory: state.labHistory
+    };
+    try {
+      state.chats = mergeImportedChats(payload.chats);
+      state.autoMemory = mergeMemoryFacts(
+        state.autoMemory,
+        Array.isArray(payload.autoMemory) ? payload.autoMemory : [],
+        80
+      );
+      const legacy = typeof payload.legacyMemory === "string" ? payload.legacyMemory : 
+        (typeof payload.memory === "string" ? payload.memory : "");
+      if (legacy) {
+        state.autoMemory = mergeMemoryFacts(
+          state.autoMemory,
+          extractMemoryCandidates(legacy, "imported-legacy-memory"),
+          80
+        );
+      }
+
+      let knowledgeChars = state.knowledge.reduce((sum, doc) => sum + String(doc.text || "").length, 0);
+      const knownDocs = new Set(state.knowledge.map(doc => String(doc.id || "")).filter(Boolean));
+      for (const doc of (Array.isArray(payload.knowledge) ? payload.knowledge : [])) {
+        if (!doc || typeof doc.name !== "string" || typeof doc.text !== "string") continue;
+        if (doc.id && knownDocs.has(String(doc.id))) continue;
+        const text = doc.text.slice(0, 200_000);
+        if (knowledgeChars + text.length > MAX_KNOWLEDGE_TOTAL_CHARS) continue;
+        state.knowledge.push({
+          id: String(doc.id || newId()).slice(0, 120),
+          name: doc.name.slice(0, 240),
+          text,
+          addedAt: Number(doc.addedAt) || Date.now()
+        });
+        if (doc.id) knownDocs.add(String(doc.id));
+        knowledgeChars += text.length;
+      }
+      state.knowledge = state.knowledge.slice(0, 100);
+
+      const existingCommands = new Map(state.commands.map(command => [command.id, command]));
+      for (const command of (Array.isArray(payload.commands) ? payload.commands : [])) {
+        if (!command || typeof command.name !== "string" || typeof command.prompt !== "string") continue;
+        const id = String(command.id || newId()).slice(0, 120);
+        existingCommands.set(id, {
+          id,
+          name: command.name.slice(0, 80),
+          prompt: command.prompt.slice(0, 2_000)
+        });
+      }
+      state.commands = [...existingCommands.values()].slice(0, 40);
+
+      if (payload.preferences && typeof payload.preferences === "object" && !Array.isArray(payload.preferences)) {
+        const prefs = payload.preferences;
+        state.preferences = {
+          ...state.preferences,
+          speakReplies: Boolean(prefs.speakReplies),
+          reducedMotion: Boolean(prefs.reducedMotion),
+          compactUI: Boolean(prefs.compactUI),
+          theme: ["cyan", "violet", "mint"].includes(prefs.theme) ? prefs.theme : state.preferences.theme,
+          voiceURI: typeof prefs.voiceURI === "string" ? prefs.voiceURI.slice(0, 240) : state.preferences.voiceURI,
+          voiceRate: Number.isFinite(Number(prefs.voiceRate))
+            ? Math.min(1.15, Math.max(0.8, Number(prefs.voiceRate)))
+            : state.preferences.voiceRate
+        };
+      }
+      if (Array.isArray(payload.labHistory)) {
+        state.labHistory = [...payload.labHistory, ...state.labHistory]
+          .filter(item => item && typeof item.label === "string" && typeof item.timestamp === "number")
+          .sort((a, b) => b.timestamp - a.timestamp)
+          .slice(0, 20);
+      }
+
+      state.activeChatId = state.chats.some(chat => chat.id === payload.activeChatId)
+        ? payload.activeChatId
+        : (state.chats[0]?.id || null);
+      if (!state.activeChatId) createChat(false);
+      persistChats();
+      persistAutoMemory();
+      persistKnowledge();
+      persistCommands();
+      savePreferences();
+      saveLabHistory();
+      renderChatList();
+      renderMessages();
+      toast("Резервная копия объединена с текущими данными. Код доступа нужно настроить отдельно.");
+    } catch (error) {
+      state.chats = before.chats;
+      state.autoMemory = before.autoMemory;
+      state.knowledge = before.knowledge;
+      state.commands = before.commands;
+      state.preferences = before.preferences;
+      state.labHistory = before.labHistory;
+      renderChatList();
+      renderMessages();
+      toast("Импорт не завершён: " + (error.message || "ошибка данных") + ". Существующая копия не удалена.");
+    }
   }
 
   function setUpInstallPrompt() {
@@ -1853,6 +2019,12 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     $("knowledgeSearch")?.addEventListener("input", event => searchKnowledge(event.target.value));
     $("createCommand")?.addEventListener("click", addCustomCommand);
     $("exportData")?.addEventListener("click", exportChats);
+    $("importData")?.addEventListener("click", () => $("importDataFile")?.click());
+    $("importDataFile")?.addEventListener("change", async event => {
+      const file = event.target.files?.[0];
+      try { await importBackup(file); }
+      finally { event.target.value = ""; }
+    });
     $("accentTheme")?.addEventListener("change", event => {
       state.preferences.theme = event.target.value;
       savePreferences();
