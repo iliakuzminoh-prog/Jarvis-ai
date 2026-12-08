@@ -1322,7 +1322,7 @@ class MainActivity : Activity() {
                         dialog.dismiss()
                         if (matches.isEmpty()) {
                             status.text = "Подходящих прошлых диалогов не найдено"
-                            return@setOnShowListener
+                            return@setOnClickListener
                         }
                         val labels = matches.map { chat ->
                             val date = java.text.SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
