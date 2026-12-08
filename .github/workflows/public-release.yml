@@ -168,9 +168,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: jarvis-v65-preview
           target_commitish: ${{ github.sha }}
-          name: Jarvis.pro v65 · клиентский preview
+          name: Jarvis.pro v65.1 · multilingual client preview
           body: |
-            Предварительные клиентские сборки Jarvis.pro v65.
+            Предварительные клиентские сборки Jarvis.pro v65.1 с настройками RU/EN/FR/TR и проверкой обновлений Android.
 
             - Windows Setup: установщик EXE x64 с проверкой Microsoft WebView2 Runtime.
             - Windows Portable: ZIP x64; на компьютере уже должен быть WebView2 Runtime.

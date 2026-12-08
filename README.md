@@ -1,4 +1,4 @@
-# Jarvis.pro v65
+# Jarvis.pro v65.1
 
 Jarvis is being developed as a mobile Android AI assistant with an independently trainable language-model stack.
 
@@ -30,9 +30,9 @@ The shared web client includes a model laboratory, live checkpoint health and
 architecture diagnostics, smoke tests for instruction following, arithmetic,
 Russian output and code-format generation, and a local test-history view. It
 does not imply random weights are a trained model. Windows installer, Windows
-portable ZIP and Android APK are published as separate GitHub Actions artifacts.
+portable ZIP and Android APK are published as separate public GitHub Release assets.
 
-The product label "Jarvis.pro v65" identifies the active development target.
+The product label "Jarvis.pro v65.1" identifies the current client development target.
 It is not a claim that a trained v65 checkpoint exists or outperforms another
 model. That claim requires real training and independent benchmark results.
 
@@ -55,4 +55,13 @@ model. That claim requires real training and independent benchmark results.
 
 Public web client: https://jarvis-web-uc99.onrender.com/
 
-The product version 65.0.0 labels the client release. It does not imply a trained model of the same version or benchmark superiority.
+The product version 65.1.0 labels the client release. It does not imply a trained model of the same version or benchmark superiority.
+
+
+## v65.1 client update and language settings
+
+- A public `/api/version` manifest reports separate Windows and Android client versions and download routes. Android checks the manifest at startup and asks before opening the APK download; it never installs silently.
+- The Windows WebView bridge reports the installed executable version. The shared web client compares it with the server manifest and points to the Windows installer when a newer build is available.
+- Web and Android clients can select automatic language matching or Russian, English, French and Turkish. Speech recognition and on-device/browser speech synthesis use the selected language when the device provides a matching voice.
+- The training corpus format includes explicit language tokens for RU/EN/FR/TR and the pinned OASST1 importer can select those languages. This prepares multilingual training; it does not itself produce fluent model weights.
+- OASST1 has limited Turkish coverage compared with English and Russian. Additional legally usable Turkish and French corpora are required before claiming comparable quality in those languages.

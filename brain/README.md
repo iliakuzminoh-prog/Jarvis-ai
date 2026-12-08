@@ -7,7 +7,7 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 - Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, tied embeddings and causal attention.
 - Optional top-k sparse Mixture-of-Experts layers with router load balancing; dense SwiGLU remains the default for old checkpoints.
 - Gradient/activation checkpointing for lower activation memory during large training runs, plus an architecture report with total and estimated active parameters.
-- SentencePiece BPE tokenizer with byte fallback and explicit chat markers.
+- SentencePiece BPE tokenizer with byte fallback, chat markers and explicit RU/EN/FR/TR language markers.
 - JSONL corpus curation with source/license metadata, an explicit approval gate, deduplication, deterministic train/validation partitions and streaming tokenization.
 - Offline synthetic instruction generation: a teacher proposes examples, a separately selected judge checks factual support, and provenance/evidence quotes are retained.
 - Next-token pretraining with AdamW, warmup/cosine schedule, gradient accumulation, clipping, CUDA mixed precision, deterministic validation windows, early stopping, metrics and resumable best/latest checkpoints.
@@ -201,3 +201,14 @@ current user terms prohibit automated collection of the site's content and
 metadata without prior written permission. Therefore no crawler or hidden
 scraper is implemented. Import only documents where the licence or separate
 written permission allows the intended storage, retrieval and training use.
+
+
+## Multilingual corpus preparation
+
+Training records may include a `language` field with `ru`, `en`, `fr` or `tr`. The corpus formatter prefixes accepted examples with `<|lang_ru|>`, `<|lang_en|>`, `<|lang_fr|>` or `<|lang_tr|>`; these markers are part of the SentencePiece tokenizer vocabulary. The OASST1 importer defaults to these four language codes and retains the actual language field and source revision.
+
+Example:
+
+    python -m brain.import_oasst1 --output datasets/generated/oasst1.jsonl --languages en ru fr tr
+
+OASST1 is only one supervised conversation source. Its Turkish subset is small relative to English and Russian; it is not sufficient to claim strong Turkish performance. Curate additional Turkish/French material only where the actual license permits training, and maintain per-language held-out evaluations. These language markers and client preferences are preparation work, not evidence that the current random or untrained checkpoint understands those languages.
