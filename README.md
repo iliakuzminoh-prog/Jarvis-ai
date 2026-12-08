@@ -5,7 +5,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 ## Repository structure
 
 - app/ — Android application. Its chat transport can connect to a Jarvis inference endpoint. Recent dialogue is persisted in encrypted local storage, and API credentials use Android Keystore-backed AES/GCM encryption.
-- brain/ — Jarvis's own decoder-only Transformer, provenance-aware corpus preparation, one-command training pipeline, checkpoint evaluation and local inference server.
+- brain/ — Jarvis's own decoder-only Transformer with optional top-k sparse MoE experts, KV-cache decoding, activation checkpointing, scale/memory planning, licensed corpus preparation, resumable training, checkpoint evaluation and local inference server.
 - tests/ — automated checks, including a complete miniature end-to-end train-and-infer test.
 - .github/workflows/ — Android APK build and Python brain regression CI.
 
@@ -13,7 +13,7 @@ Jarvis is being developed as a mobile Android AI assistant with an independently
 
 The Android app builds in GitHub Actions. Its chat layer now sends recent conversation context and stores that conversation locally in encrypted form. The previous plaintext API-key preference is migrated only after the encrypted write succeeds.
 
-The brain package is an independently trainable software foundation. It does not include pretrained weights or a large training corpus; its initial random weights are not a capable assistant. The own-model training pipeline, checkpoint loader, benchmark tool and local inference server are implemented in code, but useful quality still depends on a substantial, diverse, legally usable dataset and measured training on suitable accelerator hardware.
+The brain package is an independently trainable software foundation. It does not include trained checkpoint weights or a large training corpus; its initial random weights are not a capable assistant. Sparse MoE capacity increases parameter scale but does not automatically improve answer quality. The own-model training pipeline, checkpoint loader, benchmark tool and local inference server are implemented in code, but useful quality still depends on a substantial, diverse, legally usable dataset and measured training on suitable accelerator hardware.
 
 See brain/README.md for the reproducible setup, data formats, training commands, evaluation process, and limitations.
 

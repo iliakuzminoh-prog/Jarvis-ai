@@ -39,8 +39,8 @@ import org.json.JSONObject
 
 /**
  * Conversation primitives are independent from the UI.
- * A Jarvis-owned inference runtime can implement AssistantEngine later
- * without changing MainActivity or the conversation store.
+ * The Jarvis-owned Transformer transport stays behind AssistantEngine, so
+ * model/runtime changes do not require replacing the encrypted conversation store.
  */
 private data class ChatMessage(
     val role: String,
