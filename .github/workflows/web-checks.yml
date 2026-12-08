@@ -10,6 +10,7 @@ on:
       - "desktop/**"
       - "server.js"
       - "server.test.js"
+      - "tests/**"
       - "package.json"
       - ".github/workflows/web-checks.yml"
       - ".github/workflows/desktop-windows.yml"
@@ -19,6 +20,7 @@ on:
       - "desktop/**"
       - "server.js"
       - "server.test.js"
+      - "tests/**"
       - "package.json"
       - ".github/workflows/web-checks.yml"
 permissions:
