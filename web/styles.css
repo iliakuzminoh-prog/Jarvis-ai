@@ -550,3 +550,14 @@ body.reduce-motion *,body.reduce-motion *:before,body.reduce-motion *:after{
   .memory-open-chat{align-self:flex-start}
   .memory-search-box kbd{display:none}
 }
+
+
+/* Full local backup controls */
+.backup-setting-row{align-items:center}
+.backup-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.backup-actions .quiet-button{min-width:76px}
+@media(max-width:700px){
+  .backup-setting-row{align-items:flex-start;flex-direction:column}
+  .backup-actions{width:100%}
+  .backup-actions .quiet-button{flex:1}
+}
