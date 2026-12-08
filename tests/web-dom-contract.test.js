@@ -28,7 +28,7 @@ test("the browser client exposes real API modules instead of fake fallback repli
 });
 
 test("service worker cache is versioned beyond the original shell", () => {
-  assert.match(worker, /jarvis-shell-v8/);
+  assert.match(worker, /jarvis-shell-v9/);
 });
 
 test("Jarvis.pro v65 model laboratory has working controls and its matching view", () => {
@@ -83,4 +83,23 @@ test("model laboratory includes an idea-generation smoke test", () => {
   assert.match(app, /name:"Генерация идей"/);
   assert.match(app, /Предложи три разные концепции/);
   assert.match(app, /эксперимент/);
+});
+
+test("automatic memory is a real separate module, wired to the web client and visible dashboard", async () => {
+  const memory = await readFile(new URL("../web/memory-core.js", import.meta.url), "utf8");
+  assert.match(html, /id="memoryFacts"/);
+  assert.match(html, /id="historySearch"/);
+  assert.match(html, /id="clearAutoMemory"/);
+  assert.match(app, /from "\.\/memory-core\.js"/);
+  assert.match(app, /function rememberUserMessage/);
+  assert.match(app, /buildAutoMemoryContext\(text, chat\?\.id\)/);
+  assert.match(worker, /"\/memory-core\.js"/);
+  assert.match(memory, /export function extractMemoryCandidates/);
+  assert.match(memory, /export function findRelatedChats/);
+});
+
+test("manual memory editor is no longer required for conversation recall", () => {
+  assert.doesNotMatch(html, /<textarea[^>]+id="memoryText"/);
+  assert.match(app, /loadAutoMemory\(\)/);
+  assert.match(app, /rememberUserMessage\(item\.content, chat\.id\)/);
 });
