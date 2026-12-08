@@ -526,9 +526,60 @@
       .join("\n\n");
   }
 
+  function detectDesktopAction(text) {
+    const value = String(text || "").trim().replace(/[.!?]+$/, "");
+    const patterns = [
+      { app: "notepad", re: /^(открой|откройте|запусти|запустите|открыть|запустить)\\s+(мне\\s+)?(блокнот|notepad)$/i },
+      { app: "calculator", re: /^(открой|откройте|запусти|запустите|открыть|запустить)\\s+(мне\\s+)?(калькулятор|calculator)$/i },
+      { app: "explorer", re: /^(открой|откройте|запусти|запустите|открыть|запустить)\\s+(мне\\s+)?(проводник|explorer)$/i },
+      { app: "paint", re: /^(открой|откройте|запусти|запустите|открыть|запустить)\\s+(мне\\s+)?(paint|паинт)$/i },
+      { app: "settings", re: /^(открой|откройте|запусти|запустите|открыть|запустить)\\s+(мне\\s+)?(параметры|настройки windows)$/i }
+    ];
+    return patterns.find(item => item.re.test(value))?.app || null;
+  }
+
+  async function runDesktopAction(rawText, app) {
+    const text = String(rawText || "").trim();
+    if (state.busy) return null;
+    state.busy = true;
+    if ($("sendButton")) $("sendButton").disabled = true;
+    if ($("prompt")) $("prompt").disabled = true;
+    pushMessage("user", text);
+    addMessage("user", text);
+    const response = addMessage("assistant", "Передаю команду настольному модулю Windows…");
+    setTask("Открытие приложения Windows", "Запрос отправлен через защищённый список разрешённых действий");
+    try {
+      const result = await window.jarvisDesktop.request("open_app", { app });
+      if (!result?.ok) throw new Error(result?.error || "Windows отклонил действие.");
+      const message = result.message || "Приложение Windows запущено.";
+      response.bubble.textContent = message;
+      pushMessage("assistant", message);
+      finishTask("Действие выполнено", message);
+      return { text: message, error: false };
+    } catch (error) {
+      const message = "Не удалось выполнить команду Windows: " + (error.message || "ошибка модуля");
+      response.bubble.textContent = message;
+      pushMessage("assistant", message);
+      finishTask("Действие не выполнено", "Настольный модуль не подтвердил запуск");
+      return { text: message, error: true };
+    } finally {
+      state.busy = false;
+      if ($("sendButton")) $("sendButton").disabled = false;
+      if ($("prompt")) {
+        $("prompt").disabled = false;
+        $("prompt").value = "";
+        $("prompt").focus();
+      }
+    }
+  }
+
   async function sendMessage(rawText, options = {}) {
     const text = String(rawText || "").trim();
     if (state.busy || (!text && state.pendingFiles.length === 0)) return null;
+    const desktopAction = text ? detectDesktopAction(text) : null;
+    if (desktopAction && window.jarvisDesktop?.available) {
+      return runDesktopAction(text, desktopAction);
+    }
     state.busy = true;
     if ($("sendButton")) $("sendButton").disabled = true;
     if ($("prompt")) $("prompt").disabled = true;
@@ -1160,12 +1211,22 @@
 
   function bridgeDesktop() {
     const desktop = window.jarvisDesktop;
-    if (!desktop || typeof desktop.request !== "function") return;
     document.querySelectorAll("[data-desktop-app]").forEach(button => {
-      button.addEventListener("click", () => {
-        desktop.request("open_app", { app: button.dataset.desktopApp });
+      button.addEventListener("click", async () => {
+        if (!desktop || typeof desktop.request !== "function") {
+          toast("Запуск приложений Windows доступен только в настольной версии Jarvis.");
+          return;
+        }
+        try {
+          const result = await desktop.request("open_app", { app: button.dataset.desktopApp });
+          if (!result?.ok) throw new Error(result?.error || "Windows не подтвердил запуск.");
+          toast(result.message || "Приложение Windows запущено.");
+        } catch (error) {
+          toast("Не удалось открыть приложение: " + (error.message || "ошибка"));
+        }
       });
     });
+    $("openVoiceFromApps")?.addEventListener("click", openVoiceCall);
   }
 
   function init() {
