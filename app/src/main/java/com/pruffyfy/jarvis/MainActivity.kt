@@ -373,8 +373,7 @@ private class ConversationMemory(context: Context) {
  */
 private class JarvisOwnBrainEngine(
     private val endpoint: String,
-    private val apiKey: String,
-    private val model: String
+    private val apiKey: String
 ) : AssistantEngine {
 
     override fun respond(conversation: List<ChatMessage>): EngineResult {
@@ -382,7 +381,6 @@ private class JarvisOwnBrainEngine(
         return try {
             validateEndpoint(endpoint)
             require(apiKey.isNotBlank()) { "Не задан личный код доступа Jarvis." }
-            require(model.isNotBlank()) { "Не указана модель." }
             require(conversation.isNotEmpty()) { "В диалоге пока нет сообщений." }
 
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -458,7 +456,7 @@ private class JarvisOwnBrainEngine(
         }
 
         return JSONObject()
-            .put("model", model)
+            .put("model", JARVIS_MODEL_ID)
             .put("messages", messages)
             .put("temperature", 0.7)
             .put("stream", false)
@@ -466,6 +464,10 @@ private class JarvisOwnBrainEngine(
 
     private fun extractAnswer(responseBody: String): String {
         val root = JSONObject(responseBody)
+        require(root.optString("engine") == JARVIS_ENGINE_ID &&
+            root.optString("model") == JARVIS_MODEL_ID) {
+            "Ответ отклонён: сервер не подтвердил собственное ядро Jarvis."
+        }
         val choices = root.optJSONArray("choices")
             ?: throw IllegalStateException("В ответе API отсутствует массив choices.")
         val firstChoice = choices.optJSONObject(0)
@@ -476,6 +478,8 @@ private class JarvisOwnBrainEngine(
     }
 
     companion object {
+        private const val JARVIS_ENGINE_ID = "jarvis-transformer"
+        private const val JARVIS_MODEL_ID = "jarvis-own-checkpoint"
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 90_000
         private const val MAX_ERROR_CHARS = 1_000
@@ -761,7 +765,6 @@ class MainActivity : Activity() {
         }
 
         val endpoint = preferences.getString("endpoint", DEFAULT_JARVIS_ENDPOINT).orEmpty().trim()
-        val model = preferences.getString("model", DEFAULT_JARVIS_MODEL).orEmpty().trim()
         val apiKey = try {
             secureStore.get(API_KEY_NAME).orEmpty()
         } catch (error: Exception) {
@@ -770,10 +773,10 @@ class MainActivity : Activity() {
             return
         }
 
-        if (endpoint.isBlank() || model.isBlank() || apiKey.isBlank()) {
+        if (endpoint.isBlank() || apiKey.isBlank()) {
             status.text = "Ядро не подключено"
-            val notice = "Сообщение сохранено. В настройках указан сервер Jarvis. Введи личный код доступа к сайту, " +
-                "а не API-ключ стороннего провайдера. Если модель на сервере ещё не подключена, Jarvis честно сообщит об этом."
+            val notice = "Сообщение сохранено. Введи личный код доступа к собственному серверу Jarvis. " +
+                "Ответ будет принят только от движка jarvis-transformer с его собственным checkpoint."
             conversationMemory.append(activeChatId, ChatMessage("assistant", notice))
             addMessage("assistant", notice)
             return
@@ -785,7 +788,7 @@ class MainActivity : Activity() {
 
         executor.execute {
             val result = try {
-                JarvisOwnBrainEngine(endpoint, apiKey, model)
+                JarvisOwnBrainEngine(endpoint, apiKey)
                     .respond(conversationMemory.load(activeChatId))
             } catch (error: Exception) {
                 EngineResult.Failure(error.message ?: "Не удалось загрузить историю диалога.")
@@ -842,11 +845,6 @@ class MainActivity : Activity() {
             setSingleLine(true)
             setText(preferences.getString("endpoint", DEFAULT_JARVIS_ENDPOINT))
         }
-        val modelInput = EditText(this).apply {
-            hint = "Идентификатор ядра"
-            setSingleLine(true)
-            setText(preferences.getString("model", DEFAULT_JARVIS_MODEL))
-        }
         val keyInput = EditText(this).apply {
             hint = "Личный код доступа Jarvis (не ключ модели)"
             setSingleLine(true)
@@ -854,7 +852,6 @@ class MainActivity : Activity() {
         }
 
         form.addView(endpointInput)
-        form.addView(modelInput)
         form.addView(keyInput)
 
         val dialog = AlertDialog.Builder(this)
@@ -872,12 +869,10 @@ class MainActivity : Activity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val endpoint = endpointInput.text.toString().trim()
-                val model = modelInput.text.toString().trim()
                 val newKey = keyInput.text.toString()
 
                 try {
                     JarvisOwnBrainEngine.validateEndpoint(endpoint)
-                    require(model.isNotBlank()) { "Укажи идентификатор модели." }
                     require(newKey.isNotBlank() || !secureStore.get(API_KEY_NAME).isNullOrBlank()) {
                         "Введи личный код доступа Jarvis. Это не API-ключ модели."
                     }
@@ -885,7 +880,7 @@ class MainActivity : Activity() {
 
                     preferences.edit()
                         .putString("endpoint", endpoint)
-                        .putString("model", model)
+                        .remove("model")
                         .apply()
 
                     status.text = "Настройки сохранены"
@@ -1140,7 +1135,6 @@ class MainActivity : Activity() {
         const val API_KEY_NAME = "jarvis.access_code.v1"
         const val LEGACY_PROVIDER_KEY_NAME = "provider.api_key.v1"
         const val DEFAULT_JARVIS_ENDPOINT = "https://jarvis-web-uc99.onrender.com/api/chat"
-        const val DEFAULT_JARVIS_MODEL = "jarvis"
         const val REQUEST_DOCUMENT = 7101
         const val REQUEST_VOICE = 7102
         const val MAX_ATTACHMENT_BYTES = 500 * 1024
