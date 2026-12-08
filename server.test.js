@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import { createJarvisServer } from "./server.js";
 
 async function withServer(env, run) {
@@ -99,4 +100,103 @@ test("unauthenticated search is rejected", async () => {
     });
     assert.equal(response.status, 401);
   });
+});
+
+
+test("legacy generic inference URL is not accepted as Jarvis's own brain", async () => {
+  const key = "access-token-" + "x".repeat(40);
+  await withServer({
+    JARVIS_WEB_ACCESS_KEY: key,
+    JARVIS_INFERENCE_URL: "https://example.invalid/v1/chat/completions"
+  }, async base => {
+    const health = await fetch(base + "/api/health");
+    const healthData = await health.json();
+    assert.equal(healthData.configured, false);
+    assert.equal(healthData.inference, "not_configured");
+
+    const response = await fetch(base + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify({ messages: [{ role: "user", content: "test" }] })
+    });
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /собственный checkpoint/i);
+  });
+});
+
+test("chat endpoint refuses an endpoint that does not identify as Jarvis Transformer", async () => {
+  const key = "access-token-" + "y".repeat(40);
+  const impostor = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ model: "external-chat-model", choices: [] }));
+  });
+  await new Promise(resolve => impostor.listen(0, "127.0.0.1", resolve));
+  const port = impostor.address().port;
+  try {
+    await withServer({
+      JARVIS_WEB_ACCESS_KEY: key,
+      JARVIS_OWN_BRAIN_URL: "http://127.0.0.1:" + port + "/v1/chat/completions"
+    }, async base => {
+      const response = await fetch(base + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+        body: JSON.stringify({ messages: [{ role: "user", content: "test" }] })
+      });
+      assert.equal(response.status, 502);
+      assert.match((await response.json()).error, /не является собственным ядром Jarvis/i);
+    });
+  } finally {
+    await new Promise(resolve => impostor.close(resolve));
+  }
+});
+
+test("the gateway forwards chat only to a server identifying as Jarvis own Transformer", async () => {
+  const key = "access-token-" + "z".repeat(40);
+  const ownBrain = http.createServer(async (req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    if (req.method === "GET" && req.url === "/health") {
+      res.end(JSON.stringify({
+        status: "ok", engine: "jarvis-transformer",
+        model: "jarvis-own-checkpoint", device: "cpu", parameters: 27_700_000
+      }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/chat/completions") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      assert.equal(body.model, "jarvis-own-checkpoint");
+      res.end(JSON.stringify({
+        id: "jarvis-test", object: "chat.completion",
+        engine: "jarvis-transformer", model: "jarvis-own-checkpoint",
+        choices: [{ index: 0, message: { role: "assistant", content: "Ответ собственного ядра." }, finish_reason: "stop" }]
+      }));
+      return;
+    }
+    res.end(JSON.stringify({ error: "not found" }));
+  });
+  await new Promise(resolve => ownBrain.listen(0, "127.0.0.1", resolve));
+  const port = ownBrain.address().port;
+  try {
+    await withServer({
+      JARVIS_WEB_ACCESS_KEY: key,
+      JARVIS_OWN_BRAIN_URL: "http://127.0.0.1:" + port + "/v1/chat/completions"
+    }, async base => {
+      const health = await fetch(base + "/api/health");
+      const healthData = await health.json();
+      assert.equal(healthData.configured, true);
+      assert.equal(healthData.engine, "jarvis-transformer");
+
+      const response = await fetch(base + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Привет" }] })
+      });
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(result.choices[0].message.content, "Ответ собственного ядра.");
+    });
+  } finally {
+    await new Promise(resolve => ownBrain.close(resolve));
+  }
 });

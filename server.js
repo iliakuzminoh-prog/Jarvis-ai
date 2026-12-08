@@ -2,7 +2,8 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { spawn } from "node:child_process";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.join(ROOT, "web");
@@ -157,59 +158,193 @@ async function parseUpstream(response, name) {
   }
 }
 
-function featureFlags(env) {
+function localFile(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return null;
+  const resolved = path.isAbsolute(raw) ? raw : path.resolve(ROOT, raw);
+  try {
+    return fs.statSync(resolved).isFile() ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+function createOwnBrain(env) {
+  const checkpoint = localFile(env.JARVIS_CHECKPOINT_PATH);
+  const tokenizer = localFile(env.JARVIS_TOKENIZER_PATH);
+  const hasLocalCheckpoint = Boolean(checkpoint && tokenizer);
+  const portValue = Number(env.JARVIS_BRAIN_PORT || 8765);
+  const port = Number.isInteger(portValue) && portValue >= 1 && portValue <= 65_535
+    ? portValue : 8765;
+  const internalKey = randomBytes(32).toString("hex");
+  let child = null;
+  let state = hasLocalCheckpoint ? "stopped" : "not_configured";
+
+  function endpoint() {
+    const remote = String(env.JARVIS_OWN_BRAIN_URL || "").trim();
+    if (remote) {
+      return {
+        url: remote,
+        apiKey: String(env.JARVIS_BRAIN_API_KEY || ""),
+        kind: "remote"
+      };
+    }
+    if (hasLocalCheckpoint) {
+      return {
+        url: "http://127.0.0.1:" + port + "/v1/chat/completions",
+        apiKey: internalKey,
+        kind: "local"
+      };
+    }
+    return null;
+  }
+
+  function start() {
+    if (!hasLocalCheckpoint || child ||
+        String(env.JARVIS_BRAIN_AUTOSTART || "true").toLowerCase() === "false") {
+      return;
+    }
+    const executable = String(
+      env.JARVIS_PYTHON_EXECUTABLE || (process.platform === "win32" ? "python" : "python3")
+    );
+    const pythonPath = [ROOT, process.env.PYTHONPATH || ""].filter(Boolean).join(path.delimiter);
+    try {
+      child = spawn(executable, [
+        "-m", "brain.server",
+        "--checkpoint", checkpoint,
+        "--tokenizer", tokenizer,
+        "--host", "127.0.0.1",
+        "--port", String(port)
+      ], {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          ...env,
+          PYTHONPATH: pythonPath,
+          PYTHONUNBUFFERED: "1",
+          JARVIS_API_KEY: internalKey
+        },
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true
+      });
+      state = "starting";
+      child.stderr?.on("data", chunk => {
+        const message = String(chunk).trim().slice(0, 500);
+        if (message) console.error("[Jarvis own brain]", message);
+      });
+      child.once("error", error => {
+        state = "failed";
+        console.error("[Jarvis own brain] Could not start Python runtime:", error.message);
+      });
+      child.once("exit", (code, signal) => {
+        state = code === 0 ? "stopped" : "failed";
+        child = null;
+        if (code !== 0) {
+          console.error("[Jarvis own brain] Runtime exited:", code, signal || "");
+        }
+      });
+    } catch (error) {
+      state = "failed";
+      console.error("[Jarvis own brain] Startup failed:", error.message);
+    }
+  }
+
+  function stop() {
+    if (child) {
+      child.kill();
+      child = null;
+      state = "stopped";
+    }
+  }
+
   return {
-    chat: Boolean(env.JARVIS_INFERENCE_URL),
+    endpoint,
+    start,
+    stop,
+    get status() { return state; },
+    get hasLocalCheckpoint() { return hasLocalCheckpoint; },
+  };
+}
+
+function brainHealthUrl(endpointUrl) {
+  const target = new URL(endpointUrl);
+  if (!target.pathname.endsWith("/v1/chat/completions")) {
+    throw new Error("Jarvis brain URL must end in /v1/chat/completions.");
+  }
+  target.pathname = target.pathname.slice(0, -"/v1/chat/completions".length) + "/health";
+  target.search = "";
+  target.hash = "";
+  return target;
+}
+
+function isJarvisBrain(payload) {
+  return payload && payload.engine === "jarvis-transformer" &&
+    payload.model === "jarvis-own-checkpoint";
+}
+
+function featureFlags(env, brain) {
+  return {
+    chat: Boolean(brain.endpoint()),
     search: Boolean(env.JARVIS_SEARCH_URL),
     vision: Boolean(env.JARVIS_VISION_URL),
     documents: Boolean(env.JARVIS_DOCUMENT_URL),
     imageGeneration: Boolean(env.JARVIS_IMAGE_URL),
-    ownBrainCheckpoint: Boolean(env.JARVIS_CHECKPOINT_PATH && env.JARVIS_TOKENIZER_PATH)
+    ownBrainCheckpoint: brain.hasLocalCheckpoint,
+    ownBrainRemote: Boolean(String(env.JARVIS_OWN_BRAIN_URL || "").trim())
   };
 }
 
-async function health(res, env) {
-  const features = featureFlags(env);
-  if (!env.JARVIS_INFERENCE_URL) {
+async function health(res, env, brain) {
+  const features = featureFlags(env, brain);
+  const endpoint = brain.endpoint();
+  if (!endpoint) {
     return json(res, 200, {
-      ok: true, site: "online", inference: "not_configured",
-      configured: false, model: env.JARVIS_MODEL_NAME || null,
+      ok: true,
+      site: "online",
+      inference: "not_configured",
+      configured: false,
+      model: null,
+      brain: { status: brain.status, engine: "jarvis-transformer" },
       features
     });
   }
   try {
-    const target = secureEndpoint(env.JARVIS_INFERENCE_URL, "Inference endpoint");
-    if (target.pathname.endsWith("/v1/chat/completions")) {
-      target.pathname = target.pathname.slice(0, -"/v1/chat/completions".length) + "/health";
-    } else {
-      target.pathname = target.pathname.replace(/\/$/, "") + "/health";
-    }
-    target.search = "";
+    const target = brainHealthUrl(secureEndpoint(endpoint.url, "Jarvis own-brain endpoint"));
     const headers = {};
-    if (env.JARVIS_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_API_KEY;
+    if (endpoint.apiKey) headers.Authorization = "Bearer " + endpoint.apiKey;
     const upstream = await fetch(target, { headers, signal: AbortSignal.timeout(8_000) });
     const data = await upstream.json().catch(() => ({}));
+    const validEngine = upstream.ok && isJarvisBrain(data);
     return json(res, 200, {
-      ok: true, site: "online", configured: upstream.ok,
-      inference: upstream.ok ? "ready" : "unavailable",
-      model: data.model || env.JARVIS_MODEL_NAME || null,
-      device: data.device || null,
-      parameters: data.parameters || null,
+      ok: true,
+      site: "online",
+      configured: validEngine,
+      inference: validEngine ? "ready" : upstream.ok ? "engine_mismatch" : "unavailable",
+      model: validEngine ? data.model : null,
+      engine: validEngine ? data.engine : null,
+      device: validEngine ? data.device || null : null,
+      parameters: validEngine ? data.parameters || null : null,
+      brain: { status: brain.status, engine: "jarvis-transformer" },
       features
     });
   } catch {
     return json(res, 200, {
-      ok: true, site: "online", configured: false,
-      inference: "unavailable", features
+      ok: true,
+      site: "online",
+      configured: false,
+      inference: "unavailable",
+      brain: { status: brain.status, engine: "jarvis-transformer" },
+      features
     });
   }
 }
 
-async function chat(req, res, env) {
+async function chat(req, res, env, brain) {
   if (!requireAccess(req, res, env)) return;
-  if (!env.JARVIS_INFERENCE_URL) {
+  const endpoint = brain.endpoint();
+  if (!endpoint) {
     return json(res, 503, {
-      error: "Модель Jarvis пока не подключена. В репозитории есть архитектура собственного Transformer, но готовых обученных весов пока нет."
+      error: "Собственный checkpoint Jarvis не подключён. Нужны обученные jarvis-best.pt и tokenizer.model; чужой чат-API не используется."
     });
   }
   let body;
@@ -219,19 +354,22 @@ async function chat(req, res, env) {
   if (invalid) return json(res, 400, { error: invalid });
 
   let target;
-  try { target = secureEndpoint(env.JARVIS_INFERENCE_URL, "Inference endpoint"); }
+  try { target = secureEndpoint(endpoint.url, "Jarvis own-brain endpoint"); }
   catch (error) { return json(res, 500, { error: error.message }); }
+  if (!target.pathname.endsWith("/v1/chat/completions")) {
+    return json(res, 500, { error: "URL собственного ядра должен заканчиваться на /v1/chat/completions." });
+  }
 
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
-  if (env.JARVIS_API_KEY) headers.Authorization = "Bearer " + env.JARVIS_API_KEY;
+  if (endpoint.apiKey) headers.Authorization = "Bearer " + endpoint.apiKey;
   try {
     const upstream = await fetch(target, {
       method: "POST",
       headers,
       body: JSON.stringify({
-        model: env.JARVIS_MODEL_NAME || "jarvis",
+        model: "jarvis-own-checkpoint",
         messages: body.messages,
-        max_tokens: Math.min(Math.max(Number(body.max_tokens) || 768, 1), 2048),
+        max_tokens: Math.min(Math.max(Number(body.max_tokens) || 128, 1), 512),
         temperature: Math.min(Math.max(Number(body.temperature) || 0.7, 0.05), 1.5),
         stream: false
       }),
@@ -239,15 +377,18 @@ async function chat(req, res, env) {
     });
     const raw = await upstream.text();
     if (!upstream.ok) {
-      return json(res, 502, { error: "Inference-сервер вернул HTTP " + upstream.status + ": " + raw.slice(0, 360) });
+      return json(res, 502, { error: "Сервер собственного ядра Jarvis вернул HTTP " + upstream.status + ": " + raw.slice(0, 360) });
     }
     let payload;
     try { payload = JSON.parse(raw); }
-    catch { return json(res, 502, { error: "Inference-сервер вернул ответ не в формате JSON." }); }
+    catch { return json(res, 502, { error: "Собственное ядро Jarvis вернуло некорректный JSON." }); }
+    if (!isJarvisBrain(payload)) {
+      return json(res, 502, { error: "Ответ отклонён: подключённый сервер не является собственным ядром Jarvis." });
+    }
     return json(res, 200, payload);
   } catch (error) {
     return json(res, error?.name === "TimeoutError" ? 504 : 502, {
-      error: error?.name === "TimeoutError" ? "Модель не ответила за 120 секунд." : "Не удалось связаться с inference-сервером."
+      error: error?.name === "TimeoutError" ? "Собственное ядро Jarvis не ответило за 120 секунд." : "Не удалось связаться с собственным ядром Jarvis."
     });
   }
 }
@@ -407,7 +548,8 @@ function safeStaticPath(urlPath) {
 }
 
 export function createJarvisServer(env = process.env) {
-  return http.createServer(async (req, res) => {
+  const brain = createOwnBrain(env);
+  const server = http.createServer(async (req, res) => {
     securityHeaders(res);
     const origin = req.headers.origin;
     if (origin) {
@@ -417,12 +559,12 @@ export function createJarvisServer(env = process.env) {
     }
     const url = new URL(req.url || "/", "http://localhost");
     if (req.method === "GET" && ["/api/health", "/health"].includes(url.pathname)) {
-      return health(res, env);
+      return health(res, env, brain);
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
-      return json(res, 200, { site: "online", model: env.JARVIS_MODEL_NAME || null, features: featureFlags(env) });
+      return json(res, 200, { site: "online", model: null, features: featureFlags(env, brain), brain: { status: brain.status, engine: "jarvis-transformer" } });
     }
-    if (req.method === "POST" && url.pathname === "/api/chat") return chat(req, res, env);
+    if (req.method === "POST" && url.pathname === "/api/chat") return chat(req, res, env, brain);
     if (req.method === "POST" && url.pathname === "/api/search") return search(req, res, env);
     if (req.method === "POST" && url.pathname === "/api/document") return documentExtract(req, res, env);
     if (req.method === "POST" && url.pathname === "/api/vision") return vision(req, res, env);
@@ -453,6 +595,9 @@ export function createJarvisServer(env = process.env) {
     });
     stream.pipe(res);
   });
+  server.once("listening", brain.start);
+  server.once("close", brain.stop);
+  return server;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

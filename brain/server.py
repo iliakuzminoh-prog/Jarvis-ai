@@ -149,6 +149,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             200,
             {
                 "status": "ok",
+                "engine": "jarvis-transformer",
                 "model": self.runtime.model_name,
                 "device": str(self.runtime.device),
                 "parameters": self.runtime.model.parameter_count(),
@@ -203,6 +204,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "id": f"jarvis-{int(time.time() * 1000)}",
                     "object": "chat.completion",
                     "created": int(time.time()),
+                    "engine": "jarvis-transformer",
                     "model": self.runtime.model_name,
                     "choices": [{
                         "index": 0,
