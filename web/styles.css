@@ -223,3 +223,88 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}
 }
+
+
+/* Jarvis workspace interaction layer */
+.network-indicator{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #263c50;border-radius:20px;background:#0d1b2b;color:#8da5bc;font:9px ui-monospace,monospace;white-space:nowrap}
+.network-pulse{width:7px;height:7px;border-radius:50%;background:#d9ad67;box-shadow:0 0 0 3px #d9ad6718;flex:0 0 7px}
+.network-indicator.online .network-pulse{background:#75d8ae;box-shadow:0 0 0 3px #75d8ae20,0 0 9px #75d8ae66}
+.network-indicator.offline .network-pulse{background:#e18b8b;box-shadow:0 0 0 3px #e18b8b20}
+.task-tracker{margin:12px auto 0;width:min(900px,calc(100% - 40px));min-height:54px;padding:10px 14px;display:flex;align-items:center;gap:12px;border:1px solid #29475b;border-radius:11px;background:linear-gradient(110deg,#102438,#101c2c);box-shadow:0 8px 24px #0002}
+.task-tracker[hidden]{display:none}
+.task-indicator{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#75dce5;box-shadow:0 0 13px #75dce5;animation:taskBlink 1.4s ease-in-out infinite}
+.task-copy{min-width:0;flex:1}
+.task-copy b{display:block;color:#d9edf5;font-size:10px;font-weight:700}
+.task-copy small{display:block;margin-top:4px;color:#7f9bb2;font-size:9px;line-height:1.4}
+.task-state{font:8px ui-monospace,monospace;letter-spacing:1px;color:#80d2d0}
+@keyframes taskBlink{50%{opacity:.42;transform:scale(.8)}}
+.composer-area{position:relative}
+.plus-control{position:relative;display:flex;align-items:center}
+.plus-button{font-size:21px;line-height:1}
+.plus-button[aria-expanded=true]{background:#28506a;color:#e3fbff;transform:rotate(45deg)}
+.plus-menu{position:absolute;z-index:25;left:0;bottom:74px;width:min(300px,calc(100vw - 35px));padding:7px;border:1px solid #344e67;border-radius:13px;background:#101e30;box-shadow:0 18px 48px #0009}
+.plus-menu[hidden]{display:none}
+.plus-menu button{width:100%;display:grid;grid-template-columns:31px minmax(0,1fr);grid-template-rows:auto auto;gap:3px 9px;padding:10px;border:0;border-radius:8px;background:transparent;color:#d8e9f5;text-align:left;cursor:pointer}
+.plus-menu button:hover{background:#1b3047}
+.plus-menu button>span{grid-row:1/3;align-self:center;display:grid;place-items:center;width:29px;height:29px;border:1px solid #31516a;border-radius:8px;color:#85dce5;font-size:16px}
+.plus-menu button b{font-size:10px}
+.plus-menu button small{color:#8095ad;font-size:9px}
+.mic-button{color:#b4cadf}
+.mic-button.recording{background:#542d3b;color:#ffb5c3;box-shadow:0 0 0 3px #d25c7926;animation:recordPulse 1s ease-in-out infinite}
+@keyframes recordPulse{50%{box-shadow:0 0 0 6px #d25c7922}}
+.message-content{min-width:0;max-width:min(760px,88%)}
+.message-content .message-bubble{max-width:100%}
+.message-row.user .message-content{display:flex;flex-direction:column;align-items:flex-end}
+.message-sources{display:flex;flex-direction:column;gap:5px;margin-top:9px;padding:10px 12px;border:1px solid #263e55;border-radius:9px;background:#0d1a2a}
+.message-sources b{font-size:9px;color:#91c8d6;margin-bottom:2px}
+.message-sources a{font-size:10px;line-height:1.5;color:#8fc6e5;text-decoration:none;overflow-wrap:anywhere}
+.message-sources a:hover{text-decoration:underline}
+.message-meta{font-size:9px;color:#72869e;margin-top:6px}
+.generated-image{display:block;max-width:min(100%,560px);max-height:620px;object-fit:contain;margin-top:11px;border:1px solid #2b4059;border-radius:12px;background:#091320}
+.chat-list-entry{display:flex;align-items:center;gap:3px;border-radius:8px}
+.chat-list-entry.active{background:#15243a}
+.chat-list-entry .chat-list-item{min-width:0;flex:1}
+.chat-list-entry .chat-delete{opacity:0;flex:0 0 25px!important}
+.chat-list-entry:hover .chat-delete,.chat-list-entry.active .chat-delete{opacity:1}
+.chat-list-glyph{flex:0 0 14px;color:#7fa1bb}
+.app-launch-grid{width:min(1050px,calc(100% - 44px));display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;margin:0 clamp(22px,6vw,78px) 25px}
+.app-launch-card{position:relative;min-height:142px;padding:17px;border:1px solid #253b54;border-radius:13px;background:linear-gradient(145deg,#13243a,#0d1726);text-align:left;cursor:pointer;transition:transform .18s,border-color .18s,background .18s}
+.app-launch-card:hover{transform:translateY(-2px);border-color:#4b8497;background:linear-gradient(145deg,#172e45,#101d30)}
+.app-launch-icon{display:grid;place-items:center;width:35px;height:35px;margin-bottom:15px;border:1px solid #31536d;border-radius:10px;background:#18334a;color:#94e1e9;font-size:19px}
+.app-launch-card b{display:block;color:#e0eaf4;font-size:12px}
+.app-launch-card small{display:block;max-width:190px;margin-top:6px;color:#8296ad;font-size:9px;line-height:1.6}
+.app-launch-tag{position:absolute;right:12px;top:13px;color:#708ba4;font:8px ui-monospace,monospace;letter-spacing:.8px}
+.command-panel{margin-top:0}
+.command-form{display:grid;grid-template-columns:1fr;gap:8px;margin-top:19px;padding:15px;border:1px solid #22364e;border-radius:11px;background:#0b1625}
+.command-form label{color:#9db1c7;font-size:10px}
+.command-form input,.command-form textarea{width:100%;min-width:0;padding:10px 12px;border:1px solid #2a405a;border-radius:8px;background:#081321;color:#e2edf7;font:11px/1.6 inherit;outline:0}
+.command-form input:focus,.command-form textarea:focus{border-color:#4a8598}
+.command-form textarea{resize:vertical;min-height:74px}
+.command-form button{justify-self:start;margin-top:3px}
+.custom-commands{display:flex;flex-direction:column;gap:8px;margin-top:13px}
+.custom-command{display:flex;align-items:center;justify-content:space-between;gap:13px;padding:13px;border:1px solid #23374e;border-radius:10px;background:#101d2e}
+.custom-command>div:first-child{min-width:0;flex:1}
+.custom-command b{display:block;color:#dbe8f5;font-size:11px}
+.custom-command small{display:block;margin-top:5px;color:#8398af;font-size:9px;line-height:1.6;overflow-wrap:anywhere}
+.custom-command>div:last-child{display:flex;gap:6px;flex-wrap:wrap}
+.custom-command button{min-height:31px;padding:0 10px;font-size:9px}
+.command-note{margin-top:13px;color:#6f849b;font-size:9px;line-height:1.7}
+#appsView .section-intro{padding-bottom:22px}
+@media(max-width:850px){
+  .network-indicator{padding:7px}
+  .network-indicator #networkLabel{display:none}
+  .app-launch-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:700px){
+  .task-tracker{width:calc(100% - 20px);margin-top:8px}
+  .app-launch-grid{width:calc(100% - 28px);grid-template-columns:1fr 1fr;margin:0 14px 20px}
+  .app-launch-card{min-height:130px;padding:13px}
+  .custom-command{align-items:flex-start;flex-direction:column}
+  .custom-command>div:last-child{width:100%}
+  .custom-command button{flex:1}
+  .plus-menu{bottom:69px;left:0}
+  .network-indicator{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .task-indicator,.mic-button.recording{animation:none}
+}
