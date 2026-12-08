@@ -109,3 +109,17 @@ test("knowledge search retrieves ranked fragments throughout local documents and
   assert.match(app, /MAX_KNOWLEDGE_TOTAL_CHARS = 1_100_000/);
   assert.match(app, /локальной базы 1,1 млн символов/);
 });
+
+test("backup exports automatic memory and local workspace data without exporting access credentials", () => {
+  const exportStart = app.indexOf("function exportChats()");
+  const exportEnd = app.indexOf("function mergeImportedChats", exportStart);
+  const exportFunction = app.slice(exportStart, exportEnd);
+  assert.match(exportFunction, /autoMemory: state\.autoMemory/);
+  assert.match(exportFunction, /knowledge: state\.knowledge/);
+  assert.match(exportFunction, /commands: state\.commands/);
+  assert.match(exportFunction, /preferences: state\.preferences/);
+  assert.doesNotMatch(exportFunction, /accessKey|JARVIS_WEB_ACCESS_KEY/);
+  assert.match(app, /async function importBackup/);
+  assert.match(html, /id="importDataFile"/);
+  assert.match(html, /id="importData"/);
+});
