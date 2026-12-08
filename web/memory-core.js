@@ -205,3 +205,59 @@ export function buildMemoryContext(query, facts, chats, activeChatId = "") {
   }
   return sections.join("\n\n").slice(0, 7_000);
 }
+
+
+export function rankKnowledgeChunks(query, documents, limit = 5) {
+  const ranked = [];
+  const maxResults = Math.max(1, Math.min(12, Number(limit) || 5));
+  const chunkSize = 1_600;
+  const overlap = 420;
+  for (const doc of (Array.isArray(documents) ? documents : [])) {
+    if (!doc || typeof doc.text !== "string") continue;
+    const source = doc.text.replace(/\r/g, "");
+    if (!source.trim()) continue;
+    const titleScore = scoreText(query, String(doc.name || ""));
+    const step = chunkSize - overlap;
+    for (let start = 0; start < source.length; start += step) {
+      let end = Math.min(source.length, start + chunkSize);
+      if (end < source.length) {
+        const boundary = source.lastIndexOf("\n", end);
+        if (boundary > start + Math.floor(chunkSize * 0.55)) end = boundary;
+      }
+      const excerpt = source.slice(start, end).trim();
+      const score = scoreText(query, excerpt) + titleScore * 2;
+      if (score > 0) {
+        ranked.push({
+          doc,
+          score,
+          start,
+          excerpt: excerpt.length > chunkSize ? excerpt.slice(0, chunkSize) : excerpt
+        });
+      }
+      if (end >= source.length) break;
+      start = Math.max(start, end - step);
+    }
+  }
+  ranked.sort((a, b) => b.score - a.score || a.start - b.start);
+  const selected = [];
+  const perDocument = new Map();
+  for (const item of ranked) {
+    const key = String(item.doc.id || item.doc.name || "");
+    const count = perDocument.get(key) || 0;
+    if (count >= 2) continue;
+    const overlaps = selected.some(existing =>
+      String(existing.doc.id || existing.doc.name || "") === key &&
+      Math.abs(existing.start - item.start) < 1_000
+    );
+    if (overlaps) continue;
+    selected.push(item);
+    perDocument.set(key, count + 1);
+    if (selected.length >= maxResults) break;
+  }
+  return selected.map(item => ({
+    name: String(item.doc.name || "Документ"),
+    score: item.score,
+    excerpt: item.excerpt,
+    start: item.start
+  }));
+}
