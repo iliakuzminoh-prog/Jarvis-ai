@@ -371,7 +371,7 @@ private class ConversationMemory(context: Context) {
         val raw = content.trim()
         if (raw.length < 20 || SENSITIVE_PATTERN.containsMatchIn(raw) ||
             EMAIL_PATTERN.containsMatchIn(raw) || PHONE_PATTERN.containsMatchIn(raw)) return emptyList()
-        return raw.replace("\\r", "")
+        return raw.replace("\r", "")
             .split(Regex("(?<=[.!?…])\\s+|\\n+"))
             .map { it.trim().replace(Regex("^[-*•]\\s*"), "") }
             .mapNotNull { sentence ->
