@@ -1,5 +1,5 @@
-#define AppName "Jarvis.pro v65"
-#define AppVersion "65.0.0"
+#define AppName "Jarvis.pro v65.1"
+#define AppVersion "65.1.0"
 #define AppPublisher "Jarvis.pro"
 #define AppExeName "Jarvis.Desktop.exe"
 
@@ -9,7 +9,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 DefaultDirName={localappdata}\Programs\Jarvis
-DefaultGroupName=Jarvis.pro v65
+DefaultGroupName=Jarvis.pro v65.1
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64

@@ -123,7 +123,8 @@ public partial class MainWindow : Window
                       throw new InvalidOperationException("Разрешены только HTTP- и HTTPS-ссылки.");
                     OpenExternalUrl(target.AbsoluteUri); message = "Ссылка открыта в браузере Windows."; ok = true; break;
                 case "get_environment":
-                    message = GetWindowsLabel() + " · " + RuntimeInformation.OSArchitecture; ok = true; break;
+                    var appVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+                    message = GetWindowsLabel() + " · " + RuntimeInformation.OSArchitecture + " · Jarvis " + appVersion; ok = true; break;
                 case "window_action":
                     var action = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("action",out var actionValue) ? actionValue.GetString() ?? "" : "";
                     message = HandleWindowAction(action); ok = true; break;

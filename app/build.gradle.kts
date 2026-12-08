@@ -11,13 +11,17 @@ android {
         applicationId = "com.pruffyfy.jarvis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 65
-        versionName = "65.0.0"
+        versionCode = 66
+        versionName = "65.1.0"
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     kotlinOptions {

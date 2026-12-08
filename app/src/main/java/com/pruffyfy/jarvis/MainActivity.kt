@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.database.Cursor
 import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
@@ -17,10 +18,12 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import java.net.HttpURLConnection
 import java.net.URI
@@ -823,6 +826,7 @@ class MainActivity : Activity() {
     private lateinit var voiceButton: Button
     private var activeChatId: String = "default"
     private var speakNextResponse: Boolean = false
+    private var updateDialogShown: Boolean = false
     private var textToSpeech: TextToSpeech? = null
 
     private val preferences by lazy {
@@ -856,7 +860,7 @@ class MainActivity : Activity() {
         preferences.edit().putString("active_chat_id", activeChatId).apply()
         textToSpeech = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
-                val languageResult = textToSpeech?.setLanguage(Locale("ru", "RU"))
+                val languageResult = textToSpeech?.setLanguage(resolveSpeechLocale())
                 if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
                     languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                     runOnUiThread { status.text = "Голосовой движок не поддерживает русский язык" }
@@ -866,6 +870,7 @@ class MainActivity : Activity() {
         val migrationStatus = migrateLegacyApiKey()
         restoreConversation()
         migrationStatus?.let { status.text = it }
+        checkForAppUpdate()
     }
 
     /**
@@ -1191,10 +1196,10 @@ class MainActivity : Activity() {
             val result = try {
                 val conversation = conversationMemory.load(activeChatId)
                 val recalledContext = conversationMemory.recallContext(prompt, activeChatId)
-                val requestConversation = if (recalledContext.isBlank()) {
-                    conversation
-                } else {
-                    listOf(ChatMessage("system", recalledContext)) + conversation
+                val requestConversation = buildList {
+                    add(ChatMessage("system", responseLanguageInstruction()))
+                    if (recalledContext.isNotBlank()) add(ChatMessage("system", recalledContext))
+                    addAll(conversation)
                 }
                 JarvisOwnBrainEngine(endpoint, apiKey).respond(requestConversation)
             } catch (error: Exception) {
@@ -1210,6 +1215,7 @@ class MainActivity : Activity() {
                             status.text = result.modelInfo?.let { "Jarvis готов · $it" }
                                 ?: "Готов • диалог сохранён"
                             if (speakNextResponse) {
+                                textToSpeech?.setLanguage(resolveSpeechLocale(result.text))
                                 textToSpeech?.speak(result.text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-answer")
                                 speakNextResponse = false
                             }
@@ -1242,6 +1248,93 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun preferredResponseLanguage(): String {
+        return preferences.getString("response_language", "auto")
+            ?.takeIf { it in setOf("auto", "ru", "en", "fr", "tr") }
+            ?: "auto"
+    }
+
+    private fun localeForLanguage(language: String): Locale = when (language) {
+        "ru" -> Locale("ru", "RU")
+        "en" -> Locale("en", "US")
+        "fr" -> Locale("fr", "FR")
+        "tr" -> Locale("tr", "TR")
+        else -> {
+            val device = Locale.getDefault()
+            if (device.language in setOf("ru", "en", "fr", "tr")) device else Locale("ru", "RU")
+        }
+    }
+
+    private fun resolveSpeechLocale(text: String? = null): Locale {
+        val selected = preferredResponseLanguage()
+        if (selected != "auto") return localeForLanguage(selected)
+        val value = text.orEmpty()
+        val inferred = when {
+            Regex("[А-Яа-яЁё]").containsMatchIn(value) -> "ru"
+            Regex("[çğıöşü]", RegexOption.IGNORE_CASE).containsMatchIn(value) ||
+                Regex("\\b(merhaba|evet|hayır|için|değil|lütfen|teşekkürler)\\b", RegexOption.IGNORE_CASE).containsMatchIn(value) -> "tr"
+            Regex("[àâçéèêëîïôùûüÿœæ]", RegexOption.IGNORE_CASE).containsMatchIn(value) ||
+                Regex("\\b(bonjour|merci|avec|pour|vous|nous)\\b", RegexOption.IGNORE_CASE).containsMatchIn(value) -> "fr"
+            value.isNotBlank() -> "en"
+            else -> "auto"
+        }
+        return localeForLanguage(inferred)
+    }
+
+    private fun responseLanguageInstruction(): String = when (preferredResponseLanguage()) {
+        "ru" -> "Отвечай на русском языке. Пиши естественно, грамотно и идиоматично."
+        "en" -> "Answer in natural, grammatically correct English. Prefer idiomatic phrasing."
+        "fr" -> "Réponds en français naturel et correct, avec des tournures idiomatiques."
+        "tr" -> "Doğal, dilbilgisi doğru ve akıcı Türkçe kullanarak cevap ver."
+        else -> "Определи язык последнего сообщения пользователя и отвечай на нём. Поддерживай русский, английский, французский и турецкий, не смешивай их без просьбы."
+    }
+
+    private fun checkForAppUpdate() {
+        Thread {
+            val update = try {
+                val versionUrl = URL(DEFAULT_JARVIS_ENDPOINT.substringBeforeLast("/") + "/version")
+                val connection = versionUrl.openConnection() as HttpURLConnection
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 5_000
+                connection.setRequestProperty("Accept", "application/json")
+                try {
+                    if (connection.responseCode !in 200..299) null
+                    else {
+                        val payload = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                        val manifest = JSONObject(payload)
+                        val androidClient = manifest.optJSONObject("clients")?.optJSONObject("android")
+                        val latestCode = androidClient?.optInt("versionCode", BuildConfig.VERSION_CODE)
+                            ?: BuildConfig.VERSION_CODE
+                        val latestName = androidClient?.optString("versionName", BuildConfig.VERSION_NAME)
+                            ?: BuildConfig.VERSION_NAME
+                        if (latestCode > BuildConfig.VERSION_CODE) latestName else null
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            if (!update.isNullOrBlank()) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || updateDialogShown) return@runOnUiThread
+                    updateDialogShown = true
+                    AlertDialog.Builder(this)
+                        .setTitle("Доступна новая версия Jarvis")
+                        .setMessage("Установлена версия " + BuildConfig.VERSION_NAME + ". Доступна версия " + update + ". APK скачивается с сайта Jarvis; установку подтвердит Android.")
+                        .setPositiveButton("Скачать APK") { _, _ ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DEFAULT_JARVIS_SITE + "/downloads/android")))
+                        }
+                        .setNegativeButton("Позже", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
     private fun showSettings() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1258,9 +1351,33 @@ class MainActivity : Activity() {
             setSingleLine(true)
             inputType = 0x00000081
         }
+        val languageLabel = TextView(this).apply {
+            text = "Язык ответов и распознавания речи"
+            textSize = 13f
+            setTextColor(Color.rgb(205, 222, 237))
+            setPadding(0, dp(12), 0, dp(5))
+        }
+        val languageCodes = listOf("auto", "ru", "en", "fr", "tr")
+        val languageOptions = listOf(
+            "Автоматически",
+            "Русский",
+            "English",
+            "Français",
+            "Türkçe"
+        )
+        val languageSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                languageOptions
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(languageCodes.indexOf(preferredResponseLanguage()).coerceAtLeast(0))
+        }
 
         form.addView(endpointInput)
         form.addView(keyInput)
+        form.addView(languageLabel)
+        form.addView(languageSpinner)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Подключение к ядру Jarvis")
@@ -1286,10 +1403,13 @@ class MainActivity : Activity() {
                     }
                     if (newKey.isNotBlank()) secureStore.put(API_KEY_NAME, newKey)
 
+                    val selectedLanguage = languageCodes[languageSpinner.selectedItemPosition.coerceIn(languageCodes.indices)]
                     preferences.edit()
                         .putString("endpoint", endpoint)
+                        .putString("response_language", selectedLanguage)
                         .remove("model")
                         .apply()
+                    textToSpeech?.setLanguage(resolveSpeechLocale())
 
                     status.text = "Настройки сохранены"
                     dialog.dismiss()
@@ -1513,8 +1633,8 @@ class MainActivity : Activity() {
     private fun startVoiceInput() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, resolveSpeechLocale().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, resolveSpeechLocale().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Говори с Jarvis")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
@@ -1677,6 +1797,7 @@ class MainActivity : Activity() {
         const val API_KEY_NAME = "jarvis.access_code.v1"
         const val LEGACY_PROVIDER_KEY_NAME = "provider.api_key.v1"
         const val DEFAULT_JARVIS_ENDPOINT = "https://jarvis-web-uc99.onrender.com/api/chat"
+        const val DEFAULT_JARVIS_SITE = "https://jarvis-web-uc99.onrender.com"
         const val REQUEST_DOCUMENT = 7101
         const val REQUEST_VOICE = 7102
         const val MAX_ATTACHMENT_BYTES = 500 * 1024
