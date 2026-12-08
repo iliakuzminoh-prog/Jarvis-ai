@@ -187,10 +187,15 @@ def train(args: argparse.Namespace) -> Path:
         n_heads=args.heads,
         n_kv_heads=args.kv_heads,
         dropout=args.dropout,
+        n_experts=getattr(args, "experts", 1),
+        experts_per_token=getattr(args, "experts_per_token", 1),
+        moe_every_n_layers=getattr(args, "moe_every_n_layers", 1),
+        router_aux_loss_coef=getattr(args, "router_aux_loss_coef", 0.01),
     )
     config.validate()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = JarvisLanguageModel(config).to(device)
+    model.gradient_checkpointing = bool(getattr(args, "activation_checkpointing", False))
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=args.learning_rate,
@@ -230,7 +235,8 @@ def train(args: argparse.Namespace) -> Path:
         checkpoint = torch.load(resume_path, map_location=device, weights_only=True)
         if checkpoint.get("format_version") != 2:
             raise ValueError("Unsupported checkpoint format")
-        if checkpoint.get("config") != config.to_dict():
+        saved_config = ModelConfig.from_dict(checkpoint.get("config", {})).to_dict()
+        if saved_config != config.to_dict():
             raise ValueError("Checkpoint architecture does not match the requested configuration")
         model.load_state_dict(checkpoint["model_state"])
         optimizer.load_state_dict(checkpoint["optimizer_state"])
@@ -389,6 +395,8 @@ def train(args: argparse.Namespace) -> Path:
         "latest_checkpoint": str(last_path),
         "best_validation_loss": best_validation,
         "parameters": model.parameter_count(),
+        "architecture": model.architecture_summary(),
+        "activation_checkpointing": model.gradient_checkpointing,
         "steps_requested": args.steps,
         "steps_completed": steps_completed,
         "best_checkpoint_step": best_checkpoint_step,
@@ -418,6 +426,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--layers", type=int, default=8)
     parser.add_argument("--heads", type=int, default=8)
     parser.add_argument("--kv-heads", type=int, default=4)
+    parser.add_argument("--experts", type=int, default=1)
+    parser.add_argument("--experts-per-token", type=int, default=1)
+    parser.add_argument("--moe-every-n-layers", type=int, default=1)
+    parser.add_argument("--router-aux-loss-coef", type=float, default=0.01)
+    parser.add_argument("--activation-checkpointing", action="store_true")
     parser.add_argument("--dropout", type=float, default=0.0)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--min-learning-rate", type=float, default=3e-5)
@@ -444,6 +457,9 @@ def main() -> None:
         "layers": args.layers,
         "heads": args.heads,
         "kv-heads": args.kv_heads,
+        "experts": args.experts,
+        "experts-per-token": args.experts_per_token,
+        "moe-every-n-layers": args.moe_every_n_layers,
         "evaluate-every": args.evaluate_every,
         "validation-batches": args.validation_batches,
         "cpu-threads": args.cpu_threads,
@@ -459,6 +475,10 @@ def main() -> None:
         raise SystemExit("learning rates must satisfy 0 <= min <= base")
     if not 0 <= args.dropout < 1:
         raise SystemExit("dropout must be in [0, 1)")
+    if args.experts_per_token > args.experts:
+        raise SystemExit("--experts-per-token cannot exceed --experts")
+    if args.router_aux_loss_coef < 0 or not math.isfinite(args.router_aux_loss_coef):
+        raise SystemExit("--router-aux-loss-coef must be finite and non-negative")
     if not math.isfinite(args.weight_decay) or args.weight_decay < 0:
         raise SystemExit("weight-decay must be finite and non-negative")
     if not math.isfinite(args.gradient_clip) or args.gradient_clip <= 0:

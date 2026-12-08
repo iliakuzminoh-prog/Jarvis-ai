@@ -153,6 +153,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "model": self.runtime.model_name,
                 "device": str(self.runtime.device),
                 "parameters": self.runtime.model.parameter_count(),
+                "architecture": self.runtime.model.architecture_summary(),
             },
         )
 
@@ -206,6 +207,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "created": int(time.time()),
                     "engine": "jarvis-transformer",
                     "model": self.runtime.model_name,
+                    "architecture": self.runtime.model.architecture_summary(),
                     "choices": [{
                         "index": 0,
                         "message": {"role": "assistant", "content": answer},

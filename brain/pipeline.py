@@ -134,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--layers", type=positive_int, default=8)
     parser.add_argument("--heads", type=positive_int, default=8)
     parser.add_argument("--kv-heads", type=positive_int, default=4)
+    parser.add_argument("--experts", type=positive_int, default=1)
+    parser.add_argument("--experts-per-token", type=positive_int, default=1)
+    parser.add_argument("--moe-every-n-layers", type=positive_int, default=1)
+    parser.add_argument("--router-aux-loss-coef", type=float, default=0.01)
+    parser.add_argument("--activation-checkpointing", action="store_true")
     parser.add_argument("--vocab-size", type=positive_int, default=8_000)
     parser.add_argument("--validation-percent", type=int, default=5)
     parser.add_argument("--evaluate-every", type=positive_int, default=100)
@@ -152,6 +157,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--d-model must be divisible by --heads")
     if args.heads % args.kv_heads:
         raise SystemExit("--heads must be divisible by --kv-heads")
+    if args.experts_per_token > args.experts:
+        raise SystemExit("--experts-per-token cannot exceed --experts")
+    if not math.isfinite(args.router_aux_loss_coef) or args.router_aux_loss_coef < 0:
+        raise SystemExit("--router-aux-loss-coef must be finite and non-negative")
     if args.sequence_length < 8:
         raise SystemExit("--sequence-length must be at least 8")
 
@@ -195,6 +204,11 @@ def main(argv: list[str] | None = None) -> int:
             "layers": args.layers,
             "heads": args.heads,
             "kv_heads": args.kv_heads,
+            "experts": args.experts,
+            "experts_per_token": args.experts_per_token,
+            "moe_every_n_layers": args.moe_every_n_layers,
+            "router_aux_loss_coef": args.router_aux_loss_coef,
+            "activation_checkpointing": args.activation_checkpointing,
             "vocab_size": args.vocab_size,
             "validation_percent": args.validation_percent,
             "seed": args.seed,
@@ -249,12 +263,18 @@ def main(argv: list[str] | None = None) -> int:
             "--layers", str(args.layers),
             "--heads", str(args.heads),
             "--kv-heads", str(args.kv_heads),
+            "--experts", str(args.experts),
+            "--experts-per-token", str(args.experts_per_token),
+            "--moe-every-n-layers", str(args.moe_every_n_layers),
+            "--router-aux-loss-coef", str(args.router_aux_loss_coef),
             "--warmup-steps", str(warmup_steps),
             "--evaluate-every", str(evaluate_every),
             "--validation-batches", str(args.validation_batches),
             "--cpu-threads", str(args.cpu_threads),
             "--seed", str(args.seed),
         ]
+        if args.activation_checkpointing:
+            train_command.append("--activation-checkpointing")
         run_stage(
             "train-from-random-initialization",
             train_command,

@@ -4,7 +4,9 @@ This folder contains Jarvis's own trainable language-model stack. At inference t
 
 ## Implemented components
 
-- Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, SwiGLU, tied embeddings and causal attention.
+- Decoder-only Transformer with RMSNorm, RoPE, grouped-query attention, tied embeddings and causal attention.
+- Optional top-k sparse Mixture-of-Experts layers with router load balancing; dense SwiGLU remains the default for old checkpoints.
+- Gradient/activation checkpointing for lower activation memory during large training runs, plus an architecture report with total and estimated active parameters.
 - SentencePiece BPE tokenizer with byte fallback and explicit chat markers.
 - JSONL corpus curation with source/license metadata, an explicit approval gate, deduplication, deterministic train/validation partitions and streaming tokenization.
 - Offline synthetic instruction generation: a teacher proposes examples, a separately selected judge checks factual support, and provenance/evidence quotes are retained.
@@ -145,3 +147,22 @@ For a local gateway process, install Python dependencies, point
 stops it when the gateway exits. For a separate private host, configure
 `JARVIS_OWN_BRAIN_URL` to the HTTPS `/v1/chat/completions` endpoint and keep
 `JARVIS_BRAIN_API_KEY` server-side.
+
+## Scaling beyond the dense baseline
+
+The model can be configured as a sparse Mixture-of-Experts Transformer. For
+example, `--experts 8 --experts-per-token 2 --moe-every-n-layers 2` builds
+eight routed FFN experts and activates two per token on every second layer.
+Router load balancing is included in the training loss. This increases total
+capacity without executing every expert for every token.
+
+Activation checkpointing can be enabled with `--activation-checkpointing`.
+It trades additional compute for lower activation memory. It does not shard
+parameters or optimizer state across GPUs. The current trainer is a single
+process/single device trainer; multi-node tensor/pipeline parallel or FSDP
+training still requires dedicated engineering and suitable accelerator hardware.
+
+Use `python -m brain.train --help` or `python -m brain.pipeline --help` to
+inspect all scale controls. Increase width, depth, context length and expert
+count only after measuring memory, token throughput, validation loss and fixed
+benchmark results. Parameter count is not an intelligence score.

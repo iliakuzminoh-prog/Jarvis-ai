@@ -25,6 +25,10 @@ class ModelConfig:
     dropout: float = 0.0
     norm_eps: float = 1e-5
     rope_theta: float = 10_000.0
+    n_experts: int = 1
+    experts_per_token: int = 1
+    moe_every_n_layers: int = 1
+    router_aux_loss_coef: float = 0.01
 
     def validate(self) -> None:
         if self.vocab_size < 16:
@@ -48,6 +52,14 @@ class ModelConfig:
             raise ValueError("norm_eps must be finite and positive")
         if not math.isfinite(self.rope_theta) or self.rope_theta <= 0:
             raise ValueError("rope_theta must be finite and positive")
+        if self.n_experts < 1:
+            raise ValueError("n_experts must be positive")
+        if not 1 <= self.experts_per_token <= self.n_experts:
+            raise ValueError("experts_per_token must be between 1 and n_experts")
+        if self.moe_every_n_layers < 1:
+            raise ValueError("moe_every_n_layers must be positive")
+        if not math.isfinite(self.router_aux_loss_coef) or self.router_aux_loss_coef < 0:
+            raise ValueError("router_aux_loss_coef must be finite and non-negative")
 
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> "ModelConfig":
@@ -199,17 +211,77 @@ class SwiGLU(nn.Module):
         return self.dropout(self.down(F.silu(gate) * value))
 
 
-class TransformerBlock(nn.Module):
+class SparseMoE(nn.Module):
+    """Top-k sparse mixture of SwiGLU experts with a load-balancing objective."""
+
     def __init__(self, config: ModelConfig) -> None:
+        super().__init__()
+        self.width = config.d_model
+        self.n_experts = config.n_experts
+        self.experts_per_token = config.experts_per_token
+        self.router = nn.Linear(config.d_model, config.n_experts, bias=False)
+        self.experts = nn.ModuleList(
+            [SwiGLU(config) for _ in range(config.n_experts)]
+        )
+
+    def forward(self, x: Tensor) -> tuple[Tensor, Tensor]:
+        original_shape = x.shape
+        flattened = x.reshape(-1, self.width)
+        router_probabilities = torch.softmax(self.router(flattened).float(), dim=-1)
+        selected_probabilities, selected_experts = torch.topk(
+            router_probabilities,
+            k=self.experts_per_token,
+            dim=-1,
+        )
+        selected_probabilities = selected_probabilities / selected_probabilities.sum(
+            dim=-1,
+            keepdim=True,
+        ).clamp_min(torch.finfo(selected_probabilities.dtype).eps)
+
+        output = torch.zeros_like(flattened)
+        for expert_index, expert in enumerate(self.experts):
+            token_indices, choice_indices = torch.where(
+                selected_experts == expert_index
+            )
+            if token_indices.numel() == 0:
+                continue
+            expert_input = flattened.index_select(0, token_indices)
+            expert_output = expert(expert_input)
+            routing_weight = selected_probabilities[
+                token_indices,
+                choice_indices,
+            ].to(dtype=expert_output.dtype).unsqueeze(-1)
+            output.index_add_(0, token_indices, expert_output * routing_weight)
+
+        assignment_density = F.one_hot(
+            selected_experts,
+            num_classes=self.n_experts,
+        ).float().mean(dim=(0, 1))
+        mean_probability = router_probabilities.mean(dim=0)
+        auxiliary_loss = self.n_experts * torch.sum(
+            assignment_density * mean_probability
+        )
+        return output.view(original_shape), auxiliary_loss
+
+
+class TransformerBlock(nn.Module):
+    def __init__(self, config: ModelConfig, *, use_moe: bool = False) -> None:
         super().__init__()
         self.attention_norm = RMSNorm(config.d_model, config.norm_eps)
         self.attention = GroupedQueryAttention(config)
         self.feed_forward_norm = RMSNorm(config.d_model, config.norm_eps)
-        self.feed_forward = SwiGLU(config)
+        self.use_moe = use_moe
+        self.feed_forward = SparseMoE(config) if use_moe else SwiGLU(config)
 
-    def forward(self, x: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
+    def forward(self, x: Tensor, cosine: Tensor, sine: Tensor) -> tuple[Tensor, Tensor]:
         x = x + self.attention(self.attention_norm(x), cosine, sine)
-        return x + self.feed_forward(self.feed_forward_norm(x))
+        feed_forward_input = self.feed_forward_norm(x)
+        if self.use_moe:
+            feed_forward_output, auxiliary_loss = self.feed_forward(feed_forward_input)
+        else:
+            feed_forward_output = self.feed_forward(feed_forward_input)
+            auxiliary_loss = x.new_zeros(())
+        return x + feed_forward_output, auxiliary_loss
 
     def forward_with_cache(
         self,
@@ -229,7 +301,12 @@ class TransformerBlock(nn.Module):
             raise RuntimeError("Attention did not return its requested key/value cache")
         attention_output, present = attention_result
         x = x + attention_output
-        x = x + self.feed_forward(self.feed_forward_norm(x))
+        feed_forward_input = self.feed_forward_norm(x)
+        if self.use_moe:
+            feed_forward_output, _ = self.feed_forward(feed_forward_input)
+        else:
+            feed_forward_output = self.feed_forward(feed_forward_input)
+        x = x + feed_forward_output
         return x, present
 
 
@@ -241,9 +318,17 @@ class JarvisLanguageModel(nn.Module):
         self.token_embedding = nn.Embedding(config.vocab_size, config.d_model)
         self.rotary = RotaryEmbedding(config.d_model // config.n_heads, config.rope_theta)
         self.embedding_dropout = nn.Dropout(config.dropout)
-        self.blocks = nn.ModuleList(
-            [TransformerBlock(config) for _ in range(config.n_layers)]
-        )
+        self.blocks = nn.ModuleList([
+            TransformerBlock(
+                config,
+                use_moe=(
+                    config.n_experts > 1
+                    and (layer_index + 1) % config.moe_every_n_layers == 0
+                ),
+            )
+            for layer_index in range(config.n_layers)
+        ])
+        self.gradient_checkpointing = False
         self.final_norm = RMSNorm(config.d_model, config.norm_eps)
         self.language_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
         self.language_head.weight = self.token_embedding.weight
@@ -269,8 +354,21 @@ class JarvisLanguageModel(nn.Module):
 
         x = self.embedding_dropout(self.token_embedding(token_ids))
         cosine, sine = self.rotary(sequence, device=x.device, dtype=x.dtype)
+        auxiliary_losses: list[Tensor] = []
         for block in self.blocks:
-            x = block(x, cosine, sine)
+            if self.gradient_checkpointing and self.training:
+                from torch.utils.checkpoint import checkpoint
+                x, auxiliary_loss = checkpoint(
+                    block,
+                    x,
+                    cosine,
+                    sine,
+                    use_reentrant=False,
+                )
+            else:
+                x, auxiliary_loss = block(x, cosine, sine)
+            if block.use_moe:
+                auxiliary_losses.append(auxiliary_loss)
         logits = self.language_head(self.final_norm(x))
 
         loss = None
@@ -280,6 +378,10 @@ class JarvisLanguageModel(nn.Module):
             loss = F.cross_entropy(
                 logits.reshape(-1, logits.size(-1)), targets.reshape(-1)
             )
+            if auxiliary_losses:
+                loss = loss + self.config.router_aux_loss_coef * torch.stack(
+                    auxiliary_losses
+                ).mean()
         return logits, loss
 
     @torch.inference_mode()
@@ -416,3 +518,35 @@ class JarvisLanguageModel(nn.Module):
 
     def parameter_count(self) -> int:
         return sum(parameter.numel() for parameter in self.parameters())
+
+    def architecture_summary(self) -> dict[str, int | float | str]:
+        total_parameters = self.parameter_count()
+        routed_parameters = sum(
+            parameter.numel()
+            for block in self.blocks
+            if block.use_moe
+            for expert in block.feed_forward.experts
+            for parameter in expert.parameters()
+        )
+        active_routed_parameters = (
+            routed_parameters * self.config.experts_per_token / self.config.n_experts
+            if routed_parameters else 0
+        )
+        active_estimate = int(
+            total_parameters - routed_parameters + active_routed_parameters
+        )
+        sparse_layers = sum(1 for block in self.blocks if block.use_moe)
+        return {
+            "architecture": "Jarvis Decoder Transformer + Sparse MoE",
+            "parameters_total": total_parameters,
+            "parameters_active_estimate": active_estimate,
+            "context_length": self.config.context_length,
+            "layers": self.config.n_layers,
+            "width": self.config.d_model,
+            "attention_heads": self.config.n_heads,
+            "kv_heads": self.config.n_kv_heads,
+            "experts": self.config.n_experts,
+            "experts_per_token": self.config.experts_per_token,
+            "sparse_layers": sparse_layers,
+            "router_aux_loss_coef": self.config.router_aux_loss_coef,
+        }

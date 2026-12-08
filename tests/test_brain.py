@@ -15,6 +15,73 @@ from brain.tokenizer import JarvisTokenizer
 from brain.train import TokenBlockDataset, learning_rate, train
 
 
+def test_sparse_moe_routes_top_k_experts_and_backpropagates() -> None:
+    torch.manual_seed(2026)
+    config = ModelConfig(
+        vocab_size=128,
+        context_length=32,
+        d_model=32,
+        n_layers=3,
+        n_heads=4,
+        n_kv_heads=2,
+        n_experts=4,
+        experts_per_token=2,
+        moe_every_n_layers=2,
+        router_aux_loss_coef=0.02,
+    )
+    model = JarvisLanguageModel(config)
+    assert [block.use_moe for block in model.blocks] == [True, False, True]
+    token_ids = torch.randint(0, config.vocab_size, (2, 12))
+    logits, loss = model(token_ids, token_ids)
+    assert logits.shape == (2, 12, config.vocab_size)
+    assert loss is not None and torch.isfinite(loss)
+    loss.backward()
+
+    first_moe = model.blocks[0].feed_forward
+    assert first_moe.router.weight.grad is not None
+    assert torch.isfinite(first_moe.router.weight.grad).all()
+    assert any(expert.gate_up.weight.grad is not None for expert in first_moe.experts)
+
+    summary = model.architecture_summary()
+    assert summary["experts"] == 4
+    assert summary["experts_per_token"] == 2
+    assert summary["sparse_layers"] == 2
+    assert summary["parameters_total"] > summary["parameters_active_estimate"]
+
+
+def test_sparse_moe_kv_cache_matches_full_forward() -> None:
+    torch.manual_seed(42)
+    config = ModelConfig(
+        vocab_size=96,
+        context_length=24,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        n_experts=4,
+        experts_per_token=2,
+        moe_every_n_layers=1,
+    )
+    model = JarvisLanguageModel(config).eval()
+    tokens = torch.randint(0, config.vocab_size, (1, 10))
+    prefill, cache = model.forward_with_cache(tokens[:, :6])
+    full_prefill, _ = model(tokens[:, :6])
+    torch.testing.assert_close(prefill, full_prefill, rtol=1e-5, atol=1e-6)
+    for position in range(6, tokens.shape[1]):
+        cached, cache = model.forward_with_cache(tokens[:, position:position + 1], cache)
+        full, _ = model(tokens[:, :position + 1])
+        torch.testing.assert_close(cached[:, -1], full[:, -1], rtol=1e-5, atol=1e-6)
+
+
+def test_moe_configuration_rejects_invalid_expert_settings() -> None:
+    with pytest.raises(ValueError, match="experts_per_token"):
+        ModelConfig(vocab_size=128, n_experts=4, experts_per_token=5).validate()
+    with pytest.raises(ValueError, match="n_experts"):
+        ModelConfig(vocab_size=128, n_experts=0).validate()
+    with pytest.raises(ValueError, match="router_aux_loss_coef"):
+        ModelConfig(vocab_size=128, router_aux_loss_coef=-0.1).validate()
+
+
 def test_model_forward_and_generate_preserves_training_mode() -> None:
     config = ModelConfig(
         vocab_size=128,

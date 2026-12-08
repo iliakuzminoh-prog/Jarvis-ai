@@ -96,6 +96,10 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
         "--layers", "1",
         "--heads", "4",
         "--kv-heads", "4",
+        "--experts", "4",
+        "--experts-per-token", "2",
+        "--moe-every-n-layers", "1",
+        "--router-aux-loss-coef", "0.01",
         "--vocab-size", "512",
         "--evaluate-every", "1",
         "--validation-batches", "1",
@@ -108,6 +112,8 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
     assert manifest["stage"] == "completed"
     assert manifest["training_from_random_initialization"] is True
     assert manifest["third_party_chat_inference"] is False
+    assert manifest["configuration"]["experts"] == 4
+    assert manifest["training"]["architecture"]["experts_per_token"] == 2
     assert Path(manifest["checkpoint"]).is_file()
     assert Path(manifest["tokenizer"]).is_file()
     predictions = output / "benchmark-predictions.jsonl"
