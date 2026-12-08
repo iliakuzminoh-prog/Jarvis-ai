@@ -42,7 +42,7 @@ function isSafeMemoryText(value) {
   if (text.length < 20 || text.length > 420) return false;
   if (SENSITIVE_PATTERNS.some(pattern => pattern.test(text))) return false;
   if (/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(text)) return false;
-  if /\b(?:\+?\d[\d ()-]{8,}\d)\b/.test(text)) return false;
+  if (/\\b(?:\\+?\\d[\\d ()-]{8,}\\d)\\b/.test(text)) return false;
   return true;
 }
 
