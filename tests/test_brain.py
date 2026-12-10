@@ -391,13 +391,16 @@ def test_bounded_server_rejects_requests_after_worker_limit() -> None:
         serve_thread.start()
         client_thread.start()
         assert request_started.wait(timeout=3), "First request did not reach its handler"
-        with http.client.HTTPConnection("127.0.0.1", port, timeout=3) as connection:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
             connection.request("GET", "/overflow")
             response = connection.getresponse()
             payload = json.loads(response.read().decode("utf-8"))
             assert response.status == 503
             assert response.headers.get("Retry-After") == "3"
             assert payload["error"]["type"] == "server_busy"
+        finally:
+            connection.close()
     finally:
         release_request.set()
         client_thread.join(timeout=5)
