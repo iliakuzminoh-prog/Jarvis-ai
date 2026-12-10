@@ -58,12 +58,12 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
         content = content.strip()
         if len(content) > _MAX_MESSAGE_CHARS:
             raise ValueError(
-                f"One message cannot exceed {_MAX_MESSAGE_CHARS} characters"
+                f"One message cannot exceed {_MAX_MESSAGE_CHARS:,} characters"
             )
         total_characters += len(content)
         if total_characters > _MAX_TOTAL_MESSAGE_CHARS:
             raise ValueError(
-                f"Combined messages cannot exceed {_MAX_TOTAL_MESSAGE_CHARS} characters"
+                f"Combined messages cannot exceed {_MAX_TOTAL_MESSAGE_CHARS:,} characters"
             )
         content = escape_reserved_markers(content)
         if not content:

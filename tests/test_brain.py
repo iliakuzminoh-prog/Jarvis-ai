@@ -355,7 +355,7 @@ def test_runtime_rejects_parallel_generation_without_waiting() -> None:
 def test_bounded_server_rejects_requests_after_worker_limit() -> None:
     request_started = threading.Event()
     release_request = threading.Event()
-    first_response: dict[str, int] = {}
+    first_response: dict[str, object] = {}
 
     class BlockingHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -377,11 +377,14 @@ def test_bounded_server_rejects_requests_after_worker_limit() -> None:
     port = server.server_address[1]
 
     def first_request() -> None:
-        with http.client.HTTPConnection("127.0.0.1", port, timeout=5) as connection:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
             connection.request("GET", "/hold")
             response = connection.getresponse()
             first_response["status"] = response.status
             first_response["body"] = response.read().decode("utf-8")
+        finally:
+            connection.close()
 
     client_thread = threading.Thread(target=first_request, daemon=True)
     try:
