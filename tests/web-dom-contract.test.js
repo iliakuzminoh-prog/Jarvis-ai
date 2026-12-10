@@ -9,6 +9,7 @@ const android = await readFile(new URL("../app/src/main/java/com/pruffyfy/jarvis
 const desktop = await readFile(new URL("../desktop/MainWindow.xaml.cs", import.meta.url), "utf8");
 const gateway = await readFile(new URL("../server.js", import.meta.url), "utf8");
 const styles = await readFile(new URL("../web/styles.css", import.meta.url), "utf8");
+const serverTests = await readFile(new URL("../server.test.js", import.meta.url), "utf8");
 
 test("every JavaScript element lookup exists in the website HTML", () => {
   const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(match => match[1]));
@@ -176,6 +177,13 @@ test("web client exposes RU/EN/FR/TR language settings and multilingual speech l
   assert.ok(app.includes('recognition.lang = speechLocaleForText("")'));
   assert.ok(app.includes("utterance.lang = selectedVoice?.lang || desiredLocale"));
   assert.ok(worker.includes('const CACHE_NAME = "jarvis-shell-v14"'));
+});
+
+test("server version regression test stays aligned with all v65.2 client versions", () => {
+  assert.match(serverTests, /assert\.equal\(data\.version, "65\.2\.0"\)/);
+  assert.match(serverTests, /assert\.equal\(data\.clients\.windows\.version, "65\.2\.0"\)/);
+  assert.match(serverTests, /assert\.equal\(data\.clients\.android\.versionName, "65\.2\.0"\)/);
+  assert.match(serverTests, /assert\.equal\(data\.clients\.android\.versionCode, 67\)/);
 });
 
 test("rotating network hub exposes real modules and safe Windows app actions", () => {
