@@ -29,7 +29,6 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     activeChatId: null,
     pendingFiles: [],
     busy: false,
-    installPrompt: null,
     features: {},
     health: null,
     voiceRecognition: null,
@@ -925,6 +924,16 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
       renderLabStatus(data);
       const modelReady = Boolean(data.configured);
       const siteReady = response.ok && data.site === "online";
+      if ($("networkMenuStatus")) {
+        $("networkMenuStatus").textContent = !siteReady
+          ? "Сайт пока не подтвердил доступность."
+          : modelReady
+            ? "Сайт доступен · собственное ядро подтверждено сервером."
+            : "Сайт доступен · обученный checkpoint собственного ядра не подключён.";
+      }
+      if ($("networkMenuCoreState")) {
+        $("networkMenuCoreState").textContent = modelReady ? "Ядро: отвечает" : "Ядро: веса не подключены";
+      }
       if ($("statusDot")) $("statusDot").classList.toggle("ready", modelReady);
       if (label) label.textContent = modelReady ? "ИИ-сервер подключён" : "Jarvis онлайн · модель не подключена";
       const architecture = data.architecture || {};
@@ -960,10 +969,12 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         ? "MoE · " + architecture.experts + " экспертов, top-" + architecture.experts_per_token
         : "Плотный Transformer";
       renderFeatureState("brainFeature", modelReady, modelReady ? expertLabel : "Собственный checkpoint не загружен");
-      updateNetworkStatus(navigator.onLine && siteReady);
+      updateNetworkStatus(navigator.onLine && siteReady, modelReady);
       return data;
     } catch (error) {
-      updateNetworkStatus(false);
+      updateNetworkStatus(false, false);
+      if ($("networkMenuStatus")) $("networkMenuStatus").textContent = "Сервер Jarvis не ответил на проверку.";
+      if ($("networkMenuCoreState")) $("networkMenuCoreState").textContent = "Ядро: состояние неизвестно";
       if (label) label.textContent = "Нет соединения с сервером";
       if (sub) sub.textContent = "Проверь интернет-подключение";
       if ($("modelState")) $("modelState").textContent = "Сервер недоступен";
@@ -971,14 +982,21 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     }
   }
 
-  function updateNetworkStatus(online) {
+  function updateNetworkStatus(online, modelReady = Boolean(state.health?.configured)) {
     const indicator = $("networkIndicator");
     const label = $("networkLabel");
     if (!indicator) return;
     indicator.classList.toggle("offline", !online);
     indicator.classList.toggle("online", Boolean(online));
+    indicator.classList.toggle("core-ready", Boolean(online && modelReady));
+    indicator.classList.toggle("core-missing", Boolean(online && !modelReady));
     if (label) label.textContent = online ? "Сеть активна" : "Нет сети";
-    indicator.setAttribute("aria-label", online ? "Соединение с сервером доступно" : "Нет соединения с сервером");
+    indicator.setAttribute(
+      "aria-label",
+      !online ? "Нет соединения с сервером" :
+        modelReady ? "Сайт и собственное ядро Jarvis доступны" :
+          "Сайт доступен, но обученные веса собственного ядра не подключены"
+    );
   }
 
   function applyPreferences() {
@@ -1510,6 +1528,7 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
 
   function renderCommands() {
     const host = $("customCommands");
+    renderOrbitCommands();
     if (!host) return;
     host.replaceChildren();
     if (!state.commands.length) {
@@ -1992,25 +2011,95 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
     }
   }
 
-  function setUpInstallPrompt() {
-    window.addEventListener("beforeinstallprompt", event => {
-      event.preventDefault();
-      state.installPrompt = event;
-      $("downloadPwa")?.classList.add("install-ready");
-    });
 
-    window.addEventListener("appinstalled", () => {
-      state.installPrompt = null;
-      const button = $("downloadPwa");
-      if (button) {
-        button.textContent = "✓ Веб-версия установлена";
-        button.disabled = true;
+  function setNetworkMenu(open) {
+    const menu = $("networkMenu");
+    const trigger = $("networkIndicator");
+    if (!menu || !trigger) return;
+    menu.hidden = !open;
+    trigger.setAttribute("aria-expanded", open ? "true" : "false");
+    trigger.classList.toggle("expanded", open);
+    if (open) renderOrbitCommands();
+  }
+
+  function renderOrbitCommands() {
+    const host = $("orbitCommands");
+    if (!host) return;
+    host.replaceChildren();
+    const commands = state.commands.slice(0, 4);
+    host.hidden = commands.length === 0;
+    if (!commands.length) return;
+    const heading = document.createElement("div");
+    heading.className = "network-menu-custom-heading";
+    heading.textContent = "ТВОИ БЫСТРЫЕ КОМАНДЫ";
+    host.append(heading);
+    const list = document.createElement("div");
+    list.className = "network-command-list";
+    commands.forEach(command => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "network-command";
+      const title = document.createElement("b");
+      title.textContent = command.name;
+      const detail = document.createElement("small");
+      detail.textContent = command.prompt;
+      button.append(title, detail);
+      button.addEventListener("click", () => {
+        setNetworkMenu(false);
+        showView("chat");
+        sendMessage(command.prompt);
+      });
+      list.append(button);
+    });
+    host.append(list);
+  }
+
+  async function handleNetworkMenuAction(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const viewButton = target.closest("[data-orbit-view]");
+    if (viewButton) {
+      const view = viewButton.dataset.orbitView;
+      setNetworkMenu(false);
+      if (view === "chat") createChat();
+      else showView(view);
+      return;
+    }
+    const desktopButton = target.closest("[data-orbit-desktop]");
+    if (desktopButton) {
+      setNetworkMenu(false);
+      const desktop = window.jarvisDesktop;
+      if (!desktop || typeof desktop.request !== "function") {
+        toast("Запуск приложений Windows доступен только в настольной версии Jarvis.");
+        return;
       }
-      toast("Jarvis установлен как веб-приложение. Нативные EXE и APK находятся в разделе загрузок.");
-    });
+      try {
+        const result = await desktop.request("open_app", { app: desktopButton.dataset.orbitDesktop });
+        if (!result?.ok) throw new Error(result?.error || "Windows не подтвердил запуск.");
+        toast(result.message || "Приложение Windows запущено.");
+      } catch (error) {
+        toast("Не удалось открыть приложение: " + (error.message || "ошибка Windows"));
+      }
+      return;
+    }
+    if (target.closest("#networkMenuRefresh")) {
+      const button = $("networkMenuRefresh");
+      if (button) button.disabled = true;
+      try {
+        const data = await checkHealth();
+        if (data) toast(data.configured
+          ? "Сайт и собственное ядро Jarvis отвечают."
+          : "Сайт отвечает. Обученные веса собственного ядра пока не подключены.");
+        else toast("Не удалось получить состояние сервера Jarvis.");
+      } finally {
+        if (button) button.disabled = false;
+      }
+    }
+  }
 
-    // The global install button must lead to native installers, not silently
-    // install a browser shortcut that looks like a desktop application.
+  function setUpInstallPrompt() {
+    // Native EXE / APK downloads are offered only by the public website.
+    // The installed Windows client hides this entry point in bridgeDesktop().
     $("installButton")?.addEventListener("click", () => {
       showView("apps");
       const targetId = /Android/i.test(navigator.userAgent)
@@ -2018,31 +2107,23 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
         : "downloadWindowsSetup";
       requestAnimationFrame(() => $(targetId)?.focus());
     });
-
-    // PWA installation is optional and is deliberately separated from EXE/APK.
-    $("downloadPwa")?.addEventListener("click", async () => {
-      if (!state.installPrompt) {
-        toast(installInstructions() + " Это веб-ярлык, а не установщик EXE или APK.");
-        return;
-      }
-      try {
-        await state.installPrompt.prompt();
-        const choice = await state.installPrompt.userChoice;
-        if (choice?.outcome === "accepted") {
-          toast("Установка веб-версии Jarvis запущена.");
-        }
-      } catch (error) {
-        toast("Не удалось установить веб-версию: " + (error.message || "ошибка браузера"));
-      } finally {
-        state.installPrompt = null;
-      }
-    });
   }
   function bindEvents() {
     $("newChat")?.addEventListener("click", () => createChat());
     $("refreshChats")?.addEventListener("click", renderChatList);
     $("openSettings")?.addEventListener("click", () => showView("settings"));
     $("settingsShortcut")?.addEventListener("click", () => showView("settings"));
+    $("networkIndicator")?.addEventListener("click", event => {
+      event.stopPropagation();
+      setNetworkMenu(Boolean($("networkMenu")?.hidden));
+    });
+    $("networkMenu")?.addEventListener("click", handleNetworkMenuAction);
+    document.addEventListener("click", event => {
+      if (!event.target.closest(".network-launcher")) setNetworkMenu(false);
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape") setNetworkMenu(false);
+    });
     $("openSidebar")?.addEventListener("click", () => $("sidebar")?.classList.toggle("open"));
     $("closeSidebar")?.addEventListener("click", () => $("sidebar")?.classList.remove("open"));
     document.querySelectorAll("[data-panel]").forEach(button => {
@@ -2206,6 +2287,10 @@ import { extractMemoryCandidates, mergeMemoryFacts, findRelatedChats, buildMemor
 
   function bridgeDesktop() {
     const desktop = window.jarvisDesktop;
+    if (desktop && typeof desktop.request === "function") {
+      if ($("downloadCenter")) $("downloadCenter").hidden = true;
+      if ($("installButton")) $("installButton").hidden = true;
+    }
     document.querySelectorAll("[data-desktop-app]").forEach(button => {
       button.addEventListener("click", async () => {
         if (!desktop || typeof desktop.request !== "function") {

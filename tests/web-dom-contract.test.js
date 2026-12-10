@@ -5,6 +5,10 @@ import { readFile } from "node:fs/promises";
 const html = await readFile(new URL("../web/index.html", import.meta.url), "utf8");
 const app = await readFile(new URL("../web/app.js", import.meta.url), "utf8");
 const worker = await readFile(new URL("../web/service-worker.js", import.meta.url), "utf8");
+const android = await readFile(new URL("../app/src/main/java/com/pruffyfy/jarvis/MainActivity.kt", import.meta.url), "utf8");
+const desktop = await readFile(new URL("../desktop/MainWindow.xaml.cs", import.meta.url), "utf8");
+const gateway = await readFile(new URL("../server.js", import.meta.url), "utf8");
+const styles = await readFile(new URL("../web/styles.css", import.meta.url), "utf8");
 
 test("every JavaScript element lookup exists in the website HTML", () => {
   const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(match => match[1]));
@@ -28,7 +32,7 @@ test("the browser client exposes real API modules instead of fake fallback repli
 });
 
 test("service worker cache is versioned beyond the original shell", () => {
-  assert.match(worker, /jarvis-shell-v13/);
+  assert.match(worker, /jarvis-shell-v14/);
 });
 
 test("Jarvis.pro v65 model laboratory has working controls and its matching view", () => {
@@ -49,10 +53,13 @@ test("model lab displays only live architecture values and stores local summarie
   assert.match(app, /saveLabHistory/);
   assert.match(html, /Количество параметров само по себе не измеряет интеллект/);
 });
-test("download center exposes independent Windows installer, portable, Android and PWA clients", () => {
-  for (const id of ["downloadWindowsSetup", "downloadWindowsPortable", "downloadAndroid", "downloadPwa"]) {
+test("download center exposes native Windows and Android packages without an in-app web installer", () => {
+  for (const id of ["downloadWindowsSetup", "downloadWindowsPortable", "downloadAndroid"]) {
     assert.match(html, new RegExp('id="' + id + '"'));
   }
+  assert.doesNotMatch(html, /id="downloadPwa"/);
+  assert.match(html, /id="downloadCenter"/);
+  assert.match(app, /downloadCenter.*hidden = true/);
 });
 test("browser voice settings use locally available voices and a configurable speech rate", () => {
   assert.match(html, /id="voiceChoice"/);
@@ -155,7 +162,7 @@ test("downloads page separates Windows and Android and exposes same-origin downl
     assert.ok(match, "Missing " + id);
     assert.equal(match[1], expectedPath);
   }
-  assert.match(worker, /jarvis-shell-v13/);
+  assert.match(worker, /jarvis-shell-v14/);
   assert.ok(worker.includes('"/app.js"'));
 });
 
@@ -168,7 +175,35 @@ test("web client exposes RU/EN/FR/TR language settings and multilingual speech l
   assert.ok(app.includes("responseLanguageInstruction()"));
   assert.ok(app.includes('recognition.lang = speechLocaleForText("")'));
   assert.ok(app.includes("utterance.lang = selectedVoice?.lang || desiredLocale"));
-  assert.ok(worker.includes('const CACHE_NAME = "jarvis-shell-v13"'));
+  assert.ok(worker.includes('const CACHE_NAME = "jarvis-shell-v14"'));
+});
+
+test("rotating network hub exposes real modules and safe Windows app actions", () => {
+  for (const id of ["networkIndicator", "networkMenu", "networkMenuStatus", "networkMenuCoreState", "orbitCommands"]) {
+    assert.match(html, new RegExp('id="' + id + '"'));
+  }
+  assert.match(html, /data-orbit-view="model"/);
+  assert.match(html, /data-orbit-desktop="calculator"/);
+  assert.match(styles, /jarvisGlobeSpin/);
+  assert.match(app, /function handleNetworkMenuAction/);
+  assert.match(app, /function renderOrbitCommands/);
+  assert.match(app, /aria-expanded/);
+});
+
+test("website, Windows and Android clients share one Jarvis gateway and a unified instruction layer", () => {
+  assert.match(app, /api\("\/api\/chat"/);
+  assert.match(android, /DEFAULT_JARVIS_ENDPOINT = "https:\/\/jarvis-web-uc99\.onrender\.com\/api\/chat"/);
+  assert.match(desktop, /HomeUrl = "https:\/\/jarvis-web-uc99\.onrender\.com\//);
+  assert.match(gateway, /sharedCoreInstruction/);
+  assert.match(gateway, /messages: unifiedMessages/);
+  assert.match(gateway, /Собственный checkpoint Jarvis не подключён/);
+});
+
+test("Android has a rotating module hub and reports actual own-model health", () => {
+  assert.match(android, /startNetworkOrbRotation/);
+  assert.match(android, /showNetworkHub/);
+  assert.match(android, /checkBrainHealth/);
+  assert.match(android, /обученные веса собственного ядра не подключены/);
 });
 
 test("Windows WebView update check uses native executable version and public server manifest", () => {

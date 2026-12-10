@@ -18,6 +18,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -824,6 +825,7 @@ class MainActivity : Activity() {
     private lateinit var memoryButton: Button
     private lateinit var attachButton: Button
     private lateinit var voiceButton: Button
+    private lateinit var networkButton: TextView
     private var activeChatId: String = "default"
     private var speakNextResponse: Boolean = false
     private var updateDialogShown: Boolean = false
@@ -871,6 +873,83 @@ class MainActivity : Activity() {
         restoreConversation()
         migrationStatus?.let { status.text = it }
         checkForAppUpdate()
+        checkBrainHealth()
+    }
+
+    private fun startNetworkOrbRotation() {
+        if (!::networkButton.isInitialized || isFinishing || isDestroyed) return
+        networkButton.animate().cancel()
+        networkButton.animate()
+            .rotationBy(360f)
+            .setDuration(14_000L)
+            .setInterpolator(LinearInterpolator())
+            .withEndAction {
+                if (!isFinishing && !isDestroyed) startNetworkOrbRotation()
+            }
+            .start()
+    }
+
+    private fun showNetworkHub() {
+        val actions = arrayOf(
+            "Новый диалог",
+            "История диалогов",
+            "Автоматическая память",
+            "Проверить сеть и собственное ядро",
+            "Настройки подключения",
+            "Голосовой ввод"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Центр Jarvis")
+            .setItems(actions) { _, selected ->
+                when (selected) {
+                    0 -> confirmNewChat()
+                    1 -> showChatHistory()
+                    2 -> showMemory()
+                    3 -> checkBrainHealth()
+                    4 -> showSettings()
+                    5 -> startVoiceInput()
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun checkBrainHealth() {
+        status.text = "Проверяю соединение с ядром Jarvis…"
+        executor.execute {
+            var result = "Не удалось связаться с сервером Jarvis."
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("$DEFAULT_JARVIS_SITE/api/health").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5_000
+                    readTimeout = 8_000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    val health = JSONObject(body)
+                    val siteReady = health.optString("site") == "online"
+                    val modelReady = health.optBoolean("configured", false)
+                    result = when {
+                        !siteReady -> "Сервер Jarvis доступен не полностью."
+                        modelReady -> "Сеть активна · собственное ядро Jarvis отвечает."
+                        else -> "Сайт доступен · обученные веса собственного ядра не подключены."
+                    }
+                } else {
+                    result = "Сервер Jarvis вернул HTTP $code."
+                }
+            } catch (error: Exception) {
+                result = "Проверка ядра не удалась: " + (error.message ?: "ошибка соединения")
+            } finally {
+                connection?.disconnect()
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) status.text = result
+            }
+        }
     }
 
     /**
@@ -967,6 +1046,28 @@ class MainActivity : Activity() {
         })
         header.addView(brandCopy, LinearLayout.LayoutParams(0, dp(46), 1f))
 
+        networkButton = TextView(this).apply {
+            text = "◎"
+            textSize = 23f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            contentDescription = "Открыть центр приложений и модулей Jarvis"
+            setTextColor(Color.rgb(203, 250, 255))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(42, 114, 139), Color.rgb(19, 42, 72))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), Color.rgb(113, 220, 232))
+            }
+            elevation = dp(5).toFloat()
+            setOnClickListener { showNetworkHub() }
+        }
+        header.addView(networkButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            rightMargin = dp(6)
+        })
+        networkButton.post { startNetworkOrbRotation() }
+
         newChatButton = Button(this).apply {
             text = "＋"
             minWidth = 0
@@ -1009,6 +1110,7 @@ class MainActivity : Activity() {
         root.addView(status, LinearLayout.LayoutParams(-1, dp(38)).apply {
             bottomMargin = dp(8)
         })
+        status.setOnClickListener { checkBrainHealth() }
 
         memoryButton = Button(this).apply {
             text = "✧    АВТОМАТИЧЕСКАЯ ПАМЯТЬ"
@@ -1787,6 +1889,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::networkButton.isInitialized) networkButton.animate().cancel()
         executor.shutdownNow()
         textToSpeech?.stop()
         textToSpeech?.shutdown()

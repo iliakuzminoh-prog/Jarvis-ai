@@ -76,8 +76,28 @@
           <div class="breadcrumb"><span>JARVIS</span><i>/</i><b id="pageTitle">Ассистент</b></div>
         </div>
         <div class="topbar-right">
-          <div class="network-indicator" id="networkIndicator" aria-label="Проверка соединения">
-            <span class="network-pulse"></span><span id="networkLabel">Проверка сети</span>
+          <div class="network-launcher">
+            <button class="network-indicator" id="networkIndicator" type="button" aria-label="Открыть центр Jarvis" aria-haspopup="true" aria-expanded="false" aria-controls="networkMenu">
+              <span class="network-globe" aria-hidden="true"><span class="network-globe-meridian"></span><span class="network-globe-latitude"></span><span class="network-globe-core"></span></span>
+              <span class="network-indicator-copy"><b id="networkLabel">Проверка сети</b><small>ЦЕНТР JARVIS</small></span><span class="network-chevron" aria-hidden="true">⌄</span>
+            </button>
+            <div class="network-menu" id="networkMenu" hidden aria-label="Центр Jarvis">
+              <div class="network-menu-heading"><span class="section-eyebrow">JARVIS SYSTEM HUB</span><b>Центр приложений и модулей</b><small id="networkMenuStatus" role="status" aria-live="polite">Проверяю состояние сайта и собственного ядра…</small></div>
+              <div class="network-module-grid">
+                <button type="button" data-orbit-view="chat"><span>◉</span><b>Ассистент</b><small>Новый разговор</small></button>
+                <button type="button" data-orbit-view="model"><span>⌘</span><b>Мозг Jarvis</b><small>Модель и тесты</small></button>
+                <button type="button" data-orbit-view="knowledge"><span>▤</span><b>База знаний</b><small>Документы и поиск</small></button>
+                <button type="button" data-orbit-view="memory"><span>✧</span><b>Память</b><small>История и контекст</small></button>
+                <button type="button" data-orbit-view="tools"><span>⌁</span><b>Инструменты</b><small>Подключённые модули</small></button>
+                <button type="button" data-orbit-view="apps"><span>▦</span><b>Приложения</b><small>Загрузки и команды</small></button>
+                <button type="button" data-orbit-desktop="notepad"><span>▤</span><b>Блокнот</b><small>Приложение Windows</small></button>
+                <button type="button" data-orbit-desktop="calculator"><span>⌗</span><b>Калькулятор</b><small>Приложение Windows</small></button>
+                <button type="button" data-orbit-desktop="explorer"><span>▣</span><b>Проводник</b><small>Файлы Windows</small></button>
+                <button type="button" data-orbit-desktop="paint"><span>✎</span><b>Paint</b><small>Рисование Windows</small></button>
+              </div>
+              <div class="network-menu-custom" id="orbitCommands" hidden></div>
+              <div class="network-menu-footer"><span id="networkMenuCoreState">Собственное ядро: проверка</span><button type="button" id="networkMenuRefresh">↻ Проверить связь</button></div>
+            </div>
           </div>
           <div class="model-indicator"><span class="model-indicator-dot"></span><span id="modelState">Модель не подключена</span></div>
           <button class="install-button" id="installButton"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span>Скачать приложение</span></button>
@@ -304,6 +324,7 @@
       </section>
 
       <section class="view" id="appsView">
+        <div class="download-center" id="downloadCenter">
         <div class="section-intro download-intro">
           <div class="section-eyebrow">ДВЕ ВЕРСИИ JARVIS</div>
           <h2>Скачать Jarvis</h2>
@@ -343,13 +364,10 @@
           </article>
         </div>
 
-        <div class="download-web-option">
-          <div><b>Нужна только веб-версия?</b><p>PWA создаёт ярлык сайта в браузере. Это не приложение Windows и не Android APK.</p></div>
-          <button class="download-link download-action" id="downloadPwa" type="button">Добавить веб-ярлык <span>＋</span></button>
-        </div>
         <a class="download-checksums" id="downloadChecksums" href="/downloads/checksums">Контрольные суммы файлов (SHA-256)</a>
 
         <div class="download-release-note"><b>Важно о версиях.</b> Windows и Android устанавливаются отдельно. Эти клиентские файлы пока не содержат обученные веса Jarvis Brain; подключение модели выполняется отдельно на сервере.</div>
+        </div>
 
         <div class="section-intro apps-shortcuts-intro"><div class="section-eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h2>Приложения Windows</h2><p>Быстрые действия Jarvis и безопасные ярлыки Windows. Эти действия работают в установленной настольной версии.</p></div>
         <div class="app-launch-grid">
