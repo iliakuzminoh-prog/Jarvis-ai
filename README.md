@@ -1,4 +1,4 @@
-# Jarvis.pro v65.1
+# Jarvis.pro v65.2
 
 Jarvis is being developed as a mobile Android AI assistant with an independently trainable language-model stack.
 
@@ -32,7 +32,7 @@ Russian output and code-format generation, and a local test-history view. It
 does not imply random weights are a trained model. Windows installer, Windows
 portable ZIP and Android APK are published as separate public GitHub Release assets.
 
-The product label "Jarvis.pro v65.1" identifies the current client development target.
+The product label "Jarvis.pro v65.2" identifies the current client development target.
 It is not a claim that a trained v65 checkpoint exists or outperforms another
 model. That claim requires real training and independent benchmark results.
 
@@ -43,7 +43,10 @@ model. That claim requires real training and independent benchmark results.
 - Conversation recall: search by message content across saved browser chats and include selected excerpts from relevant earlier chats in a new model request.
 - Android memory: AES/GCM-encrypted local chat history and separate encrypted automatic facts, with search across previous conversations and controls to remove facts.
 - Knowledge base: local text-file import and ranked chunk retrieval from anywhere in a document, rather than always sending the beginning of a file.
-- Clients: Android APK build, self-contained Windows desktop wrapper and separate portable Windows package; package metadata is aligned to 65.0.0.
+- Clients: Android APK build, self-contained Windows desktop wrapper and separate portable Windows package; package metadata is aligned to 65.2.0.
+- Shared network hub: a rotating globe opens the module center, site/model health and user quick commands. Native Windows and Android clients expose the hub without showing website installation controls.
+- Android chat: messages use separate sender labels, gradient bubbles and a subtle entry animation; text renders with correct line breaks.
+- Shared server baseline: web, Windows and Android chat requests reach one gateway that prepends the same instruction contract. This is a shared behavior layer, not a trained model upgrade.
 
 ## Scope and limitations that remain
 
@@ -55,10 +58,10 @@ model. That claim requires real training and independent benchmark results.
 
 Public web client: https://jarvis-web-uc99.onrender.com/
 
-The product version 65.1.0 labels the client release. It does not imply a trained model of the same version or benchmark superiority.
+The product version 65.2.0 labels the client release. It does not imply a trained model of the same version or benchmark superiority.
 
 
-## v65.1 client update and language settings
+## v65.2 client update and language settings
 
 - A public `/api/version` manifest reports separate Windows and Android client versions and download routes. Android checks the manifest at startup and asks before opening the APK download; it never installs silently.
 - The Windows WebView bridge reports the installed executable version. The shared web client compares it with the server manifest and points to the Windows installer when a newer build is available.

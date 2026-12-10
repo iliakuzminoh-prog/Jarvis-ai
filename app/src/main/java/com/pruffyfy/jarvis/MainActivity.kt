@@ -1038,7 +1038,7 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(235, 246, 255))
         })
         brandCopy.addView(TextView(this).apply {
-            text = "PERSONAL AI  ·  V65"
+            text = "PERSONAL AI  ·  V65.2"
             textSize = 8f
             letterSpacing = 0.12f
             setTextColor(Color.rgb(112, 151, 177))
@@ -1825,30 +1825,70 @@ class MainActivity : Activity() {
 
     private fun addMessage(role: String, text: String) {
         val isUser = role == "user"
+        val messageColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            setPadding(0, dp(1), 0, dp(1))
+        }
+
+        val sender = TextView(this).apply {
+            this.text = if (isUser) "ВЫ" else "✦  JARVIS.PRO  ·  V65.2"
+            textSize = 9f
+            letterSpacing = 0.10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (isUser) Color.rgb(132, 170, 219) else Color.rgb(129, 218, 225))
+            setPadding(dp(5), 0, dp(5), dp(5))
+            gravity = if (isUser) Gravity.END else Gravity.START
+        }
+        messageColumn.addView(sender, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
         val bubble = TextView(this).apply {
-            this.text = (if (isUser) "ВЫ" else "JARVIS.PRO  ·  V65") + "\\n" + text
-            textSize = 13f
-            setTextColor(if (isUser) Color.rgb(232, 241, 255) else Color.rgb(218, 233, 246))
-            setPadding(dp(15), dp(12), dp(15), dp(12))
-            background = panel(
-                if (isUser) Color.rgb(24, 51, 91) else Color.rgb(16, 31, 49),
-                if (isUser) Color.rgb(56, 90, 139) else Color.rgb(39, 68, 91),
-                16
-            )
-            setLineSpacing(dp(2).toFloat(), 1.03f)
+            this.text = text
+            textSize = 13.5f
+            setTextColor(if (isUser) Color.rgb(237, 245, 255) else Color.rgb(222, 237, 249))
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (isUser) intArrayOf(Color.rgb(29, 61, 105), Color.rgb(20, 42, 75))
+                else intArrayOf(Color.rgb(18, 38, 57), Color.rgb(12, 27, 43))
+            ).apply {
+                cornerRadius = dp(17).toFloat()
+                setStroke(
+                    dp(1),
+                    if (isUser) Color.rgb(65, 103, 153) else Color.rgb(46, 83, 106)
+                )
+            }
+            setLineSpacing(dp(3).toFloat(), 1.04f)
             setTextIsSelectable(true)
             gravity = Gravity.START
         }
+        val screenWidth = resources.displayMetrics.widthPixels
+        val horizontalPadding = dp(44)
+        val bubbleWidth = if (isUser) {
+            (screenWidth * 0.84f).toInt().coerceAtMost(screenWidth - horizontalPadding)
+        } else {
+            LinearLayout.LayoutParams.MATCH_PARENT
+        }
+        messageColumn.addView(bubble, LinearLayout.LayoutParams(
+            bubbleWidth,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
 
         val params = LinearLayout.LayoutParams(
-            if (isUser) (resources.displayMetrics.widthPixels * 0.82f).toInt()
-            else LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = dp(9)
-            gravity = if (isUser) Gravity.END else Gravity.START
+            bottomMargin = dp(11)
+            leftMargin = dp(2)
+            rightMargin = dp(2)
         }
-        messages.addView(bubble, params)
+        messages.addView(messageColumn, params)
+        messageColumn.alpha = 0f
+        messageColumn.translationY = dp(4).toFloat()
+        messageColumn.animate().alpha(1f).translationY(0f).setDuration(180L).start()
         scrollToBottom()
     }
 

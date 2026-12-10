@@ -1,5 +1,5 @@
 #define AppName "Jarvis.pro v65.1"
-#define AppVersion "65.1.0"
+#define AppVersion "65.2.0"
 #define AppPublisher "Jarvis.pro"
 #define AppExeName "Jarvis.Desktop.exe"
 

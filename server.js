@@ -667,11 +667,11 @@ export function createJarvisServer(env = process.env) {
       const flags = featureFlags(env, brain);
       return json(res, 200, {
         product: "Jarvis.pro",
-        version: "65.1.0",
+        version: "65.2.0",
         channel: "preview",
         clients: {
-          windows: { version: "65.1.0", setup: "/downloads/windows/setup", portable: "/downloads/windows/portable" },
-          android: { versionName: "65.1.0", versionCode: 66, apk: "/downloads/android" }
+          windows: { version: "65.2.0", setup: "/downloads/windows/setup", portable: "/downloads/windows/portable" },
+          android: { versionName: "65.2.0", versionCode: 67, apk: "/downloads/android" }
         },
         downloads: {
           windowsSetup: "/downloads/windows/setup",

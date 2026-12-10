@@ -168,15 +168,17 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: jarvis-v65-preview
           target_commitish: ${{ github.sha }}
-          name: Jarvis.pro v65.1 · multilingual client preview
+          name: Jarvis.pro v65.2 · unified globe hub and client refresh
           body: |
-            Предварительные клиентские сборки Jarvis.pro v65.1 с настройками RU/EN/FR/TR и проверкой обновлений Android.
+            Предварительные клиентские сборки Jarvis.pro v65.2 с единым центром Jarvis, вращающимся сетевым глобусом и обновлённым интерфейсом Android/Windows.
 
             - Windows Setup: установщик EXE x64 с проверкой Microsoft WebView2 Runtime.
             - Windows Portable: ZIP x64; на компьютере уже должен быть WebView2 Runtime.
             - Android: тестовый debug APK, не магазинная сборка.
+            - Общий сетевой центр и серверный базовый системный слой одинаковы для веб-клиента, Windows WebView и Android.
+            - Android: обновлённые сообщения, плавное появление пузырей, вращающийся центр модулей и проверка фактического состояния ядра.
 
-            Важно: установочные файлы содержат клиенты приложения. Они **не содержат обученные веса Jarvis Brain** и сами по себе не подключают отсутствующий checkpoint.
+            Важно: установочные файлы содержат клиенты приложения. Они **не содержат обученные веса Jarvis Brain** и сами по себе не подключают отсутствующий checkpoint. Эта версия не является заявлением о готовом обученном мегамозге.
             Инсталлятор Windows пока не имеет цифровой подписи издателя. Проверь SHA-256 по файлу SHA256SUMS.txt.
           draft: false
           prerelease: true

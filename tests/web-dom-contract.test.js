@@ -197,6 +197,8 @@ test("website, Windows and Android clients share one Jarvis gateway and a unifie
   assert.match(gateway, /sharedCoreInstruction/);
   assert.match(gateway, /messages: unifiedMessages/);
   assert.match(gateway, /Собственный checkpoint Jarvis не подключён/);
+  assert.match(gateway, /version: "65\.2\.0"/);
+  assert.match(desktop, /HomeUrl = "https:\/\/jarvis-web-uc99\.onrender\.com\//);
 });
 
 test("Android has a rotating module hub and reports actual own-model health", () => {
@@ -204,6 +206,10 @@ test("Android has a rotating module hub and reports actual own-model health", ()
   assert.match(android, /showNetworkHub/);
   assert.match(android, /checkBrainHealth/);
   assert.match(android, /обученные веса собственного ядра не подключены/);
+  assert.match(android, /V65\.2/);
+  assert.match(android, /setDuration\(180L\)/);
+  assert.match(android, /this\.text = text/);
+  assert.match(android, /text = "PERSONAL AI  ·  V65\.2"/);
 });
 
 test("Windows WebView update check uses native executable version and public server manifest", () => {
