@@ -284,10 +284,10 @@ test("public version manifest reports separate Windows and Android clients and t
     const response = await fetch(base + "/api/version");
     const data = await response.json();
     assert.equal(response.status, 200);
-    assert.equal(data.version, "65.1.0");
-    assert.equal(data.clients.windows.version, "65.1.0");
-    assert.equal(data.clients.android.versionName, "65.1.0");
-    assert.equal(data.clients.android.versionCode, 66);
+    assert.equal(data.version, "65.2.0");
+    assert.equal(data.clients.windows.version, "65.2.0");
+    assert.equal(data.clients.android.versionName, "65.2.0");
+    assert.equal(data.clients.android.versionCode, 67);
     assert.equal(data.clients.android.apk, "/downloads/android");
     assert.equal(data.brain.engine, "jarvis-transformer");
     assert.equal(data.brain.configured, false);
