@@ -21,6 +21,13 @@ from .model import JarvisLanguageModel, ModelConfig
 from .tokenizer import JarvisTokenizer
 
 _RESERVED_MARKERS = ("<|system|>", "<|user|>", "<|assistant|>", "<|end|>")
+_MAX_MESSAGES = 24
+_MAX_MESSAGE_CHARS = 16_000
+_MAX_TOTAL_MESSAGE_CHARS = 90_000
+
+
+class InferenceBusyError(RuntimeError):
+    """Raised when another request is already using the single model runtime."""
 
 
 def escape_reserved_markers(content: str) -> str:
@@ -30,18 +37,35 @@ def escape_reserved_markers(content: str) -> str:
 
 
 def format_messages(messages: list[dict[str, Any]]) -> str:
-    if not messages:
-        raise ValueError("messages must not be empty")
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("messages must be a non-empty JSON array")
+    if len(messages) > _MAX_MESSAGES:
+        raise ValueError(f"messages cannot contain more than {_MAX_MESSAGES} items")
+
     parts: list[str] = []
     has_user = False
+    total_characters = 0
+    allowed_roles = {"system", "user", "assistant"}
     for message in messages:
         if not isinstance(message, dict):
             raise ValueError("Each message must be a JSON object")
         role = str(message.get("role", "")).strip().lower()
+        if role not in allowed_roles:
+            raise ValueError(f"Unsupported message role: {role or '(empty)'}")
         content = message.get("content", "")
         if not isinstance(content, str):
             raise ValueError("Message content must be text")
-        content = escape_reserved_markers(content.strip())
+        content = content.strip()
+        if len(content) > _MAX_MESSAGE_CHARS:
+            raise ValueError(
+                f"One message cannot exceed {_MAX_MESSAGE_CHARS} characters"
+            )
+        total_characters += len(content)
+        if total_characters > _MAX_TOTAL_MESSAGE_CHARS:
+            raise ValueError(
+                f"Combined messages cannot exceed {_MAX_TOTAL_MESSAGE_CHARS} characters"
+            )
+        content = escape_reserved_markers(content)
         if not content:
             continue
         if role == "system":
@@ -49,10 +73,8 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
         elif role == "user":
             has_user = True
             parts.append(f"<|user|>\n{content}\n")
-        elif role == "assistant":
-            parts.append(f"<|assistant|>\n{content}\n<|end|>\n")
         else:
-            raise ValueError(f"Unsupported message role: {role}")
+            parts.append(f"<|assistant|>\n{content}\n<|end|>\n")
     if not has_user:
         raise ValueError("At least one non-empty user message is required")
     return "".join(parts) + "<|assistant|>\n"
@@ -122,7 +144,11 @@ class JarvisRuntime:
         if len(prompt_ids) > self.config.context_length:
             prompt_ids = prompt_ids[-self.config.context_length:]
 
-        with self.lock:
+        if not self.lock.acquire(blocking=False):
+            raise InferenceBusyError(
+                "Собственное ядро уже обрабатывает запрос. Повтори попытку через несколько секунд."
+            )
+        try:
             generated = self.model.generate(
                 prompt_ids,
                 max_new_tokens=max_tokens,
@@ -131,6 +157,8 @@ class JarvisRuntime:
                 top_k=top_k,
                 eos_id=self.end_token_id,
             )
+        finally:
+            self.lock.release()
         new_ids = generated[len(prompt_ids):]
         if self.end_token_id in new_ids:
             new_ids = new_ids[:new_ids.index(self.end_token_id)]
@@ -145,12 +173,20 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         # Never log user prompts, authorization headers, or credentials.
         return
 
-    def send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -244,11 +280,75 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     },
                 },
             )
+        except InferenceBusyError as error:
+            self.send_json(
+                429,
+                {"error": {"message": str(error), "type": "server_busy"}},
+                headers={"Retry-After": "3"},
+            )
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
             self.send_json(400, {"error": {"message": str(error), "type": "invalid_request_error"}})
         except Exception:
             # Do not expose local filesystem paths, stack traces, or model internals.
             self.send_json(500, {"error": {"message": "Internal model error", "type": "server_error"}})
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Threaded HTTP server with a hard cap on concurrent request handlers."""
+
+    request_queue_size = 16
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        RequestHandlerClass: type[BaseHTTPRequestHandler],
+        *,
+        max_workers: int = 8,
+    ) -> None:
+        if not 1 <= max_workers <= 64:
+            raise ValueError("max_workers must be between 1 and 64")
+        self._worker_slots = threading.BoundedSemaphore(max_workers)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._worker_slots.acquire(blocking=False):
+            body = json.dumps(
+                {
+                    "error": {
+                        "message": "Сервер Jarvis перегружен. Повтори попытку через несколько секунд.",
+                        "type": "server_busy",
+                    }
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            response = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json; charset=utf-8\r\n"
+                b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n"
+                b"Retry-After: 3\r\n"
+                b"Connection: close\r\n\r\n"
+                + body
+            )
+            try:
+                request.sendall(response)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._worker_slots.release()
+            self.shutdown_request(request)
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._worker_slots.release()
 
 
 def main() -> None:
@@ -258,9 +358,12 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--dtype", choices=("auto", "float32", "bfloat16"), default="auto")
+    parser.add_argument("--max-workers", type=int, default=8)
     args = parser.parse_args()
     if not 1 <= args.port <= 65_535:
         raise SystemExit("port must be between 1 and 65535")
+    if not 1 <= args.max_workers <= 64:
+        raise SystemExit("--max-workers must be between 1 and 64")
 
     api_key = os.environ.get("JARVIS_API_KEY", "").strip()
     loopback_hosts = {"127.0.0.1", "localhost", "::1"}
@@ -276,7 +379,11 @@ def main() -> None:
         (JarvisRequestHandler,),
         {"runtime": runtime, "api_key": api_key or None},
     )
-    server = ThreadingHTTPServer((args.host, args.port), handler)
+    server = BoundedThreadingHTTPServer(
+        (args.host, args.port),
+        handler,
+        max_workers=args.max_workers,
+    )
     server.daemon_threads = True
     print(
         f"Jarvis own-model server listening on http://{args.host}:{args.port}; "

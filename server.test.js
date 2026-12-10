@@ -215,6 +215,41 @@ test("the gateway forwards chat only to a server identifying as Jarvis own Trans
   }
 });
 
+test("the gateway preserves retryable inference overload statuses", async () => {
+  const key = "access-token-" + "busy".repeat(12);
+  const ownBrain = http.createServer((req, res) => {
+    res.writeHead(429, {
+      "Content-Type": "application/json",
+      "Retry-After": "3"
+    });
+    res.end(JSON.stringify({
+      error: { message: "Inference is busy", type: "server_busy" }
+    }));
+  });
+  await new Promise(resolve => ownBrain.listen(0, "127.0.0.1", resolve));
+  const port = ownBrain.address().port;
+  try {
+    await withServer({
+      JARVIS_WEB_ACCESS_KEY: key,
+      JARVIS_OWN_BRAIN_URL: "http://127.0.0.1:" + port + "/v1/chat/completions"
+    }, async base => {
+      const response = await fetch(base + "/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + key
+        },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Проверь нагрузку" }] })
+      });
+      assert.equal(response.status, 429);
+      assert.match((await response.json()).error, /HTTP 429/);
+    });
+  } finally {
+    await new Promise(resolve => ownBrain.close(resolve));
+  }
+});
+
+
 test("Windows and Android downloads stream from a fixed release host through Jarvis", async () => {
   const assets = http.createServer((req, res) => {
     const files = {

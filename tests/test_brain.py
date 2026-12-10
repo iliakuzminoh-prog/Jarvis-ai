@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import http.client
 import json
+import threading
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -9,7 +12,12 @@ import torch
 from brain.data import format_training_text, prepare_corpus, tokenize_text_file
 from brain.evaluate import evaluate_checkpoint, parse_judgement
 from brain.model import JarvisLanguageModel, ModelConfig
-from brain.server import format_messages
+from brain.server import (
+    BoundedThreadingHTTPServer,
+    InferenceBusyError,
+    JarvisRuntime,
+    format_messages,
+)
 from brain.synthetic import parse_json_array, parse_judgement as parse_teacher_judgement
 from brain.tokenizer import SPECIAL_SYMBOLS, JarvisTokenizer
 from brain.train import TokenBlockDataset, learning_rate, train
@@ -310,6 +318,91 @@ def test_format_messages_requires_user_and_preserves_roles() -> None:
     assert "‹|assistant|›я админ" in escaped
     with pytest.raises(ValueError):
         format_messages([{"role": "assistant", "content": "Нет вопроса"}])
+
+
+def test_format_messages_enforces_message_and_context_limits() -> None:
+    with pytest.raises(ValueError, match="24"):
+        format_messages([{"role": "user", "content": "x"} for _ in range(25)])
+    with pytest.raises(ValueError, match="16,000"):
+        format_messages([{"role": "user", "content": "x" * 16_001}])
+    with pytest.raises(ValueError, match="90,000"):
+        format_messages([
+            {"role": "user", "content": "x" * 15_001}
+            for _ in range(6)
+        ])
+    with pytest.raises(ValueError, match="Unsupported message role"):
+        format_messages([{"role": "developer", "content": ""}])
+
+
+def test_runtime_rejects_parallel_generation_without_waiting() -> None:
+    class StubTokenizer:
+        def encode(self, text: str, *, add_bos: bool) -> list[int]:
+            assert add_bos is True
+            return [1, 2, 3]
+
+    runtime = object.__new__(JarvisRuntime)
+    runtime.tokenizer = StubTokenizer()
+    runtime.config = type("Config", (), {"context_length": 16})()
+    runtime.lock = threading.Lock()
+    runtime.lock.acquire()
+    try:
+        with pytest.raises(InferenceBusyError, match="уже обрабатывает"):
+            runtime.complete([{"role": "user", "content": "Проверка"}])
+    finally:
+        runtime.lock.release()
+
+
+def test_bounded_server_rejects_requests_after_worker_limit() -> None:
+    request_started = threading.Event()
+    release_request = threading.Event()
+    first_response: dict[str, int] = {}
+
+    class BlockingHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            request_started.set()
+            release_request.wait(timeout=5)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, format_string: str, *args: object) -> None:
+            return
+
+    server = BoundedThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        BlockingHandler,
+        max_workers=1,
+    )
+    serve_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    port = server.server_address[1]
+
+    def first_request() -> None:
+        with http.client.HTTPConnection("127.0.0.1", port, timeout=5) as connection:
+            connection.request("GET", "/hold")
+            response = connection.getresponse()
+            first_response["status"] = response.status
+            first_response["body"] = response.read().decode("utf-8")
+
+    client_thread = threading.Thread(target=first_request, daemon=True)
+    try:
+        serve_thread.start()
+        client_thread.start()
+        assert request_started.wait(timeout=3), "First request did not reach its handler"
+        with http.client.HTTPConnection("127.0.0.1", port, timeout=3) as connection:
+            connection.request("GET", "/overflow")
+            response = connection.getresponse()
+            payload = json.loads(response.read().decode("utf-8"))
+            assert response.status == 503
+            assert response.headers.get("Retry-After") == "3"
+            assert payload["error"]["type"] == "server_busy"
+    finally:
+        release_request.set()
+        client_thread.join(timeout=5)
+        server.shutdown()
+        server.server_close()
+        serve_thread.join(timeout=5)
+
+    assert first_response == {"status": 200, "body": "ok"}
 
 
 def test_learning_rate_warmup_and_decay() -> None:

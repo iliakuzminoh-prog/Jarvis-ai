@@ -399,7 +399,10 @@ async function chat(req, res, env, brain) {
     });
     const raw = await upstream.text();
     if (!upstream.ok) {
-      return json(res, 502, { error: "Сервер собственного ядра Jarvis вернул HTTP " + upstream.status + ": " + raw.slice(0, 360) });
+      const status = upstream.status === 429 || upstream.status === 503 ? upstream.status : 502;
+      return json(res, status, {
+        error: "Сервер собственного ядра Jarvis вернул HTTP " + upstream.status + ": " + raw.slice(0, 360)
+      });
     }
     let payload;
     try { payload = JSON.parse(raw); }
