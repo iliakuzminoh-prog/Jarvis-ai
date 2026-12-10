@@ -376,7 +376,9 @@ class JarvisLanguageModel(nn.Module):
             if targets.shape != token_ids.shape:
                 raise ValueError("targets must have the same shape as token_ids")
             loss = F.cross_entropy(
-                logits.reshape(-1, logits.size(-1)), targets.reshape(-1)
+                logits.reshape(-1, logits.size(-1)),
+                targets.reshape(-1),
+                ignore_index=-100,
             )
             if auxiliary_losses:
                 loss = loss + self.config.router_aux_loss_coef * torch.stack(

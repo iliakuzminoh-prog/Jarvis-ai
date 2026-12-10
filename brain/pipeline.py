@@ -143,6 +143,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--moe-every-n-layers", type=positive_int, default=1)
     parser.add_argument("--router-aux-loss-coef", type=float, default=0.01)
     parser.add_argument("--activation-checkpointing", action="store_true")
+    parser.add_argument(
+        "--assistant-only-loss",
+        action="store_true",
+        help="For chat records, train only on assistant answers rather than prompt tokens.",
+    )
     parser.add_argument("--vocab-size", type=positive_int, default=8_000)
     parser.add_argument("--validation-percent", type=int, default=5)
     parser.add_argument("--evaluate-every", type=positive_int, default=100)
@@ -232,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
             "moe_every_n_layers": args.moe_every_n_layers,
             "router_aux_loss_coef": args.router_aux_loss_coef,
             "activation_checkpointing": args.activation_checkpointing,
+            "assistant_only_loss": args.assistant_only_loss,
             "vocab_size": args.vocab_size,
             "validation_percent": args.validation_percent,
             "seed": args.seed,
@@ -298,6 +304,8 @@ def main(argv: list[str] | None = None) -> int:
         ]
         if args.activation_checkpointing:
             train_command.append("--activation-checkpointing")
+        if args.assistant_only_loss:
+            train_command.append("--assistant-only-loss")
         run_stage(
             "train-from-random-initialization",
             train_command,

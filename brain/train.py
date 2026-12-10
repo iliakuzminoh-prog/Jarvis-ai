@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import math
 import os
@@ -19,7 +20,7 @@ from .tokenizer import JarvisTokenizer
 
 
 class TokenBlockDataset(Dataset):
-    """Random contiguous next-token windows backed by a memory-mapped uint32 file."""
+    """Memory-mapped next-token windows with optional assistant-only loss masking."""
 
     def __init__(
         self,
@@ -28,6 +29,8 @@ class TokenBlockDataset(Dataset):
         samples_per_epoch: int | None = None,
         *,
         random_sampling: bool = True,
+        assistant_only_loss: bool = False,
+        tokenizer: JarvisTokenizer | None = None,
     ) -> None:
         self.path = Path(path)
         if not self.path.is_file():
@@ -45,12 +48,172 @@ class TokenBlockDataset(Dataset):
             )
         if samples_per_epoch is not None and samples_per_epoch < 1:
             raise ValueError("samples_per_epoch must be positive")
+
         self.sequence_length = sequence_length
         self.random_sampling = random_sampling
+        self.assistant_only_loss = assistant_only_loss
         natural_length = max(1, (len(self.tokens) - 1) // sequence_length)
         self.samples_per_epoch = (
             samples_per_epoch if samples_per_epoch is not None else natural_length
         )
+
+        self._supervised_spans: list[tuple[int, int]] = []
+        self._span_ends: list[int] = []
+        self._span_prefix_ends: list[int] = []
+        self._supervised_token_count = 0
+        if assistant_only_loss:
+            if tokenizer is None:
+                raise ValueError("assistant_only_loss requires the matching tokenizer")
+            self._index_supervised_spans(tokenizer)
+
+    def _index_supervised_spans(self, tokenizer: JarvisTokenizer) -> None:
+        """Index answer-token ranges without allocating a mask for the whole corpus.
+
+        Plain-text documents remain fully supervised. Chat documents supervise only
+        assistant content and its <|end|> marker; system/user prompts are context only.
+        The input token file is scanned in bounded NumPy chunks, so memory use does not
+        grow with the corpus size.
+        """
+        marker_map = {
+            int(tokenizer.bos_id): "bos",
+            int(tokenizer.eos_id): "eos",
+            tokenizer.id_for("<|system|>"): "system",
+            tokenizer.id_for("<|user|>"): "user",
+            tokenizer.id_for("<|assistant|>"): "assistant",
+            tokenizer.id_for("<|end|>"): "end",
+        }
+        if len(marker_map) != 6:
+            raise ValueError("Tokenizer control-token IDs must be distinct")
+        marker_values = np.asarray(list(marker_map), dtype=np.uint32)
+
+        document_start = 0
+        document_open = False
+        document_has_chat_roles = False
+        document_answer_spans: list[tuple[int, int]] = []
+        assistant_start: int | None = None
+
+        def finish_document(end_exclusive: int) -> None:
+            nonlocal assistant_start
+            if assistant_start is not None:
+                if assistant_start < end_exclusive:
+                    document_answer_spans.append((assistant_start, end_exclusive))
+                assistant_start = None
+
+            if document_has_chat_roles:
+                spans = document_answer_spans
+            else:
+                # The BOS token is context, while the EOS token is a valid target.
+                plain_start = min(document_start + 1, end_exclusive)
+                spans = [(plain_start, end_exclusive)]
+
+            self._supervised_spans.extend(
+                (start, end) for start, end in spans if start < end
+            )
+
+        chunk_size = 1_000_000
+        for offset in range(0, len(self.tokens), chunk_size):
+            chunk = np.asarray(
+                self.tokens[offset : offset + chunk_size],
+                dtype=np.uint32,
+            )
+            marker_positions = np.flatnonzero(np.isin(chunk, marker_values))
+            for relative_position in marker_positions:
+                position = offset + int(relative_position)
+                marker = marker_map[int(chunk[relative_position])]
+
+                if marker == "bos":
+                    if document_open:
+                        finish_document(position)
+                    document_start = position
+                    document_open = True
+                    document_has_chat_roles = False
+                    document_answer_spans = []
+                    assistant_start = None
+                elif marker in {"system", "user"}:
+                    document_has_chat_roles = True
+                    if assistant_start is not None:
+                        if assistant_start < position:
+                            document_answer_spans.append((assistant_start, position))
+                        assistant_start = None
+                elif marker == "assistant":
+                    document_has_chat_roles = True
+                    if assistant_start is not None and assistant_start < position:
+                        document_answer_spans.append((assistant_start, position))
+                    assistant_start = position + 1
+                elif marker == "end":
+                    if assistant_start is not None:
+                        if assistant_start < position + 1:
+                            document_answer_spans.append((assistant_start, position + 1))
+                        assistant_start = None
+                elif marker == "eos":
+                    if not document_open:
+                        document_start = 0
+                        document_open = True
+                    finish_document(position + 1)
+                    document_open = False
+                    document_has_chat_roles = False
+                    document_answer_spans = []
+                    assistant_start = None
+
+        if document_open:
+            finish_document(len(self.tokens))
+
+        if not self._supervised_spans:
+            raise ValueError(
+                "assistant_only_loss found no supervised assistant or plain-text tokens"
+            )
+
+        cumulative = 0
+        for start, end in self._supervised_spans:
+            cumulative += end - start
+            self._span_ends.append(end)
+            self._span_prefix_ends.append(cumulative)
+        self._supervised_token_count = cumulative
+
+    def _choose_window_start(self, index: int, last_start: int) -> int:
+        if self.random_sampling:
+            target_ordinal = random.randrange(self._supervised_token_count)
+        else:
+            target_ordinal = (index * self.sequence_length) % self._supervised_token_count
+
+        span_index = bisect.bisect_right(self._span_prefix_ends, target_ordinal)
+        previous_total = (
+            self._span_prefix_ends[span_index - 1] if span_index > 0 else 0
+        )
+        span_start, _ = self._supervised_spans[span_index]
+        target_position = span_start + target_ordinal - previous_total
+
+        lowest_start = max(0, target_position - self.sequence_length)
+        highest_start = min(target_position - 1, last_start)
+        if lowest_start > highest_start:
+            raise RuntimeError("Could not place a supervised target inside the training window")
+
+        if self.random_sampling:
+            return random.randint(lowest_start, highest_start)
+
+        centered_start = target_position - self.sequence_length // 2
+        return min(max(centered_start, lowest_start), highest_start)
+
+    def _mask_non_assistant_targets(self, targets: np.ndarray, start: int) -> None:
+        target_begin = start + 1
+        target_end = start + self.sequence_length + 1
+        target_mask = np.zeros(self.sequence_length, dtype=np.bool_)
+
+        first_span = bisect.bisect_right(self._span_ends, target_begin)
+        for span_index in range(first_span, len(self._supervised_spans)):
+            span_start, span_end = self._supervised_spans[span_index]
+            if span_start >= target_end:
+                break
+            overlap_start = max(span_start, target_begin)
+            overlap_end = min(span_end, target_end)
+            if overlap_start < overlap_end:
+                target_mask[
+                    overlap_start - target_begin : overlap_end - target_begin
+                ] = True
+
+        if not target_mask.any():
+            raise RuntimeError("A sampled training window contains no supervised targets")
+        targets[~target_mask] = -100
 
     def __len__(self) -> int:
         return self.samples_per_epoch
@@ -59,10 +222,13 @@ class TokenBlockDataset(Dataset):
         if not 0 <= index < len(self):
             raise IndexError(index)
         last_start = len(self.tokens) - self.sequence_length - 1
-        if self.random_sampling:
+        if self.assistant_only_loss:
+            start = self._choose_window_start(index, last_start)
+        elif self.random_sampling:
             start = random.randint(0, last_start)
         else:
             start = min(index * self.sequence_length, last_start)
+
         x = np.asarray(
             self.tokens[start : start + self.sequence_length], dtype=np.int64
         ).copy()
@@ -70,6 +236,8 @@ class TokenBlockDataset(Dataset):
             self.tokens[start + 1 : start + self.sequence_length + 1],
             dtype=np.int64,
         ).copy()
+        if self.assistant_only_loss:
+            self._mask_non_assistant_targets(y, start)
         return torch.from_numpy(x), torch.from_numpy(y)
 
 
@@ -154,11 +322,19 @@ def train(args: argparse.Namespace) -> Path:
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     tokenizer = JarvisTokenizer(args.tokenizer)
-    train_dataset = TokenBlockDataset(args.train_tokens, args.sequence_length)
+    assistant_only_loss = bool(getattr(args, "assistant_only_loss", False))
+    train_dataset = TokenBlockDataset(
+        args.train_tokens,
+        args.sequence_length,
+        assistant_only_loss=assistant_only_loss,
+        tokenizer=tokenizer if assistant_only_loss else None,
+    )
     validation_dataset = TokenBlockDataset(
         args.validation_tokens,
         args.sequence_length,
         random_sampling=False,
+        assistant_only_loss=assistant_only_loss,
+        tokenizer=tokenizer if assistant_only_loss else None,
     )
     train_loader = DataLoader(
         train_dataset,
@@ -238,6 +414,11 @@ def train(args: argparse.Namespace) -> Path:
         saved_config = ModelConfig.from_dict(checkpoint.get("config", {})).to_dict()
         if saved_config != config.to_dict():
             raise ValueError("Checkpoint architecture does not match the requested configuration")
+        saved_assistant_only_loss = bool(checkpoint.get("assistant_only_loss", False))
+        if saved_assistant_only_loss != assistant_only_loss:
+            raise ValueError(
+                "Checkpoint training objective does not match --assistant-only-loss"
+            )
         model.load_state_dict(checkpoint["model_state"])
         optimizer.load_state_dict(checkpoint["optimizer_state"])
         if checkpoint.get("scaler_state"):
@@ -269,6 +450,7 @@ def train(args: argparse.Namespace) -> Path:
             "step": start_step,
             "best_checkpoint_step": best_checkpoint_step,
             "best_validation": best_validation,
+            "assistant_only_loss": assistant_only_loss,
             "tokenizer_path": str(Path(args.tokenizer).resolve()),
         }
         atomic_save(initial_checkpoint, best_path)
@@ -374,6 +556,7 @@ def train(args: argparse.Namespace) -> Path:
                     "step": step + 1,
                     "best_checkpoint_step": best_checkpoint_step,
                     "best_validation": best_validation,
+                    "assistant_only_loss": assistant_only_loss,
                     "tokenizer_path": str(Path(args.tokenizer).resolve()),
                 }
                 atomic_save(payload, last_path)
@@ -397,6 +580,7 @@ def train(args: argparse.Namespace) -> Path:
         "parameters": model.parameter_count(),
         "architecture": model.architecture_summary(),
         "activation_checkpointing": model.gradient_checkpointing,
+        "assistant_only_loss": assistant_only_loss,
         "steps_requested": args.steps,
         "steps_completed": steps_completed,
         "best_checkpoint_step": best_checkpoint_step,
@@ -431,6 +615,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--moe-every-n-layers", type=int, default=1)
     parser.add_argument("--router-aux-loss-coef", type=float, default=0.01)
     parser.add_argument("--activation-checkpointing", action="store_true")
+    parser.add_argument(
+        "--assistant-only-loss",
+        action="store_true",
+        help="For chat records, calculate loss only on assistant answers and end markers.",
+    )
     parser.add_argument("--dropout", type=float, default=0.0)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--min-learning-rate", type=float, default=3e-5)

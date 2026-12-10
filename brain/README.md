@@ -99,6 +99,14 @@ predictions. It refuses to overwrite a non-empty experiment folder and never
 calls a hosted chat model. Small datasets are explicitly flagged as pipeline
 experiments, not capable assistant training.
 
+For a dialogue-heavy corpus, add `--assistant-only-loss` to supervise only the
+assistant answer spans and each `<|end|>` marker. User/system prompts remain
+available as context but do not contribute to the loss. Plain-text documents
+remain fully supervised, so a mixed corpus can still teach factual prose and
+code. Validation uses the same objective, and checkpoints record it so a run
+cannot silently resume with a different target policy. The default remains
+ordinary next-token training for broad text pretraining.
+
 
     python -m brain.train --train-tokens datasets/processed/train.bin --validation-tokens datasets/processed/validation.bin --tokenizer datasets/processed/tokenizer.model --output runs/jarvis-experiment-01 --steps 1000 --sequence-length 1024 --d-model 512 --layers 8 --heads 8 --kv-heads 4 --batch-size 2 --gradient-accumulation 8
 

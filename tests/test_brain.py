@@ -3,6 +3,8 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+
+import numpy as np
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -298,6 +300,71 @@ def test_token_block_dataset_rejects_misaligned_stream(tmp_path: Path) -> None:
     token_file.write_bytes(b"abc")
     with pytest.raises(ValueError, match="uint32"):
         TokenBlockDataset(token_file, sequence_length=8)
+
+
+def test_assistant_only_loss_masks_chat_prompts_but_keeps_plain_text(tmp_path: Path) -> None:
+    class FixtureTokenizer:
+        bos_id = 1
+        eos_id = 2
+        pieces = {
+            "<|system|>": 3,
+            "<|user|>": 4,
+            "<|assistant|>": 5,
+            "<|end|>": 6,
+        }
+
+        def id_for(self, symbol: str) -> int:
+            return self.pieces[symbol]
+
+    # The first document is plain text. The second is a chat exchange.
+    tokens = np.asarray(
+        [1, 10, 11, 12, 2, 1, 4, 30, 5, 40, 41, 6, 2],
+        dtype=np.uint32,
+    )
+    token_file = tmp_path / "mixed.bin"
+    tokens.tofile(token_file)
+
+    dataset = TokenBlockDataset(
+        token_file,
+        sequence_length=4,
+        samples_per_epoch=2,
+        random_sampling=False,
+        assistant_only_loss=True,
+        tokenizer=FixtureTokenizer(),
+    )
+
+    plain_inputs, plain_targets = dataset[0]
+    assert plain_inputs.tolist() == [1, 10, 11, 12]
+    assert plain_targets.tolist() == [10, 11, 12, 2]
+
+    chat_inputs, chat_targets = dataset[1]
+    assert chat_inputs.tolist() == [30, 5, 40, 41]
+    assert chat_targets.tolist() == [-100, 40, 41, 6]
+
+
+def test_assistant_only_loss_rejects_chat_data_without_answer_targets(tmp_path: Path) -> None:
+    class FixtureTokenizer:
+        bos_id = 1
+        eos_id = 2
+        pieces = {
+            "<|system|>": 3,
+            "<|user|>": 4,
+            "<|assistant|>": 5,
+            "<|end|>": 6,
+        }
+
+        def id_for(self, symbol: str) -> int:
+            return self.pieces[symbol]
+
+    token_file = tmp_path / "no-answer.bin"
+    np.asarray([1, 4, 10, 11, 2, 1, 4, 12, 13, 2], dtype=np.uint32).tofile(token_file)
+    with pytest.raises(ValueError, match="no supervised"):
+        TokenBlockDataset(
+            token_file,
+            sequence_length=3,
+            assistant_only_loss=True,
+            tokenizer=FixtureTokenizer(),
+        )
 
 
 def test_format_messages_requires_user_and_preserves_roles() -> None:

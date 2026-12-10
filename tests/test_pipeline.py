@@ -100,6 +100,7 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
         "--experts-per-token", "2",
         "--moe-every-n-layers", "1",
         "--router-aux-loss-coef", "0.01",
+        "--assistant-only-loss",
         "--vocab-size", "512",
         "--evaluate-every", "1",
         "--validation-batches", "1",
@@ -113,6 +114,8 @@ def test_full_pipeline_builds_checkpoint_and_runs_approved_benchmark(tmp_path: P
     assert manifest["training_from_random_initialization"] is True
     assert manifest["third_party_chat_inference"] is False
     assert manifest["configuration"]["experts"] == 4
+    assert manifest["configuration"]["assistant_only_loss"] is True
+    assert manifest["training"]["assistant_only_loss"] is True
     assert manifest["training"]["architecture"]["experts_per_token"] == 2
     assert manifest["resource_estimate"]["parameters_total"] == manifest["training"]["parameters"]
     assert manifest["resource_estimate"]["inference_dtype_bytes"] == 2
