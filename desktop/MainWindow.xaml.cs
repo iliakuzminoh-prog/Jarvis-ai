@@ -11,6 +11,7 @@ public partial class MainWindow : Window
 {
     private const string HomeUrl = "https://jarvis-web-uc99.onrender.com/";
     private const string AllowedHost = "jarvis-web-uc99.onrender.com";
+    private readonly AgentSecurityPolicy _agentSecurityPolicy = new();
 
     private const string BridgeScript = """
       (() => {
@@ -112,24 +113,89 @@ public partial class MainWindow : Window
             var kind = root.TryGetProperty("kind",out var kindValue) ? kindValue.GetString() ?? "" : "";
             var payload = root.TryGetProperty("payload",out var payloadValue) ? payloadValue : default;
 
-            switch (kind)
+            if (requestId.Length is 0 or > 128) return;
+
+            var policyDecision = _agentSecurityPolicy.Evaluate(kind, payload);
+            if (policyDecision.Disposition == AgentActionDisposition.Deny)
             {
-                case "open_app":
-                    var app = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("app",out var appValue) ? appValue.GetString() ?? "" : "";
-                    message = OpenKnownApp(app); ok = true; break;
-                case "open_url":
-                    var url = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("url",out var urlValue) ? urlValue.GetString() ?? "" : "";
-                    if (!Uri.TryCreate(url,UriKind.Absolute,out var target) || (target.Scheme != "https" && target.Scheme != "http"))
-                      throw new InvalidOperationException("Разрешены только HTTP- и HTTPS-ссылки.");
-                    OpenExternalUrl(target.AbsoluteUri); message = "Ссылка открыта в браузере Windows."; ok = true; break;
-                case "get_environment":
-                    var appVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-                    message = GetWindowsLabel() + " · " + RuntimeInformation.OSArchitecture + " · Jarvis " + appVersion; ok = true; break;
-                case "window_action":
-                    var action = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("action",out var actionValue) ? actionValue.GetString() ?? "" : "";
-                    message = HandleWindowAction(action); ok = true; break;
-                default:
-                    throw new InvalidOperationException("Это действие не разрешено настольному модулю.");
+                error = _agentSecurityPolicy.TryWriteAudit(kind, policyDecision, "denied")
+                    ? policyDecision.Reason
+                    : "Действие заблокировано: журнал безопасности недоступен.";
+            }
+            else if (!_agentSecurityPolicy.TryWriteAudit(kind, policyDecision, "requested"))
+            {
+                error = "Действие не запущено: не удалось записать запрос в журнал безопасности.";
+            }
+            else
+            {
+                var approved = true;
+                if (policyDecision.Disposition == AgentActionDisposition.RequireConfirmation)
+                {
+                    approved = MessageBox.Show(
+                        this,
+                        policyDecision.ConfirmationPrompt,
+                        "Подтверждение Jarvis",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+                    if (!_agentSecurityPolicy.TryWriteAudit(
+                        kind, policyDecision, approved ? "approved" : "rejected"))
+                    {
+                        throw new InvalidOperationException(
+                            "Действие остановлено: не удалось записать решение пользователя в журнал безопасности.");
+                    }
+                }
+
+                if (!approved)
+                {
+                    error = "Действие отменено пользователем.";
+                }
+                else
+                {
+                    switch (kind)
+                    {
+                        case "open_app":
+                            var app = payload.TryGetProperty("app", out var appValue)
+                                ? appValue.GetString() ?? ""
+                                : "";
+                            message = OpenKnownApp(app);
+                            break;
+
+                        case "open_url":
+                            var url = payload.TryGetProperty("url", out var urlValue)
+                                ? urlValue.GetString() ?? ""
+                                : "";
+                            if (!Uri.TryCreate(url, UriKind.Absolute, out var target) ||
+                                (target.Scheme != Uri.UriSchemeHttps && target.Scheme != Uri.UriSchemeHttp))
+                            {
+                                throw new InvalidOperationException("Разрешены только HTTP- и HTTPS-ссылки.");
+                            }
+                            OpenExternalUrl(target.AbsoluteUri);
+                            message = "Внешний сайт открыт в браузере Windows: " + target.IdnHost + ".";
+                            break;
+
+                        case "get_environment":
+                            var appVersion = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+                            message = GetWindowsLabel() + " · " + RuntimeInformation.OSArchitecture + " · Jarvis " + appVersion;
+                            break;
+
+                        case "window_action":
+                            var action = payload.TryGetProperty("action", out var actionValue)
+                                ? actionValue.GetString() ?? ""
+                                : "";
+                            message = HandleWindowAction(action);
+                            break;
+
+                        default:
+                            throw new InvalidOperationException("Это действие не разрешено настольному модулю.");
+                    }
+
+                    ok = true;
+                    if (!_agentSecurityPolicy.TryWriteAudit(kind, policyDecision, "completed"))
+                    {
+                        message += " Предупреждение: не удалось записать завершение в журнал.";
+                    }
+                }
             }
         }
         catch (Exception exception) { error = exception.Message; }
@@ -170,9 +236,10 @@ public partial class MainWindow : Window
           case "maximize": WindowState=WindowState.Maximized; return "Окно развёрнуто.";
           case "restore": WindowState=WindowState.Normal; return "Размер окна восстановлен.";
           case "close":
-            var answer=MessageBox.Show(this,"Закрыть Jarvis?","Подтверждение",MessageBoxButton.YesNo,MessageBoxImage.Question);
-            if(answer==MessageBoxResult.Yes) Close();
-            return answer==MessageBoxResult.Yes ? "Jarvis закрывается." : "Закрытие отменено.";
+            _ = Dispatcher.BeginInvoke(
+              System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+              new Action(Close));
+            return "Окно Jarvis закрывается.";
           default: throw new InvalidOperationException("Неизвестная команда управления окном.");
         }
     }
